@@ -52,6 +52,7 @@ export interface VenuePortfolioRow {
    * on the right; the shell never interprets it.
    */
   actionLabel?: string;
+  actionAccessibilityLabel?: string;
   onActionPress?: () => void;
   /** Tapping the row itself — the venue's pre-filled close/manage flow. */
   onPress?: () => void;

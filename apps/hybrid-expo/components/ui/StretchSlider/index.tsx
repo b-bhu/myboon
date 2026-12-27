@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -27,6 +27,12 @@ export function normalizeSliderValue(value: number, min: number, max: number, st
   const clamped = Math.max(min, Math.min(max, value));
   return Math.max(min, Math.min(max, min + Math.round((clamped - min) / step) * step));
 }
+function swapStep(x: number, travel: number, shortcuts: readonly StretchShortcut[]) {
+  'worklet';
+  const step = normalizeSliderValue(((x - 76) * 100) / travel, 0, 100, 1);
+  return shortcuts.find(({ value }) => Math.abs(value - step) <= 2)?.value ?? step;
+}
+
 export type StretchSliderProps = {
   min: number;
   max: number;
@@ -40,6 +46,10 @@ export type StretchSliderProps = {
   onEnd?: (value: number) => void;
   onCancel?: () => void;
   integrated?: boolean;
+  /** Validate the Wallet Swap editor before applying queued native events. */
+  swapSizing?: (dragging: boolean) => boolean;
+  /** Hide derived sizing feedback, keeping explicit integrated shortcuts usable. */
+  maskValue?: boolean;
   compactLabel?: string;
   trailingDecoration?: React.ReactNode;
 };
@@ -56,13 +66,16 @@ export default function StretchSlider({
   onEnd,
   onCancel,
   integrated = false,
+  swapSizing,
+  maskValue = false,
   compactLabel,
   trailingDecoration,
 }: StretchSliderProps) {
   const [width, setWidth] = useState(0);
   const travel = Math.max(0, width - (integrated ? 104 : compactLabel ? 96 : 30));
+  const masked = integrated && maskValue;
   const current = integrated
-    ? Math.max(min, Math.min(max, value))
+    ? Math.max(min, Math.min(max, masked ? min : value))
     : normalizeSliderValue(value, min, max, step);
   const progress = useSharedValue(max > min ? (current - min) / (max - min) : 0);
   const preset = useSharedValue(-1);
@@ -70,13 +83,18 @@ export default function StretchSlider({
   const claimed = useSharedValue(false);
   const haptics = useInteractionHaptics(!disabled);
   useEffect(() => {
+    if (masked) {
+      preset.value = -1;
+      progress.value = 0;
+      return;
+    }
     if (integrated && claimed.value) return;
     if (integrated && Math.abs(preset.value - current) < 0.02) {
       preset.value = -1;
       return;
     }
     progress.value = max > min ? (current - min) / (max - min) : 0;
-  }, [current, max, min, progress, integrated, claimed, preset]);
+  }, [current, max, min, progress, integrated, claimed, preset, masked]);
   const sendChange = useCallback(
     (next: number) => {
       onChange(next);
@@ -88,6 +106,7 @@ export default function StretchSlider({
     (next: number) => {
       const normalized = normalizeSliderValue(next, min, max, step);
       if ((!integrated && normalized === current) || disabled) return;
+      if (swapSizing && !swapSizing(false)) return;
       onStart?.();
       if (integrated) preset.value = normalized;
       progress.value = withTiming(
@@ -99,13 +118,38 @@ export default function StretchSlider({
       sendChange(normalized);
       onEnd?.(normalized);
     },
-    [integrated, preset, current, disabled, max, min, onEnd, onStart, progress, sendChange, step],
+    [integrated, preset, current, disabled, max, min, onEnd, onStart, progress, sendChange, step, swapSizing],
   );
+  const swap = !!swapSizing;
+  const landmarks = swap && !travel ? [] : shortcuts;
+  const lastStep = useRef<number | undefined>(undefined);
+  // Check ownership on JS before changing even the private fill or haptics.
+  const swapPan = (event: 'start' | 'move' | 'end' | 'cancel', next?: number) => {
+    if (disabled || !swapSizing?.(event !== 'start')) return;
+    if (event === 'start') {
+      lastStep.current = undefined;
+      startRatio.value = progress.value;
+      haptics.reset();
+      onStart?.();
+    } else if (event === 'cancel') {
+      progress.value = startRatio.value;
+      haptics.reset();
+      onCancel?.();
+    } else {
+      if (next !== undefined && lastStep.current !== next) {
+        lastStep.current = next;
+        progress.value = next / 100;
+        sendChange(next);
+      }
+      if (event === 'end') onEnd?.(next ?? Math.round(progress.value * 100));
+    }
+  };
   const pan = Gesture.Pan()
     .enabled(!disabled)
     .activeOffsetX(integrated ? [-3, 3] : [-6, 6])
     .failOffsetY([-8, 8])
     .onStart(() => {
+      if (swap) return runOnJS(swapPan)('start');
       startRatio.value = progress.value;
       claimed.value = true;
       runOnJS(haptics.reset)();
@@ -113,6 +157,7 @@ export default function StretchSlider({
     })
     .onUpdate((event) => {
       if (travel && max > min) {
+        if (swap) return runOnJS(swapPan)('move', swapStep(event.x, travel, shortcuts));
         let ratio = Math.max(0, Math.min(1, (event.x - (integrated || compactLabel ? 76 : 15)) / travel));
         if (integrated) {
           const stop = Math.round(ratio * 4) / 4;
@@ -123,14 +168,22 @@ export default function StretchSlider({
         runOnJS(sendChange)(next);
       }
     })
-    .onEnd((_event, success) => {
+    .onEnd((event, success) => {
       if (success) {
+        if (swap) {
+          const next = travel && Number.isFinite(event.x) ? swapStep(event.x, travel, shortcuts) : undefined;
+          return runOnJS(swapPan)('end', next);
+        }
         const next = normalizeSliderValue(min + progress.value * (max - min), min, max, step);
         claimed.value = false;
         if (onEnd) runOnJS(onEnd)(next);
       }
     })
     .onFinalize((_event, success) => {
+      if (swap) {
+        if (!success) runOnJS(swapPan)('cancel');
+        return;
+      }
       if (claimed.value) {
         claimed.value = false;
         if (!success) {
@@ -147,6 +200,12 @@ export default function StretchSlider({
     .onEnd((event, success) => {
       if (integrated) {
         if (!success || !travel) return;
+        if (swap) {
+          // Actual button hit boxes take precedence, including near the grip.
+          if (shortcuts.some(({ value }) => Math.abs(event.x - 76 - (travel * value) / 100) <= 22)) return;
+          if (Math.abs(event.x - 76 - (travel * current) / 100) <= 12) return;
+          return runOnJS(adjust)(swapStep(event.x, travel, shortcuts));
+        }
         const p = Math.max(0, Math.min(100, ((event.x - 76) * 100) / travel));
         const stop = Math.round(p / 25) * 25;
         // The landmark Pressables own their entire 44-unit hit area.
@@ -235,6 +294,8 @@ export default function StretchSlider({
           style={{ height: 36, borderRadius: 18, backgroundColor: '#031F2C', justifyContent: 'center' }}
         >
           <Animated.View
+            // Detach the previous native animation when switching to a fixed private fill.
+            key={masked ? 'masked' : 'interactive'}
             pointerEvents="none"
             style={[
               styles.fill,
@@ -251,10 +312,10 @@ export default function StretchSlider({
                 paddingLeft: 14,
                 paddingRight: 18,
               },
-              integratedFill,
+              masked ? { width: 96 } : integratedFill,
             ]}
           >
-            <Text style={{ color: '#031F2C', fontWeight: '700' }}>{formatLabel(value)}</Text>
+            <Text style={{ color: '#031F2C', fontWeight: '700' }}>{masked ? '••••' : formatLabel(value)}</Text>
             <View
               style={{
                 width: 4,
@@ -270,7 +331,7 @@ export default function StretchSlider({
               importantForAccessibility="no-hide-descendants"
               style={{ position: 'absolute', inset: 0 }}
             >
-              {shortcuts.map(({ value: stop, label }) => (
+              {landmarks.map(({ value: stop, label }) => (
                 <View
                   key={label}
                   style={{
@@ -305,12 +366,15 @@ export default function StretchSlider({
             accessible
             accessibilityRole="adjustable"
             accessibilityLabel="Percentage of spendable balance"
-            accessibilityValue={{ min, max, now: current, text: formatLabel(value) }}
-            accessibilityActions={accessibilityActions}
+            accessibilityState={swap ? { disabled } : undefined}
+            accessibilityValue={
+              masked ? { text: 'Percentage hidden' } : { min, max, now: current, text: formatLabel(value) }
+            }
+            accessibilityActions={swap && disabled ? [] : accessibilityActions}
             onAccessibilityAction={onAccessibilityAction}
             style={{ width: 76, height: 36 }}
           />
-          {shortcuts.map(({ value: stop, label }) => {
+          {landmarks.map(({ value: stop, label }) => {
             const center = 76 + (travel * stop) / 100;
             return (
               <Pressable

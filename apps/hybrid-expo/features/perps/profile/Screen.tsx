@@ -25,7 +25,7 @@ import { useConnectionSheet } from '@/features/wallet/components/useConnectionSh
 import type { MovePrefill } from '@/features/wallet/move-prefill';
 import type { Snapshot } from '../trade/review';
 import { account, useRead, useMarkets, useHistory, type Source } from './reads';
-import { totals, withdrawal, rows, type Position, type Listing } from './model';
+import { accountLifetime, renewAfter, totals, withdrawal, rows, type Position, type Listing } from './model';
 import { Note, Action, Stats, s, tone, usd, usePalette, mask, Palette, useSystemPalette } from './ui';
 import { History, Orders } from './Activity';
 import { reviewCandidate } from './exits';
@@ -48,7 +48,7 @@ export default function Screen() {
   const wallet = useWallet(),
     router = useRouter(),
     connect = useConnectionSheet('solana');
-  const params = useLocalSearchParams<{ source?: string; marketId?: string }>();
+  const params = useLocalSearchParams<{ source?: string; marketId?: string; tab?: string | string[] }>();
   const c = useSystemPalette(),
     insets = useSafeAreaInsets(),
     focused = useIsFocused();
@@ -96,6 +96,7 @@ export default function Screen() {
           <Profile
             key={JSON.stringify([owner, wallet.sessionKey])}
             owner={owner}
+            initialTab={params.tab === 'orders' ? 1 : 0}
             source={{
               symbol: typeof params.source === 'string' ? params.source : undefined,
               marketId: typeof params.marketId === 'string' ? params.marketId : undefined,
@@ -208,16 +209,16 @@ function Risk({ values, hidden }: { values: ReturnType<typeof totals>; hidden: b
     </View>
   );
 }
-// Match the fresh mark window. Snapshot slots only bound age at the server.
-const accountLifetime = 30000;
 const tabs = ['Positions', 'Open orders', 'History'];
 function Profile({
   owner,
+  initialTab,
   focused,
   source,
   back,
 }: {
   owner: string;
+  initialTab: 0 | 1;
   focused: boolean;
   source: Source;
   back: () => void;
@@ -228,7 +229,7 @@ function Profile({
     insets = useSafeAreaInsets(),
     small = width < 360;
   const [hidden, toggle] = useBalancePrivacy();
-  const [tab, select] = useState(0);
+  const [tab, select] = useState<number>(initialTab);
   const [epoch, set] = useState(0),
     refresh = () => set((n) => n + 1);
   const [now, update] = useState(Date.now);
@@ -293,7 +294,7 @@ function Profile({
   }, []);
   const stickyHeight = useRef(49);
   // Renew before expiry so a normal background read never blanks a valid snapshot.
-  const due = read.at !== undefined && (now - read.at >= 20000 || expired);
+  const due = read.at !== undefined && (now - read.at >= renewAfter || expired);
   const previousEnabled = useRef(enabled);
   useEffect(() => {
     // Enabling useRead already starts a request in its layout effect.

@@ -30,6 +30,10 @@ const USDC_ROW: SwapToken = { address: USDC_MINT, symbol: 'USDC', name: 'USD Coi
 /** The two featured rows, in the held feed's shape when it has one. */
 const FEATURED_ROWS: readonly SwapToken[] = [SOL_ROW, USDC_ROW];
 
+export function moveReceiptDecimals(symbol: string) {
+  return FEATURED_ROWS.find((token) => token.symbol === symbol)?.decimals;
+}
+
 /**
  * The SOLANA WALLET rows' tokens: SOL, USDC and every held token worth
  * $0.01 or more, sorted by USD value highest first (a value-less token --

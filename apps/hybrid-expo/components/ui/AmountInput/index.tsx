@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
 import { BackHandler, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { semantic, tokens } from '@/theme';
 import Motion, { FadeInUp, Easing, ReduceMotion, useReducedMotion } from 'react-native-reanimated';
@@ -20,6 +20,8 @@ export type AmountInputProps = {
   onFocus?: TextInputProps['onFocus'];
   onBlur?: TextInputProps['onBlur'];
   onDismiss?: () => void;
+  /** Opt in to owning the error UI and cancelling any pending confirmation. */
+  onInvalidDraft?: () => void;
   accessibilityLabel?: string;
   inputRef?: RefObject<TextInput | null> | ((node: TextInput | null) => void);
   /** Keeps the native keyboard disabled while focus controls a custom keypad. */
@@ -101,6 +103,7 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
     onFocus,
     onBlur,
     onDismiss,
+    onInvalidDraft,
     accessibilityLabel = 'Amount',
     inputRef,
     customKeypad = false,
@@ -112,24 +115,35 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
   const [invalid, setInvalid] = useState(false);
   const [focused, setFocused] = useState(false);
   const input = useRef<TextInput>(null);
+  const editable = !disabled && !readOnly;
+  // Android blurs the native field when editable switches off. A temporary
+  // read-only state must not dismiss a custom keypad under the user's finger.
+  const resumeFocus = useRef(false);
+  useEffect(() => {
+    if (editable && focused && resumeFocus.current) {
+      resumeFocus.current = false;
+      input.current?.focus();
+    }
+  }, [editable, focused]);
+  const dismiss = useCallback(() => {
+    resumeFocus.current = false;
+    setFocused(false);
+    input.current?.blur();
+    onDismiss?.();
+  }, [onDismiss]);
   useEffect(() => {
     if (!focused || !customKeypad) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      input.current?.blur();
-      onDismiss?.();
+      dismiss();
       return true;
     });
     return () => subscription.remove();
-  }, [customKeypad, focused, onDismiss]);
+  }, [customKeypad, focused, dismiss]);
   useImperativeHandle(forwardedRef, () => ({
     pressKey: (key) => pressKey(key),
     focus: () => input.current?.focus(),
-    dismiss: () => {
-      input.current?.blur();
-      onDismiss?.();
-    },
+    dismiss,
   }));
-  const editable = !disabled && !readOnly;
   const commit = (candidate: string) => {
     if (!editable) return;
     // Wallet accepts grouped English amounts without interpreting a thousands
@@ -140,22 +154,24 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
       precision,
       inlineSize ? '.' : localeSeparator,
     );
-    if (inlineSize) setInvalid(valid === null || (precision === 0 && valid.includes('.')));
+    if (inlineSize) {
+      const rejected = valid === null || (precision === 0 && valid.includes('.'));
+      if (onInvalidDraft) {
+        if (rejected) onInvalidDraft();
+      } else setInvalid(rejected);
+    }
     if (valid !== null && !(inlineSize && precision === 0 && valid.includes('.')))
       onChangeText(inlineSize && valid.startsWith('.') ? '0' + valid : valid);
   };
   const pressKey = (key: string) => {
-    if (key === 'dismiss') {
-      input.current?.blur();
-      onDismiss?.();
-      return;
-    }
+    if (key === 'dismiss') return dismiss();
     if (key === 'backspace') {
       commit(value.slice(0, -1));
       return;
     }
     if (key === 'decimal') {
       if (!value.includes('.') || !inlineSize) commit(value.includes('.') ? value : `${value || '0'}.`);
+      else onInvalidDraft?.();
       return;
     }
     commit(`${value}${key}`);
@@ -176,6 +192,7 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Edit ${accessibilityLabel}`}
+              accessibilityState={{ disabled: !editable }}
               disabled={!editable}
               onPress={() => input.current?.focus()}
             >
@@ -208,12 +225,19 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
             showSoftInputOnFocus={!(customKeypad || showKeypad)}
             value={value}
             editable={editable}
+            caretHidden={readOnly}
+            contextMenuHidden={readOnly}
             onChangeText={commit}
             onFocus={(event) => {
               setFocused(true);
               onFocus?.(event);
             }}
             onBlur={(event) => {
+              if (customKeypad && focused && readOnly) {
+                resumeFocus.current = true;
+                return;
+              }
+              resumeFocus.current = false;
               setFocused(false);
               onBlur?.(event);
             }}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Animated,
@@ -11,6 +11,7 @@ import {
   Text,
   View,
   useWindowDimensions,
+  type KeyboardEvent,
   type View as NativeView,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -23,8 +24,89 @@ import Motion, {
 } from "react-native-reanimated";
 import { tokens } from "@/theme";
 
+// Inline pickers share their containing tray's Back owner.
+export const TrayBackHandledByParent = createContext(false);
+
+// Inline Wallet content uses the same measured search height as its tray.
+export const TrayCompactSearch = createContext(false);
+
+// Android converts the IME origin and height to dp separately, with float rounding.
+const keyboardEdgeTolerance = 0.001;
+
+function useDockKeyboard(
+  enabled: boolean,
+  selectionId: number | undefined,
+  width: number,
+  height: number,
+  inset: number,
+  legacySwap: boolean,
+) {
+  const host = useRef<NativeView>(null);
+  const [frame, setFrame] = useState<KeyboardEvent["endCoordinates"]>();
+  const [bottom, setBottom] = useState<number>();
+  const measure = useRef<(() => void) | null>(null);
+
+  useLayoutEffect(() => {
+    // Changing editors with the keyboard open need not emit another didShow.
+    setFrame(enabled && Keyboard.isVisible() ? Keyboard.metrics() : undefined);
+    if (!enabled) return;
+    let current = true;
+    const show = Keyboard.addListener("keyboardDidShow", (event) => {
+      if (current) setFrame(event.endCoordinates);
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => {
+      if (current) setFrame(undefined);
+    });
+    return () => {
+      current = false;
+      show.remove();
+      hide.remove();
+    };
+  }, [enabled, selectionId]);
+
+  useLayoutEffect(() => {
+    setBottom(undefined);
+    if (!enabled) return;
+    // A resize may finish measuring before an earlier layout callback returns.
+    let revision = 0;
+    measure.current = () => {
+      const request = ++revision;
+      host.current?.measureInWindow((_x, y, _w, h) => {
+        if (request === revision && h > 0) setBottom(y + h);
+      });
+    };
+    measure.current();
+    return () => {
+      revision++;
+      measure.current = null;
+    };
+  }, [height, width, enabled, selectionId]);
+
+  // A floating keyboard or a thin IME strip leaves the bottom safe area exposed.
+  const docked = enabled && frame && Number.isFinite(frame.screenY) && (legacySwap || (
+    Number.isFinite(frame.height) && Number.isFinite(frame.width) &&
+    frame.height > inset && frame.width >= width - 1 &&
+    frame.screenY + frame.height >= height - inset - keyboardEdgeTolerance
+  ));
+  const top = docked ? frame.screenY : null;
+  return {
+    host,
+    measure,
+    top,
+    lift: top === null ? 0 : Math.max(0, (bottom ?? height) - top),
+    compact: enabled && Math.min(height, top ?? height) < 485,
+  };
+}
+
 export type ActionTrayProps = {
+  foreground?: boolean;
+  backHandledByParent?: boolean;
+  selectionId?: number;
   walletDock?: {
+    amountForm?: boolean;
+    /** Reserve the compact public price strip above scrollable token details. */
+    market?: boolean;
+    onBack?: () => void;
     pulledHeight?: number;
     measuredFit?: React.MutableRefObject<number>;
     expanded: boolean;
@@ -33,6 +115,7 @@ export type ActionTrayProps = {
   swap?: boolean;
   entering?: boolean;
   searching?: boolean;
+  recipient?: boolean;
   dismissEntry?: () => void;
   visible: boolean;
   title: string;
@@ -56,10 +139,11 @@ export function ActionTray({
   swap,
   entering,
   searching,
+  recipient,
   dismissEntry,
   title,
   onDismiss,
-  children,
+  children: content,
   above,
   footer,
   locked = false,
@@ -68,6 +152,9 @@ export function ActionTray({
   scrollable = true,
   restoreFocusRef,
   keyboardHandledByParent = false,
+  foreground = true,
+  backHandledByParent = false,
+  selectionId,
 }: ActionTrayProps) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight, width } = useWindowDimensions();
@@ -90,18 +177,10 @@ export function ActionTray({
   }, [swap, visible, isDock]);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [hostWidth, setHostWidth] = useState<number>();
-  const [keyboardTop, setTop] = useState<number | null>(null);
-  const [hostBottom, setBottom] = useState(windowHeight);
-  const host = useRef<NativeView>(null);
-  useEffect(() => {
-    if (!swap) return;
-    const show = Keyboard.addListener("keyboardDidShow", (e) => setTop(e.endCoordinates.screenY));
-    const hide = Keyboard.addListener("keyboardDidHide", () => setTop(null));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, [swap]);
+  const keyboard = useDockKeyboard(
+    visible && foreground && !!(searching || recipient),
+    selectionId, width, windowHeight, insets.bottom, !!swap && !walletDock,
+  );
   const available = Math.max(0, windowHeight - insets.top - keyboardHeight - 12);
   const bound = Math.min(maxHeight ?? available, available);
   const translateY = useRef(new Animated.Value(bound)).current;
@@ -155,34 +234,36 @@ export function ActionTray({
   }, [bound, reduced, restoreFocusRef, translateY, visible]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || backHandledByParent) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (Keyboard.isVisible()) {
         Keyboard.dismiss();
         return true;
       }
-      if (swap && entering) {
-        dismissEntry?.();
+      if (entering && dismissEntry) {
+        dismissEntry();
         return true;
       }
-      if (!lockedRef.current) dismissRef.current();
+      if (!lockedRef.current) (dock.current?.onBack ?? dismissRef.current)();
       return true;
     });
     return () => subscription.remove();
-  }, [visible, swap, entering, dismissEntry]);
+  }, [visible, entering, dismissEntry, backHandledByParent]);
 
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const area = useRef(windowHeight);
   const panel = useRef(0);
   const fitted = useRef(0);
   const origin = useRef(0);
+  const dragSelection = useRef<number | null>(null);
   const pulling = walletDock?.pulledHeight;
   const directHeight = pulling ?? dragHeight;
   const dock = useRef(walletDock);
   dock.current = walletDock;
   useEffect(() => {
     setDragHeight(null);
-  }, [visible, title, locked]);
+    dragSelection.current = null;
+  }, [visible, title, locked, selectionId]);
   const pan = useMemo(
     () =>
       PanResponder.create({
@@ -193,8 +274,10 @@ export function ActionTray({
           Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
         onPanResponderGrant: () => {
           origin.current = panel.current;
+          dragSelection.current = selectionId ?? null;
         },
         onPanResponderMove: (_, gesture) => {
+          if (selectionId !== undefined && dragSelection.current !== selectionId) return;
           if (dock.current) {
             if (!lockedRef.current)
               setDragHeight(Math.min(area.current, Math.max(104, origin.current - gesture.dy)));
@@ -203,6 +286,8 @@ export function ActionTray({
           if (!locked && !swap) translateY.setValue(Math.max(0, gesture.dy));
         },
         onPanResponderRelease: (_, gesture) => {
+          if (selectionId !== undefined && dragSelection.current !== selectionId) return;
+          dragSelection.current = null;
           if (dock.current) {
             setDragHeight(null);
             if (lockedRef.current) return;
@@ -223,6 +308,7 @@ export function ActionTray({
             }).start();
         },
         onPanResponderTerminate: () => {
+          dragSelection.current = null;
           if (dock.current) {
             setDragHeight(null);
             return;
@@ -233,10 +319,13 @@ export function ActionTray({
           }).start();
         },
       }),
-    [locked, translateY, swap],
+    [locked, translateY, swap, selectionId],
   );
 
   if (!visible) return null;
+  const children = backHandledByParent
+    ? <TrayBackHandledByParent.Provider value>{content}</TrayBackHandledByParent.Provider>
+    : content;
   if (swap || walletDock) {
     const Host = walletDock ? Motion.View : View;
     const exit =
@@ -247,30 +336,32 @@ export function ActionTray({
       .easing(Easing.bezier(0.22, 0.86, 0.22, 1))
       .reduceMotion(ReduceMotion.System);
     const gutter = (hostWidth ?? width) <= 355 ? 11 : 17;
-    const lift = searching && keyboardTop !== null ? Math.max(0, hostBottom - keyboardTop) : 0;
+    const compactSearch = !!searching && keyboard.compact;
     const grip = <View style={{ width: 48, height: 5, borderRadius: 3, backgroundColor: "#6B95A1" }} />;
     return (
       <Host
         {...(exit ? { exiting: exit } : {})}
-        ref={host}
-        accessibilityViewIsModal
-        pointerEvents={pulling ? "none" : "auto"}
+        ref={keyboard.host}
+        accessibilityViewIsModal={foreground}
+        accessibilityElementsHidden={!foreground || !!pulling}
+        importantForAccessibility={foreground && !pulling ? "auto" : "no-hide-descendants"}
+        pointerEvents={!foreground || pulling ? "none" : "auto"}
         onLayout={(event) => {
           area.current = event.nativeEvent.layout.height;
           setHostWidth(event.nativeEvent.layout.width);
-          host.current?.measureInWindow((_x, y, _w, h) => setBottom(y + h));
+          keyboard.measure.current?.();
         }}
         style={{
           position: "absolute",
           inset: 0,
           backgroundColor: swap || walletDock ? "#031F2C" : "#0006",
           paddingTop: entering ? insets.top : 0,
-          paddingBottom: lift,
+          paddingBottom: keyboard.lift,
         }}
       >
         <Motion.View
           layout={directHeight == null ? transition : undefined}
-          style={{ flex: 1, overflow: "hidden" }}
+          style={{ flex: 1, overflow: "hidden", minHeight: walletDock?.market ? "23%" : undefined }}
         >
           {above}
         </Motion.View>
@@ -285,7 +376,7 @@ export function ActionTray({
               directHeight == null &&
               opened &&
               !entering &&
-              !searching
+              !searching && !recipient
             ) {
               fitted.current = panel.current;
               if (walletDock.measuredFit) walletDock.measuredFit.current = panel.current;
@@ -313,10 +404,10 @@ export function ActionTray({
             backgroundColor: "#063343",
             borderTopWidth: 1,
             borderColor: "#185A70",
-            paddingHorizontal: walletDock ? 16 : gutter,
+            paddingHorizontal: walletDock && !walletDock.amountForm ? 16 : gutter,
             paddingBottom: entering
               ? Math.max(14, insets.bottom)
-              : searching && keyboardTop === null
+              : (searching || recipient) && keyboard.top === null
                 ? Math.max(2, insets.bottom)
                 : 2,
           }}
@@ -349,13 +440,13 @@ export function ActionTray({
           ) : (
             <View
               style={{
-                minHeight: searching && keyboardTop !== null && keyboardTop < 485 ? 38 : 42,
+                minHeight: compactSearch ? 38 : 42,
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
               }}
             >
-              <Text accessibilityRole="header" style={{ color: "#F5FAFC", fontSize: 18, fontWeight: "600" }}>
+              <Text accessibilityRole="header" style={{ color: "#F5FAFC", fontSize: 18, fontWeight: "600", maxWidth: walletDock?.onBack ? "38%" : undefined }}>
                 {title}
               </Text>
               <View
@@ -395,7 +486,7 @@ export function ActionTray({
                 onPress={onDismiss}
                 style={{
                   minWidth: 52,
-                  minHeight: searching && keyboardTop !== null && keyboardTop < 485 ? 38 : 42,
+                  minHeight: compactSearch ? 38 : 42,
                   alignItems: "flex-end",
                   justifyContent: "center",
                 }}
@@ -412,7 +503,7 @@ export function ActionTray({
             <ScrollView
               keyboardShouldPersistTaps="handled"
               onContentSizeChange={(_, height) => {
-                if (walletDock.measuredFit && !entering && !searching)
+                if (walletDock.measuredFit && !entering && !searching && !recipient)
                   walletDock.measuredFit.current = Math.min(
                     area.current,
                     height + 42 + (footer ? 74 : 0) + 3,
@@ -421,7 +512,7 @@ export function ActionTray({
               scrollEnabled={!searching}
               style={{ flexShrink: 1, flexGrow: walletDock.expanded ? 1 : 0 }}
             >
-              {children}
+              <TrayCompactSearch.Provider value={compactSearch}>{children}</TrayCompactSearch.Provider>
             </ScrollView>
           ) : (
             children

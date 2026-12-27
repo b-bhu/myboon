@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useWallet } from '@/hooks/useWallet';
 import { semantic, tokens } from '@/theme';
@@ -23,28 +23,64 @@ function useRead<T>(path: string, enabled: boolean, version: number) {
 }
 
 function Action({ label, press, disabled }: { label: string; press: () => void; disabled?: boolean }) {
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={press}
+  // A delayed native press from a dismissed review cannot start a new exit.
+  const live = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    live.current = disabled ? null : press;
+    return () => { live.current = null; };
+  }, [press, disabled]);
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={() => { if (live.current === press) press(); }}
     style={[styles.action, disabled && { opacity: 0.45 }]}>
     <Text style={styles.link}>{label}</Text>
   </Pressable>;
 }
 
-export function PacificaExit({ owner, onOpenMove }: {
+// AppView retains only the operation across privacy changes. Wallet access,
+// reads and unconfirmed reviews belong to the visible exit body.
+export function usePacificaExitRequest(owner: string | null) {
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ owner: string; message: string }>();
+  const [version, refresh] = useState(0);
+  async function submit(run: () => Promise<unknown>) {
+    if (!owner || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setResult(undefined);
+    try {
+      await run();
+      setResult({ owner, message: 'Request submitted. Refresh to verify your remaining exposure.' });
+    } catch {
+      setResult({ owner, message: 'Could not confirm the result. Check Pacifica before trying again.' });
+    } finally {
+      pending.current = false;
+      setBusy(false);
+      refresh(v => v + 1);
+    }
+  }
+  return { busy, version, refresh, submit, message: result?.owner === owner ? result.message : '' };
+}
+
+export function PacificaExit({ owner, onOpenMove, request }: {
   owner: string | null; onOpenMove?: (prefill: MovePrefill) => void;
+  request: ReturnType<typeof usePacificaExitRequest>;
 }) {
   const wallet = useWallet();
   const current = useRef(wallet);
   current.current = wallet;
   const mounted = useRef(true);
-  const pending = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const [review, setReview] = useState<Exit>();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  const [version, refresh] = useState(0);
+  const [review, renderReview] = useState<Exit>();
+  // Dismissing or replacing the review retires it before React commits.
+  const activeReview = useRef<Exit | undefined>(undefined);
+  function setReview(next: Exit | undefined) {
+    activeReview.current = next;
+    renderReview(next);
+  }
+  const { busy, version, refresh, message, submit } = request;
   const available = !!owner && wallet.connected && wallet.address === owner;
   const query = '?account=' + encodeURIComponent(owner ?? '');
   const account = useRead<RawAccountInfo>('/account' + query, available, version);
@@ -54,31 +90,19 @@ export function PacificaExit({ owner, onOpenMove }: {
   const canSign = !!wallet.signMessage && !busy;
   const balance = account?.available_to_withdraw;
   const validBalance = typeof balance === 'string' && /^\d+(?:\.\d+)?$/.test(balance) && Number.isFinite(Number(balance));
-  const confirm = async (exit: Exit) => {
-    if (pending.current) return;
-    pending.current = true;
-    setBusy(true);
+  const confirm = (exit: Exit) => {
+    if (activeReview.current !== exit) return;
     setReview(undefined);
-    setMessage('');
-    try {
-      await exit.run(async bytes => {
-        const live = current.current;
-        if (!mounted.current || !live.connected || live.address !== owner || !live.signMessage) {
-          throw Error('Wallet changed');
-        }
-        const signature = await live.signMessage(bytes);
-        if (!mounted.current || current.current.address !== owner) throw Error('Wallet changed');
-        if (!(signature instanceof Uint8Array)) throw Error('Expected one signature');
-        return signature;
-      });
-      setMessage('Request submitted. Refresh to verify your remaining exposure.');
-    } catch {
-      setMessage('Could not confirm the result. Check Pacifica before trying again.');
-    } finally {
-      pending.current = false;
-      setBusy(false);
-      refresh(v => v + 1);
-    }
+    void submit(() => exit.run(async bytes => {
+      const live = current.current;
+      if (!mounted.current || !live.connected || live.address !== owner || !live.signMessage) {
+        throw Error('Wallet changed');
+      }
+      const signature = await live.signMessage(bytes);
+      if (!mounted.current || current.current.address !== owner) throw Error('Wallet changed');
+      if (!(signature instanceof Uint8Array)) throw Error('Expected one signature');
+      return signature;
+    }));
   };
   const status = (value: unknown) => <Text style={styles.text}>{value === undefined ? 'Loading…' : 'Unavailable'}</Text>;
   return (

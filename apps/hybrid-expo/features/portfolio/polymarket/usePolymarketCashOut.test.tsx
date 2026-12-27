@@ -78,12 +78,15 @@ test('collect blocks duplicate in-flight and already-collected requests, but sco
     return Promise.resolve({ ok: true });
   });
   let state!: Record<string, unknown>;
-  let client = {};
+  const firstPosition = basePosition('proxy-a');
+  const secondPosition = basePosition('proxy-b');
+  let client = { account: { wallet: 'proxy-a' } };
   function Harness() {
     state = useCashOut({
       poly: { client, canSignLocally: true, enable: async () => {} },
       loadPortfolio: async () => {},
-      actionsDisabled: false,
+      actionsDisabled: false, positions: [], sellQuotes: {},
+      redeemablePositions: [firstPosition, secondPosition],
       setOpenOrders: () => {},
       setActivityFreshness: () => {},
     });
@@ -94,7 +97,6 @@ test('collect blocks duplicate in-flight and already-collected requests, but sco
   await act(async () => {
     renderer = create(React.createElement(Harness));
   });
-  const firstPosition = basePosition('proxy-a');
   let first!: Promise<void>;
   await act(async () => {
     first = (state.collect as (p: PortfolioPosition) => Promise<void>)(firstPosition);
@@ -113,12 +115,12 @@ test('collect blocks duplicate in-flight and already-collected requests, but sco
   });
   assert.deepEqual(requests, ['condition'], 'successful settlement cannot be submitted again');
 
-  client = {};
+  client = { account: { wallet: 'proxy-b' } };
   await act(async () => {
     renderer.update(React.createElement(Harness));
   });
   await act(async () => {
-    await (state.collect as (p: PortfolioPosition) => Promise<void>)(basePosition('proxy-b'));
+    await (state.collect as (p: PortfolioPosition) => Promise<void>)(secondPosition);
   });
   assert.deepEqual(
     requests,

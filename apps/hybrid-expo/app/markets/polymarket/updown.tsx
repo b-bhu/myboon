@@ -30,7 +30,6 @@ import { makePendingOpenOrder } from '@/features/polymarket/pendingOpenOrders';
 import { usePositionSellQuotes } from '@/features/polymarket/positionSellQuotes';
 import {
   fetchClobBalance,
-  fetchLivePrices,
   fetchMarketPositions,
   fetchOrderbook,
   fetchUpDownHistory,
@@ -41,6 +40,8 @@ import {
   type UpDownRound,
 } from '@/features/polymarket/polymarket.api';
 import type { Orderbook } from '@/features/polymarket/polymarket.types';
+import { useActiveSelection } from '@/features/polymarket/catalog/selectionHistory';
+import { usePolymarketMarketStream } from '@/features/polymarket/usePolymarketMarketStream';
 import { usePolymarketQuickAmounts } from '@/features/polymarket/usePolymarketQuickAmounts';
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
@@ -210,14 +211,11 @@ export default function PolymarketUpDownScreen() {
   const [surface, setSurface] = useState<Surface>('chart');
   const [selectedSide, setSelectedSide] = useState<PickSide>('up');
   const [rounds, setRounds] = useState<Awaited<ReturnType<typeof fetchUpDownRounds>> | null>(null);
-  const [history, setHistory] = useState<UpDownHistory | null>(null);
-  const [books, setBooks] = useState<BooksState>(EMPTY_BOOKS);
-  const [livePrices, setLivePrices] = useState<Record<string, number | null>>({});
+  const [chart, setHistory] = useState<UpDownHistory | null>(null);
   const [positions, setPositions] = useState<PortfolioPosition[]>([]);
   const [cashBalance, setCashBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [bookLoading, setBookLoading] = useState(false);
   const [positionsLoading, setPositionsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -235,10 +233,23 @@ export default function PolymarketUpDownScreen() {
   const snapshotInFlightRef = useRef(false);
 
   const round = rounds?.[asset]?.[duration] ?? null;
-  const phase = getRoundPhase(round, now);
+  const history = chart?.slug === round?.slug ? chart : null;
+  const scheduledPhase = getRoundPhase(round, now);
+  const stream = usePolymarketMarketStream(round?.clobTokenIds ?? [], { enabled: scheduledPhase === 'open' });
+  const phase = stream.closed.length ? 'settling' : scheduledPhase;
   const upTokenId = round?.clobTokenIds[0] ?? null;
   const downTokenId = round?.clobTokenIds[1] ?? null;
-  const roundKey = `${asset}:${duration}:${round?.slug ?? ''}`;
+  const roundKey = `${asset}:${duration}:${round?.slug ?? ''}:${upTokenId}:${downTokenId}`;
+  const activeSelection = useActiveSelection(
+    phase === 'open' ? (selectedSide === 'down' ? downTokenId : upTokenId) : null,
+  );
+  const activeRound = useRef<string | null>(null);
+  activeRound.current = phase === 'open' ? roundKey : null;
+  const livePrices = stream.prices;
+  const books: BooksState = phase === 'open' && upTokenId && downTokenId
+    ? { up: stream.books[upTokenId] ?? null, down: stream.books[downTokenId] ?? null }
+    : EMPTY_BOOKS;
+  const bookLoading = stream.status === 'connecting' && !books.up && !books.down;
 
   const loadRounds = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
     if (!silent) setLoading(true);
@@ -256,36 +267,17 @@ export default function PolymarketUpDownScreen() {
   }, []);
 
   const loadHistory = useCallback(async () => {
+    if (!round?.slug) return;
     setHistoryLoading(true);
     try {
       const next = await fetchUpDownHistory(asset, duration);
-      setHistory(next);
+      if (next.slug === round.slug && activeRound.current === roundKey) setHistory(next);
     } catch {
-      setHistory(null);
+      if (activeRound.current === roundKey) setHistory(null);
     } finally {
       setHistoryLoading(false);
     }
-  }, [asset, duration]);
-
-  const loadBooksAndPrices = useCallback(async () => {
-    if (!upTokenId || !downTokenId) {
-      setBooks(EMPTY_BOOKS);
-      setLivePrices({});
-      return;
-    }
-    setBookLoading(true);
-    const [upResult, downResult, priceResult] = await Promise.allSettled([
-      fetchOrderbook(upTokenId),
-      fetchOrderbook(downTokenId),
-      fetchLivePrices([upTokenId, downTokenId]),
-    ]);
-    setBooks({
-      up: upResult.status === 'fulfilled' ? upResult.value : null,
-      down: downResult.status === 'fulfilled' ? downResult.value : null,
-    });
-    if (priceResult.status === 'fulfilled') setLivePrices(priceResult.value);
-    setBookLoading(false);
-  }, [downTokenId, upTokenId]);
+  }, [asset, duration, round?.slug, roundKey]);
 
   const loadWalletData = useCallback(async () => {
     const gammaAddress = poly.tradingAddress ?? poly.polygonAddress;
@@ -313,22 +305,20 @@ export default function PolymarketUpDownScreen() {
       await Promise.allSettled([
         loadRounds({ silent: true }),
         loadHistory(),
-        loadBooksAndPrices(),
         loadWalletData(),
       ]);
     } finally {
       snapshotInFlightRef.current = false;
     }
-  }, [loadBooksAndPrices, loadHistory, loadRounds, loadWalletData]);
+  }, [loadHistory, loadRounds, loadWalletData]);
 
   useEffect(() => { void loadRounds(); }, [loadRounds]);
   useEffect(() => { void loadHistory(); }, [loadHistory, round?.slug]);
-  useEffect(() => { void loadBooksAndPrices(); }, [loadBooksAndPrices]);
   useEffect(() => { void loadWalletData(); }, [loadWalletData]);
 
   useEffect(() => {
     setHistory(null);
-    setBooks(EMPTY_BOOKS);
+    setPendingComposerSide(null);
     setPositionFace(false);
     setComposerOpen(false);
   }, [roundKey]);
@@ -462,7 +452,7 @@ export default function PolymarketUpDownScreen() {
   }
 
   async function submitRoundOrder(params: { mode: ComposerMode; limitPriceCents: number }) {
-    if (!round || !poly.client || submitting || submitInFlightRef.current) return;
+    if (!round || phase !== 'open' || !poly.client || submitting || submitInFlightRef.current) return;
     const spend = Number.parseFloat(amount);
     const tokenId = selectedSide === 'down' ? downTokenId : upTokenId;
     if (!tokenId || !Number.isFinite(spend) || spend <= 0) return;
@@ -473,6 +463,9 @@ export default function PolymarketUpDownScreen() {
       if (!poly.client) throw new Error('Wallet session not ready');
 
       const freshBook = await fetchOrderbook(tokenId).catch(() => null);
+      if (activeSelection.current !== tokenId || activeRound.current !== roundKey
+        || getRoundPhase(round, Date.now()) !== 'open') return;
+      if (!freshBook) throw new Error('Unable to verify the current order book. Try again in a moment.');
       const quote = buildExecutableBuyQuote(freshBook, spend);
       const isLimit = params.mode === 'limit';
       let price: number;
@@ -491,7 +484,7 @@ export default function PolymarketUpDownScreen() {
 
       const minimumGuardrail = getMinimumOrderGuardrail({
         orderSize: size,
-        minimumOrderSize: freshBook?.minOrderSize,
+        minimumOrderSize: freshBook.minOrderSize,
         executionPrice: isLimit ? price : quote.averagePrice,
       });
       if (minimumGuardrail) {

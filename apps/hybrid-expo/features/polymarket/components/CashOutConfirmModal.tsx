@@ -61,12 +61,20 @@ export function CashOutConfirmModal({
   const lines = position ? cashOutSheetLines(position, quote) : null;
   const canConfirm =
     !!position && position.size > 0 && !!quote?.executable && quote.limitPrice !== null && !submitting;
-  const swipeDisabled = !canConfirm || !(lines?.swipeEnabled ?? false);
+  const swipeDisabled = !visible || !canConfirm || !lines?.swipeEnabled;
+  // A queued accessibility activation belongs to the quote the user saw.
+  // Remount on changes so that it cannot pick up a newer onComplete handler.
+  const reviewKey = JSON.stringify([
+    swipeDisabled, position?.proxyWallet, position?.conditionId, position?.asset,
+    position?.outcomeIndex, position?.outcome, position?.title, position?.size,
+    position?.avgPrice, position?.currentValue, quote?.requestedShares,
+    quote?.filledShares, quote?.bestBid, quote?.limitPrice, quote?.estimatedProceeds,
+  ]);
 
   const handleSwipeComplete = useCallback(() => {
-    if (!position || quote?.limitPrice === null || quote?.limitPrice === undefined) return;
+    if (swipeDisabled || !position || quote?.limitPrice === null || quote?.limitPrice === undefined) return;
     onConfirm(position.size, quote.limitPrice);
-  }, [onConfirm, position, quote]);
+  }, [onConfirm, position, quote, swipeDisabled]);
 
   const statusMessage = quoteLoading
     ? 'Refreshing live bid quote...'
@@ -130,6 +138,7 @@ export function CashOutConfirmModal({
 
             <Text style={styles.swipeCaption}>{lines.swipeCaption}</Text>
             <SwipeToConfirm
+              key={reviewKey}
               testID="cash-out-swipe"
               label={lines.swipeStrong}
               accent="pos"

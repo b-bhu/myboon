@@ -90,11 +90,13 @@ export function createSwapPendingStore(
   }
 
   function update(mutator: (rows: PendingSwapExecution[]) => PendingSwapExecution[]): Promise<void> {
-    writeChain = writeChain.then(async () => {
+    const write = writeChain.then(async () => {
       const rows = await read();
       await storage.setItem(STORAGE_KEY, JSON.stringify(mutator(rows)));
     });
-    return writeChain;
+    // Report this write's error to its caller, but let the next operation retry.
+    writeChain = write.catch(() => undefined);
+    return write;
   }
 
   return {

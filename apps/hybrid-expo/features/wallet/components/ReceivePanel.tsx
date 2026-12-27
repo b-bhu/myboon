@@ -26,8 +26,8 @@
  */
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -36,7 +36,7 @@ import { tokens } from '@/theme';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { swapTheme as color } from '@/features/swap/swap.theme';
-import { SOLANA_ADDRESS_PATTERN } from '../send-address';
+import { sendAddressError } from '../send-address';
 import { ChainMark, type ChainMarkName } from '@/features/wallet/components/ChainMarks';
 import {
   receivePanelCopy,
@@ -102,22 +102,80 @@ function DormantNote({ network }: { network: string }) {
   );
 }
 
-export function ReceivePanel({
-  solanaAddress,
-  evmAddress,
-  chains,
+// One mounted button owns one eligible target. Changing the key also retires
+// native presses that would otherwise release against the next button's props.
+function CopyAddress({
+  address,
+  label,
+  enabled,
+  isCurrent,
 }: {
-  solanaAddress: string | null;
-  evmAddress: string | null;
-  chains: readonly Chain[];
+  address: string;
+  enabled: boolean;
+  label: string;
+  isCurrent: () => boolean;
 }) {
-  const [chain, setChain] = useState<ReceiveChain>('solana');
   const [feedback, setFeedback] = useState<'copied' | 'failed' | null>(null);
   const copied = feedback === 'copied';
   const generation = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const live = useRef<(() => boolean) | null>(null);
+  useLayoutEffect(() => {
+    live.current = enabled ? isCurrent : null;
+    return () => { live.current = null; };
+  }, [enabled, isCurrent]);
+  useLayoutEffect(() => () => clearTimeout(timer.current), []);
+
+  async function handleCopy() {
+    if (!live.current?.()) return;
+    clearTimeout(timer.current);
+    const attempt = ++generation.current;
+    setFeedback(null);
+    const ok = await Clipboard.setStringAsync(address).catch(() => false);
+    if (generation.current !== attempt || !live.current?.()) return;
+    if (ok) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setFeedback(ok ? 'copied' : 'failed');
+    timer.current = setTimeout(() => {
+      if (generation.current === attempt) setFeedback(null);
+    }, 1500);
+  }
+
+  return (
+    <Pressable
+      disabled={!enabled}
+      onPress={handleCopy}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [styles.copy, pressed && styles.pressed]}
+    >
+      <MaterialIcons
+        name={copied ? 'check' : 'content-copy'}
+        size={16}
+        color={copied ? tokens.colors.viridian : tokens.colors.accent}
+      />
+      <Text style={[styles.copyLabel, copied && { color: tokens.colors.viridian }]}>
+        {copied ? 'Address copied' : feedback === 'failed' ? 'Copy failed · Retry' : label}
+      </Text>
+    </Pressable>
+  );
+}
+
+export function ReceivePanel({
+  solanaAddress,
+  evmAddress,
+  chains,
+  foreground = true,
+  isCurrent,
+}: {
+  solanaAddress: string | null;
+  evmAddress: string | null;
+  chains: readonly Chain[];
+  foreground?: boolean;
+  isCurrent?: () => boolean;
+}) {
+  const [chain, setChain] = useState<ReceiveChain>('solana');
   const address = chain === 'solana' ? solanaAddress : evmAddress;
-  const valid = address && (chain === 'solana' ? SOLANA_ADDRESS_PATTERN : /^0x[0-9a-f]{40}$/i).test(address);
+  const valid = address && (chain === 'solana' ? !sendAddressError(address) : /^0x[0-9a-f]{40}$/i.test(address));
   const state: ReceivePanelStateName =
     !valid && address
       ? 'not-connected'
@@ -129,30 +187,38 @@ export function ReceivePanel({
         });
   const network = NETWORK_LABEL[chain];
   const copy = receivePanelCopy(chain);
-
+  // Invalidate immediately, even if a blur and return are batched together.
+  const epoch = useRef(0);
+  const [visit, setVisit] = useState(0);
+  const [active, setActive] = useState(AppState.currentState == null || AppState.currentState === 'active');
+  const [focused, setFocused] = useState(true);
+  const enabled = foreground && active && focused;
+  const interrupt = () => setVisit(++epoch.current);
   useLayoutEffect(() => {
-    setFeedback(null);
+    const listener = AppState.addEventListener('change', (status) => {
+      if (status !== 'active') interrupt();
+      setActive(status === 'active');
+    });
+    const blur = Platform.OS === 'android' ? AppState.addEventListener('blur', () => {
+      interrupt();
+      setFocused(false);
+    }) : null;
+    const focus = Platform.OS === 'android' ? AppState.addEventListener('focus', () => setFocused(true)) : null;
     return () => {
-      generation.current++;
-      clearTimeout(timer.current);
+      listener.remove();
+      blur?.remove();
+      focus?.remove();
     };
-  }, [chain, state, solanaAddress, evmAddress]);
-
-  const handleCopy = useCallback(async () => {
-    if (!address || state !== 'connected') return;
-    clearTimeout(timer.current);
-    const current = ++generation.current;
-    const ok = await Clipboard.setStringAsync(address).catch(() => false);
-    if (generation.current !== current) return;
-    if (ok) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    setFeedback(ok ? 'copied' : 'failed');
-    timer.current = setTimeout(() => setFeedback(null), 1500);
-  }, [address, state]);
+  }, []);
+  function select(next: ReceiveChain) {
+    if (next !== chain) interrupt();
+    setChain(next);
+  }
 
   return (
     <View style={styles.panel}>
       <View style={styles.card}>
-        <NetworkToggle chain={chain} onSelect={setChain} />
+        <NetworkToggle chain={chain} onSelect={select} />
         {state === 'connected' && address !== null ? (
           <View style={styles.qrBody} accessibilityLabel={`${network} receive address`}>
             <View style={styles.qrTile}>
@@ -184,21 +250,15 @@ export function ReceivePanel({
             <Text style={styles.dstripLine}>{copy.strip[0]}</Text>
             <Text style={styles.dstripLine}>{copy.strip[1]}</Text>
           </View>
-          <Pressable
-            onPress={handleCopy}
-            accessibilityRole="button"
-            accessibilityLabel={copy.copyLabel}
-            style={({ pressed }) => [styles.copy, pressed && styles.pressed]}
-          >
-            <MaterialIcons
-              name={copied ? 'check' : 'content-copy'}
-              size={16}
-              color={copied ? tokens.colors.viridian : tokens.colors.accent}
+          {address && (
+            <CopyAddress
+              key={JSON.stringify([visit, chain, address, enabled])}
+              enabled={enabled}
+              address={address}
+              label={copy.copyLabel}
+              isCurrent={() => visit === epoch.current && (isCurrent?.() ?? true)}
             />
-            <Text style={[styles.copyLabel, copied && { color: tokens.colors.viridian }]}>
-              {copied ? 'Address copied' : feedback === 'failed' ? 'Copy failed · Retry' : copy.copyLabel}
-            </Text>
-          </Pressable>
+          )}
         </>
       ) : null}
     </View>

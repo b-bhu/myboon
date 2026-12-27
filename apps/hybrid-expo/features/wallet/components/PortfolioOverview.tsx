@@ -3,13 +3,13 @@ import { SvgXml } from 'react-native-svg';
 import { SOLANA_MARK_SVG } from './ChainMarks';
 import { periods } from '../token-history';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, Text, View, StyleSheet, useWindowDimensions } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, type SharedValue } from 'react-native-reanimated';
 import type { WalletHoldings } from '@myboon/shared/wallet-summary';
 import { swapTheme as c } from '@/features/swap/swap.theme';
-import { type WalletSourcesState, type WalletTotals } from '../wallet.types';
-import { balanceCoverage, solWindow, solSeries } from '../value-history';
+import type { WalletSourcesState } from '../wallet.types';
+import { type balanceCoverage, solWindow, solSeries, type PortfolioBalance } from '../value-history';
 import { type Period, type Sample } from '../token-history';
 import { MarketCredit } from '@/components/MarketCredit';
 import { Action, s } from './WalletRead';
@@ -20,12 +20,29 @@ import RollingNumber from '@/components/ui/RollingNumber';
 
 function holdingQuantity(raw: string, decimals: number): string {
   if (!/^\d+$/.test(raw) || !Number.isInteger(decimals) || decimals < 0 || decimals > 255)
-    return 'Unknown units';
+    return 'Unknown';
   const scale = 10n ** BigInt(decimals);
   const amount = BigInt(raw);
   const whole = amount / scale;
   const fractional = (amount % scale).toString().padStart(decimals, '0').replace(/0+$/, '');
   return fractional ? `${whole}.${fractional}` : whole.toString();
+}
+
+type Coverage = ReturnType<typeof balanceCoverage>;
+
+/** Keep token quantities below Holdings, outside the measured overview. */
+export function UnpricedHoldings({ coverage }: { coverage: Coverage }) {
+  const rows = coverage.unpricedItems.length ? coverage.unpricedItems : coverage.missingMarks;
+  return rows.map((item, index) => {
+    const quantity = 'quantityRaw' in item
+      ? holdingQuantity(item.quantityRaw, item.decimals)
+      : item.balance ?? 'Unknown';
+    return (
+      <Text key={item.mint + ':' + index} style={s.note}>
+        {item.symbol?.trim() || item.mint} · {quantity} units · Unpriced
+      </Text>
+    );
+  });
 }
 
 type Props = {
@@ -34,10 +51,10 @@ type Props = {
   active: boolean;
   hidden: boolean;
   toggle: () => void;
-  spot?: import('@myboon/shared/wallet-summary').SpotSummary | null;
+  coverage: Coverage;
   scroll: SharedValue<number>;
-  note: string;
-  totals: WalletTotals;
+  legacyFunded?: boolean;
+  resolving?: boolean;
   walletSources: WalletSourcesState;
   summaryLoading: boolean;
   holdings: { data?: WalletHoldings; loading: boolean; error?: string; retry: () => void };
@@ -45,7 +62,7 @@ type Props = {
   onPreviewChange?: (node: React.ReactNode) => void;
   contracted?: boolean;
   clearPin?: () => void;
-  onCompactValue?: (value: string) => void;
+  onCompactValue?: (value: PortfolioBalance) => void;
   onMainBalanceBottom?: (bottom: number) => void;
 };
 
@@ -55,12 +72,10 @@ export function PortfolioOverview({
   active,
   hidden,
   toggle,
-  spot,
-
+  coverage: current,
   scroll,
-  note,
-
-  totals,
+  legacyFunded,
+  resolving,
   walletSources,
   summaryLoading,
   holdings,
@@ -130,23 +145,38 @@ export function PortfolioOverview({
     }
   }, [refreshKey]);
   const market = useSolPrice(active, period, refresh);
+  const retryable = useRef<Quote | null>(null);
+  useLayoutEffect(() => {
+    retryable.current = active && market.error && !market.loading ? market : null;
+    return () => { retryable.current = null; };
+  }, [active, market]);
+  function retryMarket() {
+    // A double tap or a delayed press must not restart a successor request.
+    if (retryable.current !== market) return;
+    retryable.current = null;
+    bump((n) => n + 1);
+  }
   const { grid = [], latest, delta, incomplete, size, attribution } = market.series ?? {};
-  const times = grid.map((p) => p.time);
+  // A single close still has a full grid of gaps. Removing the scrub targets
+  // resets the shared cursor even if the range and UTC window did not change.
+  const hasChart = (size ?? 0) > 1;
+  const times = hasChart ? grid.map((p) => p.time) : [];
   const scrubber = useTimeScrubber({
     times,
     width: width - 32,
     bounds: { start: times[0] ?? 0, end: times.at(-1) ?? 0 },
     resetKey: period,
   });
-  const point = grid.find((p) => p.time === scrubber.selectedTime) ?? latest;
-  const inspecting = scrubber.selectedTime !== null;
+  const selected = hasChart ? grid.find((p) => p.time === scrubber.selectedTime) : undefined;
+  const inspecting = !!selected;
+  const point = selected ?? latest;
   const baseline = grid[0]?.value;
   const comparison = !inspecting
     ? delta
     : point?.value != null && baseline && delta != null
       ? (point.value / baseline - 1) * 100
       : null;
-  const date = point ? new Date(point.time).toLocaleString() : '';
+  const latestClose = latest ? new Date(latest.time).toLocaleString() : '';
   const stamp =
     inspecting && point
       ? new Date(point.time).toLocaleString(
@@ -168,38 +198,36 @@ export function PortfolioOverview({
     incomplete && size ? 'Incomplete coverage' : '',
     ...(!hidden ? (holdings.data?.gaps ?? []) : []),
   ].filter(Boolean);
-  const current = balanceCoverage(totals.totalUsd, walletSources, holdings.data);
-  const headline =
-    current.value === null
-      ? summaryLoading || holdings.loading
-        ? 'Loading portfolio…'
-        : 'Portfolio unavailable'
+  const pending = summaryLoading || resolving ||
+    Object.values(walletSources).some((source) => source.status === 'loading');
+  const headline = hidden
+    ? '••••'
+    : current.value === null
+      ? pending ? 'Loading portfolio…' : 'Portfolio unavailable'
       : (current.value < 0 ? '−' : '') + usd(current.value);
-  useEffect(() => {
-    onCompactValue?.(hidden ? '••••' : headline);
-  }, [headline, hidden, onCompactValue]);
-  useEffect(() => {
-    if (!onPreviewChange) return;
-    onPreviewChange(
-      <ActionOverview balance={hidden ? '••••' : headline} quote={market.series} trend={trend} />,
-    );
-  }, [market.series, headline, hidden, onPreviewChange, trend]);
-  const stale = Object.values(walletSources).filter((source) => source.status === 'stale');
-  const dates = stale.flatMap((source) => (source.resolvedAt ? [source.resolvedAt] : []));
-  if (holdings.data && (holdings.error || holdings.data.items.some((item) => item.freshness === 'stale')))
-    dates.push(Date.parse(holdings.data.asOf));
-  const missingMarks = spot?.tokens.filter((token) => token.valueUsd === null) ?? [];
-  const status = [
-    note,
-    current.unpriced || missingMarks.length
-      ? 'Some assets unpriced'
-      : current.partial
-        ? 'Partial balance'
-        : '',
-    dates.length ? 'Stale · ' + new Date(Math.min(...dates)).toLocaleString() : stale.length ? 'Stale' : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const status = hidden ? '' : [
+    legacyFunded && 'Excludes Pacifica',
+    resolving && 'Resolving Polymarket…',
+    current.hasUnpriced && 'Some assets unpriced',
+    current.partialLabel,
+    current.staleLabel,
+  ].filter(Boolean).join(' · ');
+  const cue: PortfolioBalance['cue'] = hidden || current.value === null ? ''
+    : current.staleLabel ? 'Stale'
+    : current.partial ? 'Partial'
+    : resolving ? 'Resolving'
+    : legacyFunded ? 'Scoped'
+    : '';
+
+  // Only the full chart has room to explain a stale market price.
+  const previewQuote = market.error ? undefined : market.series;
+  // Publish coverage changes even when the displayed dollars stayed the same.
+  // Do this before paint so a newly hidden balance cannot linger above a tray.
+  useLayoutEffect(() => {
+    const balance = { text: headline, status, cue };
+    onCompactValue?.(balance);
+    onPreviewChange?.(<ActionOverview balance={balance} quote={previewQuote} trend={trend} />);
+  }, [headline, status, cue, previewQuote, trend, onCompactValue, onPreviewChange]);
   return (
     <View
       style={{ overflow: 'hidden' }}
@@ -238,36 +266,18 @@ export function PortfolioOverview({
       </Animated.View>
       <Animated.View style={[{ transformOrigin: 'left center' }, balanceMotion]}>
         {current.value === null || headline.length * 20 * fontScale > width - 32 ? (
-          <Text style={styles.total}>{hidden ? '••••' : headline}</Text>
+          <Text style={styles.total}>{headline}</Text>
         ) : (
           <RollingNumber centerGlyphs
             key={solana + '|' + evm}
-            value={hidden ? '••••' : headline}
+            value={headline}
             masked={hidden}
             textStyle={styles.total}
             digitHeight={Math.ceil(39 * fontScale)}
             accessibilityLabel={'Portfolio balance ' + (hidden ? 'hidden' : headline)}
           />
         )}
-      </Animated.View>
-      <Animated.View style={fade}>
-        {!hidden && !!status && <Text style={s.note}>{status}</Text>}
-        {!hidden &&
-          holdings.data?.items
-            .filter((item) => item.valueUsd === null)
-            .map((item) => (
-              <Text key={item.assetKey} style={s.note}>
-                {item.symbol ?? item.mint} · {holdingQuantity(item.quantityRaw, item.decimals)} units ·
-                Unpriced
-              </Text>
-            ))}
-        {!hidden &&
-          !holdings.data &&
-          missingMarks.map((item) => (
-            <Text key={item.mint} style={s.note}>
-              {item.symbol ?? item.mint} · {item.balance ?? 'Unknown'} units · Unpriced
-            </Text>
-          ))}
+        {!!status && <Text style={s.note}>{status}</Text>}
       </Animated.View>
       <Animated.View
         onLayout={(e) => measureQuote(e.nativeEvent.layout.y)}
@@ -300,14 +310,12 @@ export function PortfolioOverview({
         </Animated.View>
       </Animated.View>
       <Animated.View
-        style={[{ height: plotHeight, justifyContent: 'center' }, size && size > 1 ? morph : fade]}
+        style={[{ height: plotHeight, justifyContent: 'center' }, hasChart ? morph : fade]}
         onLayout={(e) => place(e.nativeEvent.layout.y)}
       >
-        {size && size > 1 ? (
+        {hasChart ? (
           <Trace
-            label={
-              'SOL price in USD · ' + period + ' · Latest close ' + new Date(latest!.time).toLocaleString()
-            }
+            label={'SOL price in USD · ' + period + ' · Latest close ' + latestClose}
             data={grid}
             reduced={reduced}
             key={period}
@@ -319,7 +327,7 @@ export function PortfolioOverview({
         ) : (
           <Text style={s.note}>
             {size === 1
-              ? date
+              ? latestClose
               : market.error
                 ? 'Couldn’t load SOL price'
                 : market.loading
@@ -359,19 +367,18 @@ export function PortfolioOverview({
         {market.error && (
           <View style={s.row}>
             {!!size && <Text style={s.note}>Couldn’t load SOL price · Stale</Text>}
-            <Action label="Retry" onPress={() => bump((n) => n + 1)} />
+            <Action label="Retry" disabled={!active || market.loading} onPress={retryMarket} />
           </View>
         )}
         <View style={{ minHeight: 18 }}>
-          {inspecting && !showStamp ? (
-            <Text style={s.note}>{date}</Text>
-          ) : (
-            <MarketCredit
-              style={s.note}
-              sources={sources}
-              detail={[...gaps, market.error && latest ? 'As of ' + date : ''].filter(Boolean).join(' · ')}
-            />
+          {inspecting && !showStamp && point && (
+            <Text style={s.note}>{new Date(point.time).toLocaleString()}</Text>
           )}
+          <MarketCredit
+            style={s.note}
+            sources={sources}
+            detail={[...gaps, market.error && latest ? 'As of ' + latestClose : ''].filter(Boolean).join(' · ')}
+          />
         </View>
       </Animated.View>
     </View>
@@ -384,13 +391,20 @@ function ActionOverview({
   quote,
   trend,
 }: {
-  balance: string;
+  balance: PortfolioBalance;
   quote?: Quote['series'];
   trend: string;
 }) {
-  const [available, resize] = useState(0);
-  const { fontScale, height } = useWindowDimensions();
+  const { fontScale, height, width } = useWindowDimensions();
+  const [bounds, resize] = useState({ height: 0, width });
+  const available = bounds.height;
   const compact = available < 190 * fontScale;
+  const amount = balance.cue ? balance.cue + ' · ' + balance.text : balance.text;
+  // Reserve the Portfolio label and horizontal padding. A long partial
+  // amount can be read from the full overview, never abbreviate the cue.
+  const room = bounds.width - 32 - 70 * fontScale;
+  const small = compact || amount.length * 20 * fontScale > room;
+  const cueOnly = balance.cue && amount.length * 11 * fontScale > room;
   const latest = quote?.latest;
   const grid = quote?.grid ?? [];
   const scrub = useTimeScrubber({ times: [], width: 0, bounds: { start: 0, end: 0 }, resetKey: 'preview' });
@@ -400,12 +414,14 @@ function ActionOverview({
       pointerEvents="none"
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      onLayout={(e) => resize(e.nativeEvent.layout.height)}
+      onLayout={({ nativeEvent: { layout } }) => resize({ height: layout.height, width: layout.width ?? width })}
     >
       {available >= 24 * fontScale && (
-        <View style={[s.row, { minHeight: 40, justifyContent: 'space-between' }]}>
+        <View style={[s.row, { flexWrap: 'nowrap', justifyContent: 'space-between' }]}>
           <Text style={s.note}>Portfolio</Text>
-          <Text style={compact ? styles.price : styles.total}>{balance}</Text>
+          <Text adjustsFontSizeToFit numberOfLines={1} style={[small ? styles.price : styles.total, { flexShrink: 1 }]}>
+            {cueOnly ? balance.cue : amount}
+          </Text>
         </View>
       )}
       {available >= 86 * fontScale && latest && (
@@ -415,7 +431,7 @@ function ActionOverview({
             <Text style={styles.label}>SOL price</Text>
             <Text style={[styles.price, { marginLeft: 'auto' }]}>{usd(latest.value!)}</Text>
           </View>
-          {grid.length > 1 && (
+          {(quote?.size ?? 0) > 1 && (
             <View style={{ flex: 1, maxHeight: Math.min(height * 0.13, 128) }}>
               <Trace data={grid} {...scrub} trend={trend} label="SOL price in USD" />
             </View>
@@ -434,14 +450,18 @@ function useSolPrice(active: boolean, period: Period, refresh: number) {
     const w = solWindow(period, Date.now());
     const request = subscribeHistory(w.path, 'portfolio:' + ++requestId);
     let current = true;
-    const update = (loading: boolean, error: boolean, series?: Quote['series']) => {
-      if (current)
-        set((prev) => ({ ...prev, [period]: { loading, error, series: series ?? prev[period]?.series } }));
-    };
-    update(true, false);
+    // A pending retry is not evidence of recovery. Only a valid response
+    // (including an empty series) replaces this range's last result.
+    set((prev) => ({ ...prev, [period]: { error: false, ...prev[period], loading: true } }));
     void request.promise
-      .then((data) => update(false, false, solSeries(data, w)))
-      .catch(() => update(false, true));
+      .then((data) => {
+        if (!current) return;
+        const series = solSeries(data, w);
+        set((prev) => ({ ...prev, [period]: { loading: false, error: false, series } }));
+      })
+      .catch(() => {
+        if (current) set((prev) => ({ ...prev, [period]: { ...prev[period], loading: false, error: true } }));
+      });
     return () => {
       current = false;
       request.release();

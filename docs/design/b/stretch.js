@@ -19,7 +19,7 @@
       {label:'Days',lo:1,hi:7,value:2,unit:' days',detail:n=>n===1?'Last 24 hours':'Last '+n*24+' hours'},
       {label:'Share',lo:0,hi:100,value:40,unit:'%',detail:n=>n*5+' of 500 USDC'}
     ];
-    if(options)Object.assign(modes[0],{hi:options.max,value:options.value});
+    if(options)Object.assign(modes[0],{hi:options.max,value:options.value,unit:options.unit??modes[0].unit,label:options.label??modes[0].label});
     root.innerHTML=`<style>${base}
       section{margin:auto;max-width:352px;text-align:center}
       .rail{margin:0 0 17px;position:relative;background:var(--walletCore);border-radius:40px;padding:5px;height:62px;touch-action:pan-y;user-select:none;cursor:ew-resize;box-shadow:inset 0 1px 4px #031f2c80}
@@ -63,7 +63,7 @@
       const max=m===modes[0] && m.value===m.hi;
       bar.classList.toggle('has-boon',m===modes[0] && toggle.getAttribute('aria-checked')==='true');
       bar.classList.toggle('at-max',max);
-      slider.setAttribute('aria-valuetext',m.value+(m.unit===' days' && m.value===1?' day':m.unit)+(max?', maximum leverage':''));
+      slider.setAttribute('aria-valuetext',m.value+(m.unit===' days' && m.value===1?' day':m.unit)+(max?(m.unit==='%'?', full close':', maximum leverage'):''));
     }
     toggle.onclick=()=>{
       toggle.setAttribute('aria-checked',toggle.getAttribute('aria-checked')!=='true');
@@ -170,7 +170,9 @@
       `;
       root.append(style);
     }
+    if(options?.unit==='%')$('.limit').textContent='Full close';
     choose(0);
+    return draw;
   }
   window.mountBStretch=(host,options)=>renderStretch(host.attachShadow({mode:'open'}),options);
   if(!window.registerB)return;

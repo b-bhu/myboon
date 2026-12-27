@@ -1,4 +1,4 @@
-import { PacificaExit } from './PacificaExit';
+import { PacificaExit, usePacificaExitRequest } from './PacificaExit';
 /**
  * Wallet app view shell (issue #771, design wallet.html "App view").
  *
@@ -19,10 +19,11 @@ import { PacificaExit } from './PacificaExit';
  * title so a future app cannot crash the shell.
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { focusOrigin } from '@/features/perps/profile/launcher';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import {
   PortfolioTabBar,
@@ -96,9 +97,11 @@ function phoenixTabs(positions: WalletPerpPositionDetail[] | null): Record<Portf
 
 export const AppView = memo(function AppView({
   app,
+  polymarketTab,
   solana,
   evm,
   onBack,
+  onShowBalances,
   onSwapFromSpot,
   onOpenMove,
   holdings,
@@ -107,6 +110,7 @@ export const AppView = memo(function AppView({
   selectedSpotMint,
   selectedSpotAssetKey,
   onOpenSpotMint,
+  onSelectSpotHolding,
   onCloseSpotToken,
   onMoveFromSpot,
   onSendFromSpot,
@@ -120,11 +124,13 @@ export const AppView = memo(function AppView({
 }: {
   /** The selected app id; titles resolve from it so callers stay generic. */
   app: string;
+  polymarketTab?: 'orders';
   /** Wallet addresses for the app's summary call (#852). */
   solana: string | null;
   evm: string | null;
   /** Back to the Portfolio list (#771). */
   onBack: () => void;
+  onShowBalances: () => void;
   /** Spot token row's Swap (#844): fills the Swap pay card and selects Swap (#906). */
   onSwapFromSpot?: (mint: string) => void;
   /** #1065: the Polymarket strip's Deposit/Withdraw hand Move a prefill
@@ -138,6 +144,7 @@ export const AppView = memo(function AppView({
   selectedSpotMint?: string | null;
   selectedSpotAssetKey?: string | null;
   onOpenSpotMint?: (mint: string) => void;
+  onSelectSpotHolding?: (item: Holding) => void;
   onCloseSpotToken?: () => void;
   onMoveFromSpot?: (holding: Holding) => void;
   onSendFromSpot?: () => void;
@@ -151,13 +158,26 @@ export const AppView = memo(function AppView({
   style?: StyleProp<ViewStyle>;
 }) {
   const [activeTab, setActiveTab] = useState<PortfolioTabKey>('positions');
+  // Spot masks individual values. Other venue bodies contain private actions,
+  // so keep both their readers and their entire native trees out of view.
+  const masked = hidden && app !== 'spot';
+  const pacificaRequest = usePacificaExitRequest(solana);
+  const heading = useRef<View>(null);
+  const maskedApp = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const revealed = !masked && maskedApp.current === app;
+    maskedApp.current = masked ? app : null;
+    if (!revealed) return;
+    const frame = requestAnimationFrame(() => focusOrigin(heading.current));
+    return () => cancelAnimationFrame(frame);
+  }, [app, masked]);
 
   // #942: one summary call for the whole app-view tree — Phoenix, Pacifica
   // and Meteora — passed down as `summaryState` so the top block and the
   // pools share one state. Addresses are null for any other app, so no call
   // (the gate's shape, like the Meteora one before).
-  const isMeteora = app === 'meteora';
-  const ownsSummary = appViewOwnsSummary(app);
+  const isMeteora = !masked && app === 'meteora';
+  const ownsSummary = !masked && appViewOwnsSummary(app);
   const summaryState = useWalletSummary(ownsSummary ? solana : null, ownsSummary ? evm : null);
 
   // The Meteora positions' data (#901): the pools come from the same
@@ -186,7 +206,7 @@ export const AppView = memo(function AppView({
     ownsSummary && appIsStale(summaryState.summary, summaryState.error, app as AppViewApp);
 
   // The Phoenix tabs' data (#849): gated to the phoenix view like Meteora's.
-  const isPhoenix = app === 'phoenix';
+  const isPhoenix = !masked && app === 'phoenix';
   const perpVenue = 'phoenix';
   const perp = usePerpPositions(perpVenue, isPhoenix ? solana : null);
   const phoenixOrders = usePhoenixOrders(isPhoenix ? solana : null);
@@ -237,27 +257,31 @@ export const AppView = memo(function AppView({
         >
           <MaterialIcons name="arrow-back" size={24} color={color.text} />
         </Pressable>
-        {app === 'meteora' ? (
-          /* #1155: the Meteora title is the mark + "Meteora" (mock `MK` +
-              `.mk16`); other apps keep the plain appViewTitle text. */
-          <View style={styles.meteoraTitle}>
-            <MeteoraMark />
-            <Text numberOfLines={1} accessibilityRole="header" style={styles.title}>
-              {appViewTitle(app)}
-            </Text>
-          </View>
-        ) : (
-          <Text numberOfLines={1} accessibilityRole="header" style={styles.title}>
-            {appViewTitle(app)}
-          </Text>
-        )}
+        <View ref={heading} accessible accessibilityRole="header" accessibilityLabel={appViewTitle(app)} style={styles.heading}>
+          {app === 'meteora' && <MeteoraMark />}
+          <Text style={styles.title}>{appViewTitle(app)}</Text>
+        </View>
       </View>
       {/* #1155: the Meteora view has no Positions | Orders | History tab
           row — the MeteoraMark title above and the Positions body directly
           under the strip. Phoenix (#848) keeps its top block in this
           scroll; Polymarket (#774) mounts below with its own scroll
           instead. #774 passes the same solana/evm the shell received. */}
-      {app === 'meteora' ? (
+      {masked ? (
+        <ScrollView contentContainerStyle={styles.masked}>
+          <Text style={styles.note}>Balances hidden</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Show balances"
+            accessibilityHint="Also shows balances in Wallet and Phoenix Profile"
+            onPress={onShowBalances}
+            style={styles.reveal}
+          >
+            <MaterialIcons name="visibility-off" size={22} color={color.dim} />
+            <Text style={styles.link}>Show balances</Text>
+          </Pressable>
+        </ScrollView>
+      ) : isMeteora ? (
         <ScrollView
           style={styles.meteoraScroll}
           contentContainerStyle={styles.meteoraContent}
@@ -283,7 +307,7 @@ export const AppView = memo(function AppView({
           {solana && <RecentPositions key={solana} wallet={solana} />}
         </ScrollView>
       ) : app === 'pacifica' ? (
-        <PacificaExit key={solana} owner={solana} onOpenMove={onOpenMove} />
+        <PacificaExit key={solana} owner={solana} onOpenMove={onOpenMove} request={pacificaRequest} />
       ) : isPhoenix ? (
         <ScrollView
           style={styles.meteoraScroll}
@@ -323,7 +347,7 @@ export const AppView = memo(function AppView({
         // #774: PolymarketAppView owns its ScrollView (top block, strip and
         // tabs scroll together), so it is not wrapped here. The shell's back
         // control and title above stay as they are.
-        <PolymarketAppView solana={solana} evm={evm} onOpenMove={onOpenMove} />
+        <PolymarketAppView initialTab={polymarketTab} solana={solana} evm={evm} onOpenMove={onOpenMove} />
       ) : app === 'spot' && onSwapFromSpot ? (
         <View style={{ flex: 1 }}>
           <SpotTokenList
@@ -341,6 +365,7 @@ export const AppView = memo(function AppView({
               solana={solana}
               mint={selectedSpotMint}
               assetKey={selectedSpotAssetKey ?? undefined}
+              onSelectHolding={onSelectSpotHolding}
               holdings={holdings}
               holdingsLoading={holdingsLoading}
               hidden={hidden}
@@ -373,7 +398,11 @@ const styles = StyleSheet.create({
   title: { flex: 1, color: color.text, fontSize: 20, fontWeight: '600' },
   // Mock `.hdr h1` for Meteora (#1155): 16px mark inline with the title text,
   // 8px gap — the row takes the title's flex inside the header.
-  meteoraTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  heading: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  masked: { paddingVertical: 16, gap: 8 },
+  note: { color: color.dim, fontSize: 15 },
+  reveal: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  link: { flexShrink: 1, color: color.gold, fontSize: 15, fontWeight: '600' },
   // The Meteora tabs scroll under the fixed header; the shell's horizontal
   // padding applies, and the content stacks with the Polymarket view's gap.
   meteoraScroll: { flex: 1 },

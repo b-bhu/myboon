@@ -30,6 +30,7 @@ import type { MovePlan } from './move-plan';
 import { MOVE_QUOTE_DEBOUNCE_MS, MOVE_QUOTE_REFRESH_MS, MoveQuoteUnavailable, quoteMove } from './move-quote';
 import type { MoveQuoteDeps } from './move-quote';
 import { useMoveQuote2 } from './useMoveQuote2';
+import { authorization, quoteFailure, usableQuote } from './move-review';
 import type { UseMoveQuote2 } from './useMoveQuote2';
 import type { BridgeQuote, BridgeSupportedAsset } from '@/features/polymarket/polymarket.api';
 import type { SwapOrderRequest, SwapOrderResponse, SwapToken } from '@/features/swap/swap.types';
@@ -523,4 +524,51 @@ test('a failed second quote keeps the held quote and sets the error', async (t) 
   } finally {
     await h.dispose();
   }
+});
+
+test('Move never revives an old estimate or error after changing recipients and returning', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const h = hookHarness();
+  let failed = false;
+  const a = {
+    recipients: { polymarket: 'a' },
+    fetchBridgeQuote: async () => {
+      if (failed) throw new Error('Minimum withdrawal is $2.00 USDC.');
+      return DEPOSIT_QUOTE_FIXTURE;
+    },
+  };
+  const b = { ...a, recipients: { polymarket: 'b' } };
+  try {
+    await h.mount(USDC_TO_POLYMARKET, '10', a, 'a');
+    await h.tick(t, MOVE_QUOTE_DEBOUNCE_MS);
+    await h.settle();
+    const first = h.current().quote;
+    assert.ok(first);
+    failed = true;
+    await h.tick(t, MOVE_QUOTE_REFRESH_MS - MOVE_QUOTE_DEBOUNCE_MS);
+    await h.settle();
+    assert.equal(h.current().quote, first);
+    assert.ok(h.current().error);
+    assert.equal(quoteFailure(USDC_TO_POLYMARKET, h.current().error, 1), 'Quote unavailable');
+    await h.update(USDC_TO_POLYMARKET, '10', b, 'b');
+    assert.equal(h.current().quote, null);
+    assert.equal(h.current().error, null);
+    await h.update(USDC_TO_POLYMARKET, '10', a, 'a');
+    assert.equal(h.current().quote, null);
+    assert.equal(h.current().error, null);
+    assert.equal(h.current().refreshing, true);
+  } finally {
+    await h.dispose();
+  }
+});
+
+test('Move validates reported fees, positive output, units and timing before presenting an estimate', async () => {
+  const quote = await quoteMove(PACIFICA_TO_USDC, 10, {});
+  assert.ok(PACIFICA_TO_USDC.ok);
+  assert.equal(authorization(PACIFICA_TO_USDC.steps[0]), 'Sign a Pacifica withdrawal message');
+  assert.ok(usableQuote(PACIFICA_TO_USDC, quote));
+  for (const patch of [
+    { receiveUi: 0 }, { receiveUi: Infinity }, { receiveSymbol: 'SOL' }, { timeSeconds: 0 },
+    { timeSeconds: NaN }, { fees: { ...quote.fees, totalUsd: 0 } }, { fees: { ...quote.fees, appUsd: -1 } },
+  ]) assert.equal(usableQuote(PACIFICA_TO_USDC, { ...quote, ...patch }), false);
 });

@@ -4,6 +4,7 @@ import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 import * as sdk from '@polymarket/client';
 import * as actions from '@polymarket/client/actions';
+import * as summary from '@myboon/shared/wallet-summary';
 import ts from 'typescript';
 
 // Exercise the Expo adapters with the installed ESM SDK. Native modules,
@@ -34,10 +35,19 @@ function load(file, mocks = {}) {
 }
 
 const api = load('polymarket.api', {
+  './catalog/search': {},
+  './catalog/feed': {},
+  './catalog/crypto': {},
+  './catalog/reads': { fetchSportMarketDetail: async (sport, slug) => ({ slug, sport }) },
   './polymarket.signing': { POLYMARKET_BUILDER_CODE: '0x' + '0'.repeat(64) },
   './polymarket.errors': load('polymarket.errors'),
   './withdraw-impact': {},
-  '@myboon/shared/wallet-summary': {},
+  '@myboon/shared/wallet-summary': summary,
+});
+
+test('cricket opens SDK winner contracts instead of a first-market detail', async () => {
+  const slug = 'crint-aus-nzl-2026-12-25';
+  assert.equal((await api.fetchSportMarketDetail('cricket', slug)).slug, slug);
 });
 
 test('Expo secure client restores the existing wallet through builder, relayer and CLOB proxies', async () => {
@@ -147,4 +157,83 @@ test('unknown and unlabeled combo activities remain visible without fabricating 
   assert.equal(combo.title, 'Account activity');
   assert.equal(combo.slug, '');
   assert.equal(combo.usdcSize, 5);
+});
+
+const live = {
+  wallet: owner, assetId: '101', conditionId: condition, currentSize: '4', avgPrice: '0.4',
+  currentPrice: '0.5', currentValue: '2', unrealizedPnl: '0.4', percentPnl: '25', title: 'Live',
+  outcome: 'Yes', outcomeIndex: 0, negativeRisk: false, status: 'OPEN', redeemable: false,
+};
+const won = {
+  ...live, assetId: '102', conditionId: '0x' + 'b'.repeat(64), currentPrice: '1', currentValue: '4',
+  unrealizedPnl: '2.4', percentPnl: '150', title: 'Won', status: 'REDEEMABLE', redeemable: true,
+};
+async function* walk(rows) {
+  for (let i = 0; i < rows.length; i++) yield { items: rows[i], hasMore: i < rows.length - 1 };
+}
+function holdings(open, winners = []) {
+  return api.fetchPortfolio({
+    account: { wallet: owner },
+    listPositions: ({ status }) => walk(status === 'OPEN' ? open : status === 'REDEEMABLE' ? winners : [[]]),
+    listActivity: () => walk([[]]),
+    fetchPortfolioValue: async () => ({ value: '6' }),
+    fetchPublicProfile: async () => null,
+    listAccountTrades: () => ({ firstPage: async () => ({ items: [] }) }),
+  });
+}
+
+test('verified held union separates live and settled outcomes across walks before capping', async () => {
+  for (const snapshot of [
+    await holdings([[live, won]], [[won]]),
+    await holdings([[won], [live, live]], [[won], [won]]),
+    await holdings([[won, live]]),
+  ]) {
+    assert.equal(snapshot.positions.length, 2);
+    assert.deepEqual(Array.from(snapshot.openOutcomes, p => p.asset), ['101']);
+    assert.deepEqual(Array.from(snapshot.redeemablePositions, p => p.asset), ['102']);
+    assert.equal(snapshot.summary.openValue, 2);
+    assert.equal(snapshot.summary.readyToCollect, 4);
+    assert.equal(snapshot.summary.cashOutNow, 6);
+    assert.equal(snapshot.summary.openPositions, 1);
+    assert.equal(snapshot.summary.collectibleCount, 1);
+  }
+  const opposite = { ...live, outcome: 'No', outcomeIndex: 1, assetId: '103', currentPrice: '0', currentValue: '0' };
+  const dust = { ...won, currentValue: '0.009' };
+  const both = await holdings([[live, opposite]], [[dust]]);
+  assert.equal(both.positions.length, 3);
+  assert.equal(both.openOutcomes.length, 2);
+  assert.equal(both.openOutcomes[1].curPrice, 0);
+  assert.equal(both.redeemablePositions.length, 0);
+  assert.equal(both.summary.readyToCollect, 0);
+  assert.equal((await holdings([[]])).summary.openValue, 0);
+});
+
+test('wrong wallets, mismatched states and invalid marks cannot supply a Wallet snapshot', async () => {
+  for (const changed of [
+    { wallet: '0x' + 'f'.repeat(40) }, { assetId: '' }, { conditionId: ' ' },
+    { currentPrice: null }, { currentPrice: '0.5bad' }, { avgPrice: '2' },
+    { currentValue: 'NaN' }, { currentValue: '-1' }, { currentSize: '0' },
+    { redeemable: true }, { status: 'CLOSED' },
+  ]) await assert.rejects(holdings([[{ ...live, ...changed }]]), /verify/);
+  for (const changed of [
+    { currentValue: '5' }, { conditionId: condition }, { currentSize: '5' },
+    { status: 'OPEN', redeemable: false }, { outcomeIndex: 1 },
+  ]) await assert.rejects(holdings([[{ ...won, ...changed }]], [[won]]), /verify/);
+  await assert.rejects(holdings([[]], [[live]]), /verify/);
+});
+
+test('held walk covers hidden rows and respects the 20-page boundary', async () => {
+  const opens = Array.from({ length: 106 }, (_, i) => ({ ...live, assetId: 'open' + i }));
+  const winners = Array.from({ length: 61 }, (_, i) => ({ ...won, assetId: 'won' + i }));
+  const snapshot = await holdings([opens], [winners]);
+  assert.equal(snapshot.positions.length, 100);
+  assert.equal(snapshot.openOutcomes.length, 100);
+  assert.equal(snapshot.redeemablePositions.length, 50);
+  assert.equal(snapshot.summary.openPositions, 106);
+  assert.equal(snapshot.summary.openValue, 212);
+  assert.equal(snapshot.summary.collectibleCount, 61);
+  assert.equal(snapshot.summary.readyToCollect, 244);
+  const partial = await holdings(opens.map(row => [row]));
+  assert.equal(partial.summary.openPositions, 20);
+  assert.equal(partial.summary.totalsPartial, true);
 });

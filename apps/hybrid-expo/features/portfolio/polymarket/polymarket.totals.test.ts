@@ -196,3 +196,27 @@ test('a null cash balance leaves the total value unknown while picks stay priced
   assert.equal(derived.polymarketValue, null);
   assert.equal(derived.showingLabel, formatShowingLabel(portfolio.summary));
 });
+
+test('verified snapshots count marks and available cash once, disclosing caps separately', () => {
+  const live = makePosition({ currentValue: 2 });
+  const won = makePosition({ asset: 'winner', currentValue: 4 });
+  const portfolio = makePortfolio({
+    positions: [won, live], openOutcomes: [live], redeemablePositions: [won],
+    summary: { totalPositionCount: 2, openPositions: 1, collectibleCount: 1, totalPnl: 0,
+      openValue: 2, cashOutNow: 6, readyToCollect: 4, totalsPartial: false },
+  });
+  const read = () => derivePolymarketTotals({
+    portfolio, cashBalance: 3, openOrders: [makeOpenOrder()], accountState: 'ready',
+  });
+  assert.deepEqual(read().positions, [live]);
+  assert.deepEqual(read().redeemablePositions, [won]);
+  assert.equal(read().cashOutNow, 2);
+  assert.equal(read().waitingPickValue, 3);
+  assert.equal(read().polymarketValue, 9);
+  assert.equal(read().showingLabel, null);
+  portfolio.summary.openPositions = 12;
+  portfolio.summary.collectibleCount = 16;
+  assert.equal(read().showingLabel, 'Showing 1 of 12 open · Showing 1 of 16 ready to collect');
+  portfolio.summary.totalsPartial = true;
+  assert.equal(read().polymarketValue, null);
+});

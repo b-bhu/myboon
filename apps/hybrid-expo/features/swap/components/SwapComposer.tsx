@@ -1,5 +1,5 @@
 import { SwapChecks } from '@/features/swap/components/SwapChecks';
-import { impactLabel, routeReady } from '@/features/swap/swap.checks';
+import { disclosedNetworkCost, impactLabel, routeReady } from '@/features/swap/swap.checks';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { RefObject } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -19,16 +19,17 @@ import {
 } from 'react-native';
 import { AssetSwap, type PillBounds } from '@/features/swap/components/AssetSwap';
 import { SwapTokenPicker } from '@/features/swap/components/SwapTokenPicker';
-import HoldToConfirm from '@/components/ui/HoldToConfirm';
+import HoldToConfirm, { type HoldToConfirmProps } from '@/components/ui/HoldToConfirm';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
 import { formatAtomicAmount, parseUiAmountToAtomic } from '@/features/swap/swap.math';
 import { formatTokenAtomic, formatUsd } from '@/features/swap/swap.format';
-import { exchangeRate, formatTook, minimumReceivedLabel, providerFee, swapReceiptLine, swapSliderCopy } from '@/features/swap/swap.display';
+import { exchangeRate, formatTook, minimumReceivedLabel, providerFee, walletProviderFee, swapReceiptLine, swapSliderCopy } from '@/features/swap/swap.display';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import { eligibleSwapBalanceAtomic, swapConfirmIntentKey } from '@/features/swap/swap.confirm-intent';
+import { walletPrimaryHeight } from '@/features/wallet/components/WalletAmountForm';
 import { WalletTokenPicker } from '@/features/wallet/components/WalletTokenPicker';
 import type { SwapToken, SwapSide } from '@/features/swap/swap.types';
-import { SOL, SOL_FEE_RESERVE_LAMPORTS, sumAtomicStrings, type SwapController } from '@/features/swap/useSwapController';
+import { SOL, SOL_FEE_RESERVE_LAMPORTS, type SwapController } from '@/features/swap/useSwapController';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
 import {
@@ -73,23 +74,42 @@ export type SwapComposerProps = {
   walletActions?: boolean;
   /** Wallet body: no heading row, no action menu (mode switch already covers it). */
   inWallet?: boolean;
+  hidden?: boolean;
   onPreview?: (token: SwapToken, preview?: boolean) => void;
   chartToken?: SwapToken;
   /** Pay token came from a Spot row (#906): tag it "From Spot" and lock the pay pill. */
   payFromSpot?: boolean;
-  /**
-   * #805: the Wallet's keyboard lift reads the composer at run time — the
-   * slider row's window box (this row, all slide states) and the amount
-   * field's top edge. Only the Wallet passes these; every other surface is
-   * unchanged.
-   */
+  /** Wallet keeps stable focus and measurement targets while the tray handles the keyboard. */
   sliderRowRef?: RefObject<View | null>;
   onSliderRowLayout?: () => void;
   amountFieldRef?: RefObject<TextInput | null>;
   searching?: boolean;
+  compactSearch?: boolean;
   onSearchChange?: (value: boolean) => void;
-  onAmountEntryChange?: (active: boolean) => void;
+  onAmountEntryChange?: (active: boolean, dismiss?: () => void) => void;
 };
+
+// One mounted control per eligible Wallet intent. Native accessibility events
+// can outlive their button, even if the same quote is later shown again.
+function WalletSwapHold({ onConfirm, ...props }: HoldToConfirmProps) {
+  const available = useRef(false);
+  useLayoutEffect(() => {
+    available.current = props.eligible;
+    return () => {
+      available.current = false;
+    };
+  }, [props.eligible]);
+  return (
+    <HoldToConfirm
+      {...props}
+      onConfirm={() => {
+        if (!available.current) return;
+        available.current = false;
+        onConfirm();
+      }}
+    />
+  );
+}
 
 export function SwapComposer({
   active,
@@ -99,12 +119,13 @@ export function SwapComposer({
   walletSheet: walletSheetOverride,
   walletActions = true,
   inWallet = false,
+  hidden = false,
   onPreview, chartToken,
   payFromSpot = false,
   sliderRowRef,
   onSliderRowLayout,
   amountFieldRef,
-  searching, onSearchChange, onAmountEntryChange,
+  searching, compactSearch = false, onSearchChange, onAmountEntryChange,
 }: SwapComposerProps) {
   const { height } = useWindowDimensions();
   const [sourcePill, setSourcePill] = useState<PillBounds>();
@@ -112,22 +133,8 @@ export function SwapComposer({
   const [returningSide, setReturningSide] = useState<SwapSide>();
   const [typing, setTyping] = useState(false);
   const [sizing, setSizing] = useState(false);
-  const primaryHeight = height <= 720 ? 54 : 58;
-  const [keyboardTop, setKeyboardTop] = useState<number>();
-  useEffect(() => {
-    if (!searching) {
-      setKeyboardTop(undefined);
-      return;
-    }
-    const show = Keyboard.addListener('keyboardDidShow', (e) => setKeyboardTop(e.endCoordinates.screenY));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardTop(undefined));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, [searching]);
-  const hideSecondary =
-    (searching && Math.min(height, keyboardTop ?? height) < 485) || (typing && height <= 610);
+  const primaryHeight = walletPrimaryHeight(height);
+  const hideSecondary = searching ? compactSearch : typing && height <= 610;
   const runtimeWalletSheet = useWalletSheet();
   const walletSheet = walletSheetOverride ?? runtimeWalletSheet;
   const [surface, setSurface] = useState<Surface>(null);
@@ -152,8 +159,9 @@ export function SwapComposer({
       onAmountEntryChange?.(false);
       onSearchChange?.(false);
     };
-  }, [inWallet, active, c.wallet.sessionKey, c.wallet.address, onAmountEntryChange, onSearchChange]);
+  }, [inWallet, active, surfaceKey, c.wallet.sessionKey, c.wallet.address, onAmountEntryChange, onSearchChange]);
   const actionHeadingRef = useRef<View>(null);
+  const rateRef = useRef<View>(null);
   const restorePayFocus = useRef(false);
   const gesture = useRef<ReverseGestureController | null>(null);
   const { phase } = c;
@@ -162,10 +170,15 @@ export function SwapComposer({
   // #810: what the done state shows. Taken from the controller's own values at
   // the moment the swap confirms; cleared as soon as the phase leaves it.
   const swipedAt = useRef<number | null>(null);
-  const [receipt, setReceipt] = useState<{
-    sent: string; got: string; took: number | null; fees: string;
+  // Back-to-back recoveries can arrive without an intermediate compose render.
+  const receiptKey = inWallet
+    ? JSON.stringify([c.inputToken.address, c.outputToken.address, c.sentAtomic, c.receivedAtomic])
+    : '';
+  const [captured, setReceipt] = useState<{
+    key: string; sent: string; got: string; took: number | null; fees: string;
   } | null>(null);
 
+  const receipt = captured?.key === receiptKey ? captured : null;
   const cancelGesture = useCallback(() => gesture.current?.cancel(), []);
   const openActions = useCallback(() => {
     const state = latest.current;
@@ -227,7 +240,7 @@ export function SwapComposer({
       if (restorePayFocus.current) payInputRef.current?.focus();
       // findNodeHandle is native-only; web has no accessibility-focus API to call.
       else if (Platform.OS !== 'web') {
-        const handle = findNodeHandle(actionHeadingRef.current);
+        const handle = findNodeHandle(inWallet ? rateRef.current : actionHeadingRef.current);
         if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
       }
       restorePayFocus.current = false;
@@ -277,10 +290,23 @@ export function SwapComposer({
   const pickerOpen = c.phase === 'picker';
   const order = c.quote;
   const feeOrder = c.activeOrder ?? (inWallet || order?.kind === 'signable' ? order : null);
-  const networkLamports = feeOrder && [feeOrder.fees.signatureFeeLamports, feeOrder.fees.priorityFeeLamports, feeOrder.fees.rentFeeLamports].some((fee) => fee !== null)
-    ? sumAtomicStrings(feeOrder.fees.signatureFeeLamports, feeOrder.fees.priorityFeeLamports, feeOrder.fees.rentFeeLamports) : null;
+  const networkLamports = feeOrder ? disclosedNetworkCost(feeOrder.fees)?.toString() ?? null : null;
   const networkFees = networkLamports === null ? 'Unavailable' : `${formatAtomicAmount(networkLamports, 9, 9)} SOL`;
-  const quotedProviderFee = feeOrder ? providerFee(feeOrder, c.inputToken, c.outputToken) : 'Unavailable';
+  const quotedProviderFee = feeOrder
+    ? (inWallet ? walletProviderFee : providerFee)(feeOrder, c.inputToken, c.outputToken)
+    : 'Unavailable';
+  const feeSource = c.feeReview?.prepared ? 'Prepared' : 'Estimate';
+  const networkTerms = networkLamports === null
+    ? 'unavailable · Limit ' + formatAtomicAmount(SOL_FEE_RESERVE_LAMPORTS.toString(), 9, 9) + ' SOL'
+    : networkFees;
+  const notice = inWallet && active && c.quoteCurrent && c.phase === 'compose' ? c.feeReview?.notice : undefined;
+  const announced = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (notice && (c.quoteRevision == null || c.quoteRevision !== announced.current)) {
+      announced.current = c.quoteRevision;
+      AccessibilityInfo.announceForAccessibility(notice);
+    }
+  }, [notice, c.quoteRevision]);
   const feeSummary = feeOrder
     ? `Network ${networkFees}${quotedProviderFee === 'Unavailable' ? '' : ` · Provider ${quotedProviderFee}`}`
     : 'Fees update with quote';
@@ -290,13 +316,16 @@ export function SwapComposer({
     : solPrice != null ? (() => { const usd = formatUsd(Number(formatAtomicAmount(networkLamports, 9, 9)) * solPrice); return usd.startsWith('<') ? usd : `~${usd}`; })()
     : `~${formatTokenAtomic(networkLamports, 9)} SOL`;
   const startedAtRef = swipedAt;
+  // Recovery can confirm a different pair. Its amounts do not belong to these cards.
+  const previousPair = inWallet && phase === 'confirmed' && !c.sentAtomic && !c.activeOrder;
   useEffect(() => {
     if (phase === 'preparing' || phase === 'awaiting_signature' || phase === 'executing') startedAtRef.current ??= Date.now();
     else if (phase !== 'confirmed') startedAtRef.current = null;
-    if (phase !== 'confirmed') { setReceipt(null); return; }
+    if (phase !== 'confirmed' || previousPair) { setReceipt(null); return; }
     setReceipt(
       (current) =>
-        current ?? {
+        current?.key === receiptKey ? current : {
+          key: receiptKey,
           sent:
             inWallet && !c.sentAtomic && !c.activeOrder
               ? 'Unavailable'
@@ -309,8 +338,10 @@ export function SwapComposer({
           fees: feeCopy,
         },
     );
-  }, [phase,inWallet,c.sentAtomic, c.activeOrder, c.amountAtomic, c.receivedAtomic, c.outputUi, c.inputToken.decimals, c.inputToken.symbol, c.outputToken.decimals, c.outputToken.symbol, feeCopy, startedAtRef]);
-  const minimum = minimumReceivedLabel(order, c.outputToken.decimals);
+  }, [phase,previousPair,receiptKey,inWallet,c.sentAtomic, c.activeOrder, c.amountAtomic, c.receivedAtomic, c.outputUi, c.inputToken.decimals, c.inputToken.symbol, c.outputToken.decimals, c.outputToken.symbol, feeCopy, startedAtRef]);
+  const minimum = inWallet && order
+    ? formatAtomicAmount(order.minimumOutAmountAtomic, c.outputToken.decimals, c.outputToken.decimals)
+    : minimumReceivedLabel(order, c.outputToken.decimals);
   const rateText = (() => { const text = exchangeRate(order, c.inputToken, c.outputToken); return text === 'Unavailable' ? '—' : text; })();
   // A number from an older quote stays visible, dimmed, until the new quote lands.
   const factsDimmed = !!order && !c.quoteCurrent;
@@ -320,8 +351,11 @@ export function SwapComposer({
     SOL.address,
     SOL_FEE_RESERVE_LAMPORTS,
   );
+  const frozen = inWallet && c.solDollars !== undefined && !!c.priceIssue;
+  const recoverPrice = frozen && !c.interactionBusy && phase !== 'confirmed';
   const canSwipe =
-    (!inWallet || (!sizing && !c.quoteRefreshing && !c.quoteError)) &&
+    !frozen &&
+    (!inWallet || (!sizing && !c.quoteRefreshing && !c.quoteError && !c.wallet.isPreparing)) &&
     active &&
     surface === null &&
     !walletSheet.isOpen &&
@@ -349,7 +383,11 @@ export function SwapComposer({
   };
   const failureSlide = (reason: string, action: string, retryable: boolean): SlideState =>
     ({ kind: retryable ? 'failed' : 'off', small: reason, big: action, action: retryable ? c.retry : undefined });
-  if (c.phase === 'confirmed' && receipt) {
+  if (inWallet && c.pendingError && (phase === 'confirmed' || phase === 'unknown')) {
+    status = 'Retry pending status check';
+    statusAction = () => void c.reconcilePending();
+  } else if (previousPair) status = c.resultMessage ?? 'Swap complete';
+  else if (c.phase === 'confirmed' && receipt) {
     const doneCopy = swapSliderCopy({ state: 'done', fees: receipt.fees, time: formatTook(receipt.took), received: receipt.got });
     slide = {
       kind: 'done',
@@ -361,14 +399,15 @@ export function SwapComposer({
   else if (c.phase === 'preparing') slide = stepCopy('Preparing…', 1);
   else if (c.phase === 'awaiting_signature') slide = stepCopy('Confirming', 2);
   else if (c.phase === 'executing') slide = stepCopy('Swapping…', 3);
+  else if (inWallet && c.wallet.isPreparing) { status = 'Checking wallet…'; loading = true; }
   else if (!c.wallet.connected || runtimeWalletSheet.access?.kind === 'restoring') {
     status = runtimeWalletSheet.access?.label || 'Connect wallet';
     if (runtimeWalletSheet.access?.kind !== 'restoring') statusAction = () => walletSheet.open('solana');
   }
   else if (c.pendingError) { status = 'Retry pending status check'; statusAction = () => void c.reconcilePending(); }
+  else if (c.balancesError && c.pendingReady) { status = 'Retry balance'; statusAction = () => void c.retryBalances().catch(() => {}); }
+  else if (c.phase === 'failed' && c.failure && (inWallet || c.pendingReady)) slide = failureSlide(c.failure.reason, c.failure.action, c.failure.retryable);
   else if (!c.pendingReady) { status = 'Checking previous swap…'; loading = true; }
-  else if (c.balancesError) { status = 'Retry balance'; statusAction = () => void c.retryBalances().catch(() => {}); }
-  else if (c.phase === 'failed' && c.failure) slide = failureSlide(c.failure.reason, c.failure.action, c.failure.retryable);
   else if (c.quoteError?.kind === 'no-route') { noRoute = true; slide = failureSlide(c.quoteError.reason, c.quoteError.action, false); }
   else if (c.quoteError) slide = failureSlide(c.quoteError.reason, c.quoteError.action, c.quoteError.retryable);
   else if (order && !routeReady(order, Date.now())) { status = 'Refresh route'; statusAction = c.retry; }
@@ -424,7 +463,10 @@ export function SwapComposer({
     inputMint: c.inputToken.address,
     outputMint: c.outputToken.address,
     amount: c.amountAtomic,
-    draft: inWallet ? JSON.stringify([c.amount, c.solDollars, typing, surfaceKey, order?.fees]) : c.amount,
+    draft: inWallet ? JSON.stringify([
+      c.amount, c.solDollars, typing, surfaceKey, c.quoteRevision, c.slippageMode, order?.slippageBps,
+      order?.fees, feeSource,
+    ]) : c.amount,
     quoteId: order?.requestId ?? null,
     quotedInput: order?.inAmountAtomic ?? null,
     quotedOutput: order?.outAmountAtomic ?? null,
@@ -436,7 +478,7 @@ export function SwapComposer({
   const heading = c.mode === 'swap' ? 'Swap' :`${c.mode === 'buy' ? 'Buy' : 'Sell'} ${c.selectedToken?.symbol ?? ''}`.trim();
   // The facts row: always there, at one height. Dashes until a quote exists.
   const facts =
-    inWallet && !noRoute && phase !== 'confirmed' ? (
+    inWallet && !noRoute && (phase !== 'confirmed' || previousPair) ? (
       <View
         style={{
           minHeight: height <= 760 ? 32 : 39,
@@ -447,6 +489,7 @@ export function SwapComposer({
       >
         <Pressable
           accessibilityRole="button"
+          ref={rateRef}
           accessibilityLabel={(c.quoteCurrent && order ? rateText : 'Rate unavailable') + ' · Swap details and slippage settings'}
           disabled={c.interactionBusy}
           style={{ flex:1, minHeight:height<=760?32:39,alignItems:'center',justifyContent:'center' }}
@@ -539,8 +582,7 @@ export function SwapComposer({
       <Text style={styles.feeText}>Details ⌄</Text>
     </Pressable>
   ) : null;
-  // #805: this row is the slider the Wallet's keyboard lift measures; it covers
-  // every slider state (swipe, statuses, typing).
+  // Keep the same measurement target through swipe, status and entry states.
   const slider = (
     <View
       ref={sliderRowRef}
@@ -548,14 +590,45 @@ export function SwapComposer({
       onLayout={onSliderRowLayout}
       style={inWallet ? { minHeight: primaryHeight } : styles.sliderRow}
     >
-      {showSwipe && (!inWallet || !pickerOpen || (!!order && c.quoteCurrent)) ? (
+      {!!notice && <Text style={[styles.warning, { textAlign: 'center', paddingBottom: 4 }]}>{notice}</Text>}
+      {recoverPrice ? (
+        <View style={{ gap: 2 }}>
+          <Text accessibilityLiveRegion="polite" style={{ textAlign: 'center', color: color.text }}>
+            {c.priceIssue === 'loading' ? 'Refreshing SOL price…' :
+              c.priceIssue === 'expired' ? 'SOL price expired' : 'SOL price unavailable'}
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {[
+              { label: 'Refresh price', action: c.refreshPrice },
+              { label: 'Use SOL', action: c.toggleDollars },
+            ].map(({ label, action }) => (
+              <Pressable
+                key={label}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityState={{ disabled: !action }}
+                disabled={!action}
+                onPress={action}
+                style={{ flex: 1, minHeight: 44, justifyContent: 'center', backgroundColor: '#0A4A60', borderRadius: 22 }}
+              >
+                <Text style={{ textAlign: 'center', fontWeight: '600', color: action ? color.gold : color.dim }}>
+                  {label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : showSwipe && (!inWallet || !pickerOpen || (!!order && c.quoteCurrent)) ? (
         inWallet ? (
-          <HoldToConfirm
-            key={swipeKey}
+          <WalletSwapHold
+            key={canSwipe ? intentKey : 'disabled'}
             walletHeight={primaryHeight}
+            walletAlternative
+            alternativeLabel="Confirm swap"
             label="Hold to swap"
             secondaryText={
-              'Min ' + (minimum === '—' ? 'Unavailable' : minimum + ' ' + c.outputToken.symbol) + ' · Network fee ' + networkFees
+              feeSource + ' · Min ' + (minimum === '—' ? 'Unavailable' : minimum + ' ' + c.outputToken.symbol) +
+              ' · Network fee ' + networkTerms + ' · Provider fee ' + quotedProviderFee
             }
             eligible={canSwipe}
             intentKey={intentKey}
@@ -565,7 +638,6 @@ export function SwapComposer({
               if (!canSwipe || !routeReady(order, Date.now())) return;
               cancelGesture();
               Keyboard.dismiss();
-              setSwipeKey((value) => value + 1);
               void c.swap();
             }}
           />
@@ -614,7 +686,7 @@ export function SwapComposer({
           >
             {slide?.kind==='done'?'✓ ':''}{slide?.big ?? status ?? (order && c.quoteCurrent ? 'Hold to swap' : 'Enter an amount')}
           </Text>
-          {status === 'Enter an amount' && available && c.balancesResolved && (
+          {!hidden && status === 'Enter an amount' && available && c.balancesResolved && (
             <Text style={{color:color.dim,fontSize:12}}>{formatTokenAtomic(available, c.inputToken.decimals)} {c.inputToken.symbol} available</Text>
           )}
         </Pressable>
@@ -659,11 +731,17 @@ export function SwapComposer({
   );
   const pair = (
     <AssetSwap
-      key={inWallet ? JSON.stringify([c.wallet.sessionKey, c.wallet.address]) : undefined}
+      key={inWallet ? JSON.stringify([active, surfaceKey, c.wallet.sessionKey, c.wallet.address]) : undefined}
       returningSide={returningSide}
       returnFrom={returnFrom.current}
-      onRestoreSizing={c.restoreSizing}
+      sizing={inWallet ? c.sizing : undefined}
+      sizingDisabled={inWallet && (!active || pickerOpen || surface !== null || walletSheet.isOpen ||
+        !c.pendingReady || !!c.pendingError || !!c.balancesError ||
+        c.wallet.isPreparing || c.tradeInteractionBusy)}
       dollars={c.solDollars}
+      usdTyped={c.usdTyped}
+      priceIssue={c.priceIssue}
+      onRefreshPrice={c.refreshPrice}
       onCurrency={c.toggleDollars}
       onSizing={setSizing}
       inputToken={c.inputToken}
@@ -685,6 +763,8 @@ export function SwapComposer({
       balancesResolved={c.balancesResolved}
       receiveDimmed={factsDimmed}
       fixed={inWallet}
+      hidden={inWallet && hidden}
+      sizingSession={inWallet && active ? surfaceKey : undefined}
       busy={c.interactionBusy}
       payInputRef={payInputSlot}
       inputLocked={c.mode === 'sell' || payFromSpot}
@@ -697,9 +777,9 @@ export function SwapComposer({
         else c.setManualAmount(value);
       }}
       // The next tap on the amount after a finished swap starts a fresh one.
-      onAmountFocus={() => {
+      onAmountFocus={(dismiss) => {
         setTyping(true);
-        onAmountEntryChange?.(true);
+        onAmountEntryChange?.(true, dismiss);
         if (c.phase === 'confirmed') c.invalidatePreparedTrade();
       }}
       onAmountBlur={() => {
@@ -714,7 +794,7 @@ export function SwapComposer({
       }}
       footer={inWallet ? null : slider}
     >
-      {(!inWallet || !hideSecondary || noRoute) && facts}
+      {!recoverPrice && (!inWallet || !hideSecondary || noRoute) && facts}
       {detailsToggle}
     </AssetSwap>
   );
@@ -727,6 +807,7 @@ export function SwapComposer({
         <WalletTokenPicker
           key={c.pickerSide + c.wallet.sessionKey}
           controller={c}
+          hidden={hidden}
           sourcePill={sourcePill}
           onCardBounds={(bounds) => {
             returnFrom.current = bounds;
@@ -783,6 +864,7 @@ export function SwapComposer({
       {c.phase === 'confirmed' && c.resultMessage ? <Text accessibilityLiveRegion="polite" style={styles.srStatus}>{c.resultMessage}</Text> : null}
       {comingSoon ? <Text accessibilityLiveRegion="polite" style={styles.feedback}>{comingSoon}</Text> : null}
       <WalletSecondarySheet
+        inWindow={inWallet && surface === 'details'}
         visible={active && (surface !== null || (!inWallet && pickerOpen))}
         title={
           pickerOpen
@@ -844,7 +926,10 @@ export function SwapComposer({
           <FeeDetail label="Slippage tolerance"  value={order ? `${order.slippageBps / 100}%` : 'Unavailable'} />
           {inWallet&&<FeeDetail label="Minimum received" value={minimum==="—"?"Unavailable":minimum+" "+c.outputToken.symbol}/>}
           <FeeDetail label="Price impact" value={impactLabel(order, c.quoteCurrent, Date.now())} />
-          <FeeDetail label="Provider fee" value={feeOrder ? providerFee(feeOrder, c.inputToken, c.outputToken) : 'Unavailable'} />
+          {inWallet && order && <FeeDetail label={feeSource + ' network fee'} value={networkTerms} />}
+          <FeeDetail label="Provider fee" value={quotedProviderFee} />
+          {inWallet && feeOrder && BigInt(feeOrder.fees.providerFeeAtomic ?? '0') > 0n &&
+            <FeeDetail label="Provider fee mint" value={feeOrder.fees.providerFeeMint ?? 'Unavailable'} />}
           <FeeDetail label="Signature fee" value={feeOrder?.fees.signatureFeeLamports == null ? 'Unavailable' : `${formatAtomicAmount(feeOrder.fees.signatureFeeLamports, 9, 9)} SOL`} />
           <FeeDetail label="Priority fee" value={feeOrder?.fees.priorityFeeLamports == null ? 'Unavailable' : `${formatAtomicAmount(feeOrder.fees.priorityFeeLamports, 9, 9)} SOL`} />
           <FeeDetail label="Account creation" value={feeOrder?.fees.rentFeeLamports == null ? 'Unavailable' : `${formatAtomicAmount(feeOrder.fees.rentFeeLamports, 9, 9)} SOL`} />

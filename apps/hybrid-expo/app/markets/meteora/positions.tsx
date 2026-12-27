@@ -17,10 +17,13 @@ import { portfolioTotal } from '@/features/wallet/app-view/meteora-positions-vie
 export default function PositionsRoute() {
   const wallet = useWallet();
   const address = wallet.connected ? wallet.address : null;
-  return <Positions key={address} walletAddress={address} />;
+  // The handoff belongs to this visit. Reconnecting resets the position data,
+  // but must not replay a dismissed Manage request.
+  const opened = useRef(false);
+  return <Positions key={address} walletAddress={address} opened={opened} />;
 }
 
-function Positions({ walletAddress }: { walletAddress: string | null }) {
+function Positions({ walletAddress, opened }: { walletAddress: string | null; opened: { current: boolean } }) {
   const router = useRouter();
   const { positionAddress, poolAddress, action, confirmed } = useLocalSearchParams<{
     positionAddress?: string; poolAddress?: string; action?: string; confirmed?: string;
@@ -50,13 +53,15 @@ function Positions({ walletAddress }: { walletAddress: string | null }) {
       previous === undefined ? syncingTarget : previous);
   }, [syncingTarget, positionAddress]);
   const expanded = selected === undefined ? target?.address : selected;
-  const opened = useRef(false);
   useEffect(() => {
     if (recovery.blocked || opened.current || !target || target.syncing || !positionAddress || !walletAddress || loading || error || hasMore) return;
     if (action !== 'manage' && action !== 'add') return;
     opened.current = true;
     setManage({ position: target, option: action === 'add' ? 'add' : 'close' });
-  }, [target, positionAddress, walletAddress, action, loading, error, hasMore, recovery.blocked]);
+  }, [target, positionAddress, walletAddress, action, loading, error, hasMore, recovery.blocked, opened]);
+  const current = manage && rows.find(row => !row.syncing && row.address === manage.position.address &&
+    row.poolAddress === manage.position.poolAddress && row.lowerBinId === manage.position.lowerBinId &&
+    row.upperBinId === manage.position.upperBinId);
   const back = () => router.canGoBack() ? router.back() : router.replace('/markets/meteora');
   const liquidity = portfolioTotal(rows, 'balances');
   const fees = portfolioTotal(rows, 'unclaimedFees');
@@ -85,18 +90,16 @@ function Positions({ walletAddress }: { walletAddress: string | null }) {
         loading ? 'Loading positions…' : incomplete ? 'Positions unavailable' : 'No open positions'}</Text>}
       renderItem={({ item }) => <PositionCard position={item} walletAddress={walletAddress!} onRefresh={retry}
         stale={recovery.blocked || loading || incomplete} expanded={item.address === expanded}
-        onManage={option => setManage({ position: item, option })}
+        onManage={option => { opened.current = true; setManage({ position: item, option }); }}
         toggle={() => setSelected(item.address === expanded ? null : item.address)} />}
     />
     {!rows.length && !updating && !loading && !incomplete && <Pressable accessibilityRole="button" style={styles.button}
       onPress={() => router.navigate('/markets/meteora')}>
       <Text style={{ fontWeight: '700', color: tokens.colors.ground }}>Browse pools</Text>
     </Pressable>}
-    {manage && walletAddress && <MeteoraManageSheet position={manage.position} walletAddress={walletAddress}
+    {manage && walletAddress && <MeteoraManageSheet position={current ?? manage.position} walletAddress={walletAddress}
       initialOption={manage.option} onClose={() => setManage(undefined)} onChanged={retry}
-      stale={loading || incomplete || !rows.some(row => !row.syncing && row.address === manage.position.address &&
-        row.poolAddress === manage.position.poolAddress && row.lowerBinId === manage.position.lowerBinId &&
-        row.upperBinId === manage.position.upperBinId)} />}
+      stale={loading || incomplete || !current} />}
   </SafeAreaView>;
 }
 

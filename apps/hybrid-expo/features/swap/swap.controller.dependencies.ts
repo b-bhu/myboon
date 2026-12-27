@@ -37,6 +37,7 @@ export interface SwapControllerDependencies {
   }) => Promise<SwapExecuteResponse>;
   searchSwapTokens?: (query: string) => Promise<SwapToken[]>;
   fetchTokenPrices?: (mints: string[]) => Promise<{
+    asOf?: string;
     prices: { mint: string; usdPrice: number | null }[];
   }>;
   validateSwapTransactionForSigning?: typeof validateSwapTransactionForSigning;

@@ -379,7 +379,8 @@ export function PortfolioRowView({ row }: { row: VenuePortfolioRow }) {
               disabled={row.actionDisabled || row.actionPending || !row.onActionPress}
               hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel={row.actionLabel}
+              accessibilityLabel={row.actionAccessibilityLabel ?? row.actionLabel}
+              accessibilityState={{ disabled: !!row.actionDisabled || !!row.actionPending || !row.onActionPress }}
             >
               <Text style={[styles.rowAction, row.actionDisabled && styles.rowActionDisabled]}>
                 {row.actionPending ? '…' : row.actionLabel}

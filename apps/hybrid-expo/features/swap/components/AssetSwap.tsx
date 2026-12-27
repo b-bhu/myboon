@@ -12,9 +12,9 @@ import {
   View,
   type TextStyle,
 } from 'react-native';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useWindowDimensions } from 'react-native';
-import { AmountInput, AmountKeypad, WalletDigits, type AmountInputHandle } from '@/components/ui/AmountInput';
+import { AmountInput, WalletDigits, type AmountInputHandle } from '@/components/ui/AmountInput';
 import Motion, {
   Easing,
   type EntryAnimationsValues,
@@ -25,12 +25,14 @@ import Motion, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { WalletAmountForm, walletRowHeight } from '@/features/wallet/components/WalletAmountForm';
 import StretchSlider from '@/components/ui/StretchSlider';
 import { parseUiAmountToAtomic, sanitizeAmountInput } from '@/features/swap/swap.math';
 import { amountFontSize, formatBalance } from '@/features/swap/swap.display';
 import { formatUsd } from '@/features/swap/swap.format';
 import { useSwapValueAnimation } from '@/features/swap/swap.motion';
 import { swapTheme as color } from '@/features/swap/swap.theme';
+import type { SwapController, SwapSizing } from '@/features/swap/useSwapController';
 import type { SwapSide, SwapToken } from '@/features/swap/swap.types';
 
 // Chrome draws its own focus ring for `outline-style: auto` whatever the width;
@@ -93,9 +95,13 @@ export function AssetSwap({
   returningSide,
   returnFrom,
   dollars,
+  usdTyped,
+  priceIssue,
+  onRefreshPrice,
   onCurrency,
   onSizing,
-  onRestoreSizing,
+  sizing,
+  sizingDisabled = false,
   inputToken,
   outputToken,
   amount,
@@ -115,6 +121,8 @@ export function AssetSwap({
   busy,
   receiveDimmed = false,
   fixed = false,
+  hidden = false,
+  sizingSession,
   onAmount,
   onAmountFocus,
   onAmountBlur,
@@ -132,8 +140,12 @@ export function AssetSwap({
   returnFrom?: PillBounds;
   returningSide?: SwapSide;
   dollars?: string;
+  usdTyped?: boolean;
+  priceIssue?: 'expired' | 'loading' | 'unavailable';
+  onRefreshPrice?: () => void;
   onCurrency?: () => void;
-  onRestoreSizing?: (text: string, usd?: string) => void;
+  sizing?: SwapController['sizing'];
+  sizingDisabled?: boolean;
   onSizing?: (drag: boolean) => void;
   inputToken: SwapToken;
   outputToken: SwapToken;
@@ -156,8 +168,10 @@ export function AssetSwap({
   receiveDimmed?: boolean;
   /** Wallet-only amount-first pair and percentage shortcuts. */
   fixed?: boolean;
+  hidden?: boolean;
+  sizingSession?: string;
   onAmount: (amount: string) => void;
-  onAmountFocus: () => void;
+  onAmountFocus: (dismiss?: () => void) => void;
   onAmountBlur: () => void;
   onPicker: (side: SwapSide, bounds?: PillBounds) => void;
   onReverse: () => void;
@@ -179,10 +193,21 @@ export function AssetSwap({
   const width = containerWidth ?? windowWidth;
   const replaceOnKey = useRef(false);
   const editor = useRef<AmountInputHandle>(null);
-  const before = useRef<{ amount: string; dollars?: string }>({ amount: '' });
+  // A requested percentage is user input. Inferring it from a typed amount would
+  // disclose the available balance even when both projected balances are hidden.
+  type Choice = { scope: string; percent: number };
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const scope = JSON.stringify([sizingSession, inputToken.address, outputToken.address, eligibleBalanceAtomic]);
+  const usdMode = dollars !== undefined;
+  const frozen = usdMode && !!priceIssue;
+  // A retained keypad callback points at the current editor ref. Ignore it
+  // after a pair, unit or availability transition instead of rerouting a key.
+  const session = useMemo(() => ({ scope, usdMode, frozen, busy }), [scope, usdMode, frozen, busy]);
+  const current = useRef(session);
+  current.current = session;
   const rotation = useSharedValue(0);
   const offset = useSharedValue(0);
-  const rowHeight = amountFocused && height <= 610 ? 74 : height <= 760 ? 80 : 93;
+  const rowHeight = walletRowHeight(height, amountFocused);
   const pillNodes = useRef<Partial<Record<SwapSide, View | null>>>({});
   const up = useAnimatedStyle(() => {
     const arc = 4 * offset.value * (1 - offset.value);
@@ -221,7 +246,53 @@ export function AssetSwap({
   }, [inputToken.address, outputToken.address, fixed, rowHeight, rotation, offset, amountFocused]);
 
   const [settled, setSettled] = useState('');
-  const [drag, setDrag] = useState(false);
+  const disabled = sizingDisabled || sizing?.available === false || busy || frozen || !connected || !balancesResolved ||
+    !eligibleBalanceAtomic || !/^\d+$/.test(eligibleBalanceAtomic) || BigInt(eligibleBalanceAtomic) === 0n;
+  const owner = useMemo(() => ({ scope, hidden, disabled }), [scope, hidden, disabled]);
+  // Keep the original callbacks live across their own previews, including
+  // the switch from USD to tokens. Every new gesture gets a fresh identity.
+  const [generation, nextGesture] = useState(0);
+  const revision = sizing?.revision;
+  const idle = useMemo(() => ({ owner, amount, dollars, usdTyped, generation, revision }),
+    [owner, amount, dollars, usdTyped, generation, revision]);
+  const active = useRef<{
+    token: typeof idle;
+    controller?: SwapSizing;
+    choice: Choice | null;
+    replaceOnKey: boolean;
+    preview?: string;
+  } | null>(null);
+  const gesture = active.current;
+  const drag = !!gesture && gesture.token.owner === owner && (gesture.controller?.current() ?? true);
+  const token = drag ? gesture.token : idle;
+  const live = useRef<typeof idle | null>(null);
+  useLayoutEffect(() => {
+    live.current = token;
+    if (!drag && active.current) {
+      active.current.controller?.finish();
+      active.current = null;
+      onSizing?.(false);
+    }
+    return () => { live.current = null; };
+  }, [token, drag, onSizing]);
+  useLayoutEffect(() => () => {
+    if (!active.current) return;
+    active.current.controller?.finish();
+    onSizing?.(false);
+  }, [onSizing]);
+  function validSizing(dragging: boolean) {
+    if (disabled || live.current !== token) return false;
+    const run = active.current;
+    if (dragging) return run?.token === token && (run.controller?.current() ?? true);
+    return !run && (sizing?.canStart() ?? true);
+  }
+  function finishSizing() {
+    active.current?.controller?.finish();
+    live.current = null;
+    active.current = null;
+    nextGesture((n) => n + 1);
+    onSizing?.(false);
+  }
   const draft = [inputToken.address, outputToken.address, amount].join('|');
   useEffect(() => {
     if (!fixed || drag) return;
@@ -230,11 +301,23 @@ export function AssetSwap({
   }, [draft, fixed, drag]);
   let sizeLabel = '0%';
   let sizePercent = 0;
+  let requested: Choice | null = null;
   try {
     const available =
       eligibleBalanceAtomic && /^\d+$/.test(eligibleBalanceAtomic) ? BigInt(eligibleBalanceAtomic) : 0n;
-    const entered = BigInt(parseUiAmountToAtomic(amount || '0', inputToken.decimals));
-    if (available > 0n) {
+    const entered = hidden && amount === '0' ? 0n : BigInt(parseUiAmountToAtomic(amount || '0', inputToken.decimals));
+    if (hidden) {
+      if (
+        choice?.scope === scope &&
+        dollars === undefined &&
+        available > 0n &&
+        entered === (available * BigInt(choice.percent)) / 100n
+      ) {
+        requested = choice;
+        sizePercent = choice.percent;
+        sizeLabel = choice.percent + '%';
+      }
+    } else if (available > 0n) {
       sizePercent = Number((entered * 10000n) / available) / 100;
       sizeLabel =
         entered > available
@@ -250,6 +333,9 @@ export function AssetSwap({
   } catch {
     sizePercent = 0;
   }
+  useEffect(() => {
+    if (choice && !requested) setChoice(null);
+  }, [choice, requested]);
   const payMotion = useSwapValueAnimation(amount);
   const receiveMotion = useSwapValueAnimation(outputAmount);
 
@@ -281,7 +367,7 @@ export function AssetSwap({
     const hasBalance = balanceText !== '' && balanceText !== '—';
     const delta =
       !drag &&
-      (settled === draft || settled === 'slider') &&
+      settled === draft &&
       projected &&
       (isPay ? projected.pay : projected.receive);
     const after =
@@ -305,20 +391,15 @@ export function AssetSwap({
       const narrow = width <= 355;
       const value = isPay ? (dollars ?? amount) : receiveEmpty ? '0.00' : receiveShown;
       const size = value.length > 9 ? 17 : short ? 22 : Math.max(23, Math.min(29, 0.07 * width));
+      const maskBalance = hidden && hasBalance && !receiveWait;
       const projectedBalance = projectedText ?? (available && available + (isPay ? ' available' : ' balance'));
-      const equivalent =
-        isPay && dollars !== undefined ? (amount || '0') + ' SOL' : fiatText || (!amount ? '$0.00' : '—');
+      const refresh = isPay && !!priceIssue && !usdMode;
+      const exchange = isPay && !frozen && (refresh ? onRefreshPrice : onCurrency);
+      const equivalent = isPay && priceIssue
+        ? frozen ? '—' : priceIssue === 'loading' ? 'Refreshing SOL price…' : 'Refresh price'
+        : isPay && usdMode ? (amount || '0') + ' SOL' : fiatText || (!amount ? '$0.00' : '—');
       return (
-        <View
-          style={{
-            minHeight: rowHeight,
-            paddingHorizontal: narrow ? 10 : short ? 12 : 15,
-            paddingVertical: short ? 5 : 9,
-            flexDirection: 'row',
-            gap: 12,
-            alignItems: 'center',
-          }}
-        >
+        <>
           <View style={{ flex: 1 }}>
             <Text style={{ fontSize: 12, color: color.dim, includeFontPadding: false }}>
               {isPay ? (dollars !== undefined ? 'Pay · USD' : 'Pay') : 'Receive'} {isPay ? payTag : null}
@@ -333,15 +414,18 @@ export function AssetSwap({
                 precision={dollars === undefined ? token.decimals : 2}
                 customKeypad
                 disabled={busy}
+                readOnly={frozen}
                 accessibilityLabel={'You pay amount in ' + (dollars === undefined ? token.symbol : 'USD')}
                 onChangeText={(next) => {
+                  if (frozen || current.current !== session) return;
                   replaceOnKey.current = false;
                   setSettled('');
+                  setChoice(null);
                   onAmount(next);
                 }}
                 onFocus={() => {
                   setAmountFocused(true);
-                  onAmountFocus();
+                  onAmountFocus(() => editor.current?.dismiss());
                 }}
                 onBlur={() => {
                   replaceOnKey.current = false;
@@ -363,14 +447,17 @@ export function AssetSwap({
               />
             )}
             <Pressable
-              disabled={!isPay || !onCurrency || busy}
-              accessibilityRole={isPay && onCurrency ? 'button' : undefined}
+              disabled={!exchange || busy}
+              accessibilityRole={exchange ? 'button' : undefined}
               onPress={() => {
+                if (!exchange || busy || current.current !== session) return;
+                exchange();
+                if (refresh) return;
                 replaceOnKey.current = false;
-                onCurrency?.();
+                setChoice(null);
                 editor.current?.focus();
               }}
-              accessibilityLabel={isPay && onCurrency ? 'Change Pay currency' : undefined}
+              accessibilityLabel={exchange ? (refresh ? 'Refresh price' : 'Change Pay currency') : undefined}
             >
               <Motion.Text
                 key={String(dollars !== undefined)}
@@ -381,11 +468,11 @@ export function AssetSwap({
                 style={{
                   fontSize: narrow ? 11 : 13,
                   lineHeight: 19,
-                  color: isPay && onCurrency ? color.gold : color.dim,
+                  color: exchange ? color.gold : color.dim,
                 }}
               >
                 {equivalent}
-                {isPay && onCurrency ? ' ⇄' : ''}
+                {exchange && !refresh ? ' ⇄' : ''}
               </Motion.Text>
             </Pressable>
           </View>
@@ -434,16 +521,17 @@ export function AssetSwap({
               </Pressable>
             </Motion.View>
             <Text
+              accessibilityLabel={maskBalance ? (isPay ? 'Pay balance hidden' : 'Receive balance hidden') : undefined}
               style={{
                 fontSize: narrow ? 11 : 12,
                 lineHeight: 16,
-                color: after !== null ? color.text : color.dim,
+                color: !hidden && after !== null ? color.text : color.dim,
               }}
             >
-              {receiveWait ? 'Balance updating' : projectedBalance || '—'}
+              {receiveWait ? 'Balance updating' : maskBalance ? '••••' : projectedBalance || '—'}
             </Text>
           </View>
-        </View>
+        </>
       );
     }
     return (
@@ -476,7 +564,7 @@ export function AssetSwap({
                 editable={!busy}
                 keyboardType="decimal-pad"
                 returnKeyType="done"
-                onFocus={onAmountFocus}
+                onFocus={() => onAmountFocus()}
                 onBlur={onAmountBlur}
                 onSubmitEditing={() => {
                   onAmountBlur();
@@ -561,92 +649,102 @@ export function AssetSwap({
 
   if (fixed)
     return (
-      <>
-        <View
-          onLayout={(e) => {
-            const form = e.nativeEvent.layout.width;
-            setContainerWidth(form + (windowWidth <= 355 ? 22 : 34));
-          }}
-          style={{ backgroundColor: color.navy, borderRadius: 17 }}
-        >
-          {renderCard('input', inputToken, inputUsd, inputBalance, inputLocked)}
-          {renderCard('output', outputToken, outputUsd, outputBalance, outputLocked)}
-          <View
-            pointerEvents="box-none"
-            style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}
+      <WalletAmountForm
+        onPairLayout={(e) => {
+          const form = e.nativeEvent.layout.width;
+          setContainerWidth(form + (windowWidth <= 355 ? 22 : 34));
+        }}
+        rowStyle={{
+          minHeight: rowHeight,
+          gap: 12,
+          paddingVertical: height <= 760 ? 5 : 9,
+          ...(width <= 355 && { paddingHorizontal: 10 }),
+        }}
+        first={renderCard('input', inputToken, inputUsd, inputBalance, inputLocked)}
+        second={renderCard('output', outputToken, outputUsd, outputBalance, outputLocked)}
+        divider={
+          <Pressable
+            disabled={busy || !canReverse || drag}
+            onPress={onReverse}
+            accessibilityRole="button"
+            accessibilityLabel="Reverse pair"
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 24,
+              borderWidth: 4,
+              borderColor: color.navy,
+              backgroundColor: '#0A4A60',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
-            <View style={{ height: 1, backgroundColor: color.border, width: '100%' }} />
-            <Pressable
-              disabled={busy || !canReverse || drag}
-              onPress={onReverse}
-              accessibilityRole="button"
-              accessibilityLabel="Reverse pair"
-              style={{
-                position: 'absolute',
-                width: 48,
-                height: 48,
-                borderRadius: 24,
-                borderWidth: 4,
-                borderColor: color.navy,
-                backgroundColor: '#0A4A60',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Motion.View style={spin}>
-                <MaterialIcons name="swap-vert" size={22} color={color.gold} />
-              </Motion.View>
-            </Pressable>
-          </View>
-        </View>
-        <View style={{ marginTop: height <= 760 ? 3 : 5 }}>
+            <Motion.View style={spin}>
+              <MaterialIcons name="swap-vert" size={22} color={color.gold} />
+            </Motion.View>
+          </Pressable>
+        }
+        sizing={
           <StretchSlider
             integrated
+            maskValue={hidden && !requested}
             min={0}
             max={100}
             step={1}
             value={sizePercent}
-            disabled={busy || !balancesResolved || !eligibleBalanceAtomic || eligibleBalanceAtomic === '0'}
+            disabled={disabled}
+            swapSizing={validSizing}
             formatLabel={() => sizeLabel}
             shortcuts={[25, 50, 75, 100].map((value) => ({
               label: value === 100 ? 'Max' : value + '%',
               value,
             }))}
             onStart={() => {
-              replaceOnKey.current = false;
-              before.current = { amount, dollars };
-              setDrag(true);
+              if (!validSizing(false)) return;
+              active.current = {
+                token, controller: sizing?.begin(), choice: requested, replaceOnKey: replaceOnKey.current,
+              };
+              nextGesture((n) => n + 1);
               onSizing?.(true);
             }}
-            onChange={onBalancePercent}
+            onChange={(percent) => {
+              const run = active.current;
+              if (!validSizing(!!run) || !Number.isInteger(percent) || percent < 0 || percent > 100) return;
+              replaceOnKey.current = false;
+              if (run?.controller) run.preview = run.controller.preview(percent);
+              else onBalancePercent(percent);
+              if (hidden) setChoice({ scope, percent });
+            }}
             onEnd={() => {
-              setSettled('slider');
-              setDrag(false);
-              onSizing?.(false);
+              if (!validSizing(true)) return;
+              const preview = active.current?.preview;
+              if (preview !== undefined) setSettled([inputToken.address, outputToken.address, preview].join('|'));
+              finishSizing();
             }}
             onCancel={() => {
-              setDrag(false);
-              onSizing?.(false);
-              if (onRestoreSizing) onRestoreSizing(before.current.amount, before.current.dollars);
-              else onAmount(before.current.amount);
+              const run = active.current;
+              if (!run || !validSizing(true)) return;
+              replaceOnKey.current = run.replaceOnKey;
+              setChoice(run.choice);
+              if (!run.controller) onAmount(run.token.amount);
+              else if (run.preview !== undefined) run.controller.restore();
+              finishSizing();
             }}
           />
-        </View>
-        {children}
-        {amountFocused && (
-          <AmountKeypad
-            walletHeight={height}
-            disabled={busy}
-            onKey={(key) => {
-              if (!replaceOnKey.current) return editor.current?.pressKey(key);
-              replaceOnKey.current = false;
-              setSettled('');
-              onAmount(key === 'backspace' ? '' : key === 'decimal' ? (inputToken.decimals ? '0.' : '') : key);
-            }}
-          />
-        )}
-        {footer}
-      </>
+        }
+        facts={children}
+        editing={amountFocused}
+        disabled={busy || frozen}
+        onKey={(key) => {
+          if (busy || frozen || current.current !== session) return;
+          if (!replaceOnKey.current) return editor.current?.pressKey(key);
+          replaceOnKey.current = false;
+          setSettled('');
+          setChoice(null);
+          onAmount(key === 'backspace' ? '' : key === 'decimal' ? (inputToken.decimals ? '0.' : '') : key);
+        }}
+        primary={footer ? () => footer : undefined}
+      />
     );
   return (
     <View style={[styles.stack]}>

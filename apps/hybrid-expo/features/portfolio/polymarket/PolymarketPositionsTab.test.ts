@@ -171,3 +171,14 @@ test('a non-finite currentValue still formats through truncateUsd as --', () => 
   assert.equal(redeemableRows[0].value, '--');
   assert.equal(redeemableRows[0].actionLabel, 'Redeem --');
 });
+
+test('row actions identify the outcome, reject missing bids and lock all redemptions while busy', () => {
+  const yes = makePosition();
+  const winner = makePosition({ asset: 'won', outcome: 'No' });
+  const { props } = makeProps({ positions: [yes], redeemablePositions: [winner], redeemingId: 'other' });
+  const { positionRows, redeemableRows } = buildPolymarketPositionsTab(props);
+  assert.equal(positionRows[0].actionDisabled, true);
+  assert.match(positionRows[0].actionAccessibilityLabel!, /Cash out Will X happen. Yes/);
+  assert.equal(redeemableRows[0].actionDisabled, true);
+  assert.match(redeemableRows[0].actionAccessibilityLabel!, /Redeem .* Will X happen. No/);
+});

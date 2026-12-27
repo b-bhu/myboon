@@ -7,7 +7,7 @@ import { requestCatalog } from '../discovery/useDiscovery';
 import { verifyListing } from '../detail';
 import type { Snapshot } from '../trade/review';
 import type { Account, Page, EventRow } from './contract';
-import type { Markets } from './model';
+import { validatePositions, type Markets } from './model';
 
 class Expired extends Error {}
 async function read<T>(owner: string, suffix: string, signal: AbortSignal): Promise<T> {
@@ -76,7 +76,7 @@ export function useRead(enabled: boolean, epoch: number, load: (signal: AbortSig
     (owner: string, snapshot: Snapshot) => {
       if (snapshot.confirmation !== 'finalized' || snapshot.pending || snapshot.status !== 'ready') return;
       try {
-        const value = validateAccount(owner, snapshot);
+        const value = validatePositions(validateAccount(owner, snapshot));
         if (!value.accounts?.every((child) => Array.isArray(child.triggers))) return;
         if (older(value)) return;
         latest.current = value;
@@ -95,7 +95,7 @@ export function useRead(enabled: boolean, epoch: number, load: (signal: AbortSig
     const background = silent.current;
     silent.current = false;
     set((prev) => ({ ...prev, background, loading: true, failed: false }));
-    void load(ctrl.signal).then(
+    void load(ctrl.signal).then(validatePositions).then(
       (value) => {
         if (ctrl.signal.aborted) return;
         if (older(value)) {
