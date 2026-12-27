@@ -889,6 +889,7 @@ export function HomeWalletOverview({
             solana={solanaAddress}
             mint={selectedHolding.mint}
             assetKey={selectedHolding.assetKey}
+            onSelectHolding={openHolding}
             displayValues={holdingsPanel.spotValues}
             actionsLocked={holdingsPanel.spotLocked}
             holdings={holdingsRead.data ?? null}

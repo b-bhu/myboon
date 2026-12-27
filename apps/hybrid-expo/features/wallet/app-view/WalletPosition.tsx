@@ -10,6 +10,7 @@ type Props = {
   solana: string | null;
   mint: string;
   assetKey?: string;
+  onSelectHolding?: (holding: Holding) => void;
   hidden?: boolean;
   holdings?: WalletHoldings | null;
   displayValues?: ReadonlyMap<Holding, string | null>;
@@ -31,10 +32,13 @@ export function WalletPosition(props: Props) {
 }
 
 function Position({
-  solana, mint, assetKey, hidden = false, holdings: suppliedHoldings, holdingsLoading,
+  solana, mint, assetKey, onSelectHolding, hidden = false, holdings: suppliedHoldings, holdingsLoading,
   displayValues, actionsLocked, holdingsError, retry, busy = false, style, onClose, onSwap, onMove, onSend, onReceive,
 }: Props & { solana: string }) {
-  const [selectedAssetKey, setSelectedAssetKey] = useState(assetKey);
+  // Protocol details share the tray's full holding identity. Standalone
+  // callers own their native/wrapped switch locally.
+  const [localAssetKey, setLocalAssetKey] = useState(assetKey);
+  const selectedAssetKey = onSelectHolding ? assetKey : localAssetKey;
   const read = useWalletRead<WalletHoldings>(
     solana,
     suppliedHoldings === undefined ? '/wallet/holdings?' + new URLSearchParams({ solana }) : null,
@@ -55,6 +59,13 @@ function Position({
     current.current = frame;
     return () => { current.current = null; };
   });
+  function switchHolding(item: Holding) {
+    if (busy || item.assetKey === selectedAssetKey) return;
+    if (!onSelectHolding) return setLocalAssetKey(item.assetKey);
+    if (current.current !== frame) return;
+    current.current = null;
+    onSelectHolding(item);
+  }
   function run(action: () => void) {
     if (locked || (displayValues && current.current !== frame)) return;
     if (displayValues) current.current = null;
@@ -75,7 +86,7 @@ function Position({
               label={item.kind === 'native' ? 'Native SOL' : 'Wrapped SOL'}
               active={selectedAssetKey === item.assetKey}
               disabled={busy}
-              onPress={() => setSelectedAssetKey(item.assetKey)}
+              onPress={() => switchHolding(item)}
             />
           ))}
         </View>
