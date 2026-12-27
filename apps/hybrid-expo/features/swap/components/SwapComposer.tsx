@@ -170,10 +170,15 @@ export function SwapComposer({
   // #810: what the done state shows. Taken from the controller's own values at
   // the moment the swap confirms; cleared as soon as the phase leaves it.
   const swipedAt = useRef<number | null>(null);
-  const [receipt, setReceipt] = useState<{
-    sent: string; got: string; took: number | null; fees: string;
+  // Back-to-back recoveries can arrive without an intermediate compose render.
+  const receiptKey = inWallet
+    ? JSON.stringify([c.inputToken.address, c.outputToken.address, c.sentAtomic, c.receivedAtomic])
+    : '';
+  const [captured, setReceipt] = useState<{
+    key: string; sent: string; got: string; took: number | null; fees: string;
   } | null>(null);
 
+  const receipt = captured?.key === receiptKey ? captured : null;
   const cancelGesture = useCallback(() => gesture.current?.cancel(), []);
   const openActions = useCallback(() => {
     const state = latest.current;
@@ -311,13 +316,16 @@ export function SwapComposer({
     : solPrice != null ? (() => { const usd = formatUsd(Number(formatAtomicAmount(networkLamports, 9, 9)) * solPrice); return usd.startsWith('<') ? usd : `~${usd}`; })()
     : `~${formatTokenAtomic(networkLamports, 9)} SOL`;
   const startedAtRef = swipedAt;
+  // Recovery can confirm a different pair. Its amounts do not belong to these cards.
+  const previousPair = inWallet && phase === 'confirmed' && !c.sentAtomic && !c.activeOrder;
   useEffect(() => {
     if (phase === 'preparing' || phase === 'awaiting_signature' || phase === 'executing') startedAtRef.current ??= Date.now();
     else if (phase !== 'confirmed') startedAtRef.current = null;
-    if (phase !== 'confirmed') { setReceipt(null); return; }
+    if (phase !== 'confirmed' || previousPair) { setReceipt(null); return; }
     setReceipt(
       (current) =>
-        current ?? {
+        current?.key === receiptKey ? current : {
+          key: receiptKey,
           sent:
             inWallet && !c.sentAtomic && !c.activeOrder
               ? 'Unavailable'
@@ -330,7 +338,7 @@ export function SwapComposer({
           fees: feeCopy,
         },
     );
-  }, [phase,inWallet,c.sentAtomic, c.activeOrder, c.amountAtomic, c.receivedAtomic, c.outputUi, c.inputToken.decimals, c.inputToken.symbol, c.outputToken.decimals, c.outputToken.symbol, feeCopy, startedAtRef]);
+  }, [phase,previousPair,receiptKey,inWallet,c.sentAtomic, c.activeOrder, c.amountAtomic, c.receivedAtomic, c.outputUi, c.inputToken.decimals, c.inputToken.symbol, c.outputToken.decimals, c.outputToken.symbol, feeCopy, startedAtRef]);
   const minimum = inWallet && order
     ? formatAtomicAmount(order.minimumOutAmountAtomic, c.outputToken.decimals, c.outputToken.decimals)
     : minimumReceivedLabel(order, c.outputToken.decimals);
@@ -368,7 +376,11 @@ export function SwapComposer({
   };
   const failureSlide = (reason: string, action: string, retryable: boolean): SlideState =>
     ({ kind: retryable ? 'failed' : 'off', small: reason, big: action, action: retryable ? c.retry : undefined });
-  if (c.phase === 'confirmed' && receipt) {
+  if (inWallet && c.pendingError && (phase === 'confirmed' || phase === 'unknown')) {
+    status = 'Retry pending status check';
+    statusAction = () => void c.reconcilePending();
+  } else if (previousPair) status = c.resultMessage ?? 'Swap complete';
+  else if (c.phase === 'confirmed' && receipt) {
     const doneCopy = swapSliderCopy({ state: 'done', fees: receipt.fees, time: formatTook(receipt.took), received: receipt.got });
     slide = {
       kind: 'done',
@@ -386,8 +398,8 @@ export function SwapComposer({
     if (runtimeWalletSheet.access?.kind !== 'restoring') statusAction = () => walletSheet.open('solana');
   }
   else if (c.pendingError) { status = 'Retry pending status check'; statusAction = () => void c.reconcilePending(); }
+  else if (c.phase === 'failed' && c.failure && (inWallet || c.pendingReady)) slide = failureSlide(c.failure.reason, c.failure.action, c.failure.retryable);
   else if (!c.pendingReady) { status = 'Checking previous swap…'; loading = true; }
-  else if (c.phase === 'failed' && c.failure) slide = failureSlide(c.failure.reason, c.failure.action, c.failure.retryable);
   else if (c.quoteError?.kind === 'no-route') { noRoute = true; slide = failureSlide(c.quoteError.reason, c.quoteError.action, false); }
   else if (c.quoteError) slide = failureSlide(c.quoteError.reason, c.quoteError.action, c.quoteError.retryable);
   else if (order && !routeReady(order, Date.now())) { status = 'Refresh route'; statusAction = c.retry; }
@@ -459,7 +471,7 @@ export function SwapComposer({
   const heading = c.mode === 'swap' ? 'Swap' :`${c.mode === 'buy' ? 'Buy' : 'Sell'} ${c.selectedToken?.symbol ?? ''}`.trim();
   // The facts row: always there, at one height. Dashes until a quote exists.
   const facts =
-    inWallet && !noRoute && phase !== 'confirmed' ? (
+    inWallet && !noRoute && (phase !== 'confirmed' || previousPair) ? (
       <View
         style={{
           minHeight: height <= 760 ? 32 : 39,

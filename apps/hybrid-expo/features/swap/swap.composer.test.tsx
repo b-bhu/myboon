@@ -977,6 +977,312 @@ test('done shows the receipt and stays until the next tap on the amount', async 
   await h.dispose();
 });
 
+async function pendingWallet(t: import('node:test').TestContext, reverse = false, draft = reverse ? '1.5' : '10') {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const h = await createControllerFixture({ walletTray: true });
+  t.after(() => h.dispose());
+  const f = h.fixture;
+  const tick = (ms: number) => h.run(() => t.mock.timers.tick(ms));
+  if (reverse) await h.run((c) => c.reversePair());
+  await h.run((c) => c.setManualAmount(draft));
+  await tick(350);
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  const render = () => s.update({ ...h.current });
+  if (draft) assert.equal(s.find('Hold to swap').props.disabled, false);
+  const now = new Date().toISOString();
+  await f.store.save({
+    version: 1, outcome: 'unknown', requestId: 'recover', walletAddress: f.wallet.address!,
+    inputMint: fixtureUsdc, outputMint: fixtureSol, inAmountAtomic: '10000000',
+    minimumOutAmountAtomic: '149250000', lastValidBlockHeight: '1111',
+    signature: 'pending-wallet-swap', createdAt: now, updatedAt: now,
+  });
+  const blocked = () => {
+    render();
+    assert.equal(h.current.pendingReady, false);
+    assert.match(screenText(s.tree), /Checking your swap/);
+    assert.ok(s.tree.root.findAllByProps({ accessibilityLabel: 'Hold to swap' }).every(n => n.props.disabled));
+  };
+  await h.resume();
+  blocked();
+  const receipt = async (got: string) => {
+    render();
+    assert.equal(h.current.phase, 'confirmed');
+    assert.equal(h.current.amount, '');
+    assert.equal(h.current.inputToken.address, fixtureUsdc);
+    assert.equal(h.current.outputToken.address, fixtureSol);
+    assert.equal(f.calls.refresh, 1);
+    assert.equal((await f.store.list()).length, 0);
+    const line = 'Receipt: sent 10 USDC · got ' + got;
+    const visible = (n: import('react-test-renderer').ReactTestInstance | string): string =>
+      typeof n === 'string' ? n : n.children.map(visible).join('');
+    assert.equal(visible(s.find(line)), line);
+    if (got === 'Unavailable') assert.match(screenText(s.tree), /Swap confirmed/);
+    await h.run((c) => c.setManualAmount('2'));
+    render();
+    assert.doesNotMatch(screenText(s.tree), /Receipt: sent/);
+  };
+  t.after(() => {
+    assert.deepEqual([f.calls.orders.length, f.calls.validate, f.calls.sign, f.calls.execute], [0, 0, 0, 0]);
+  });
+  return { h, f, s, render, tick, blocked, receipt };
+}
+
+for (const overlap of [false, true]) {
+  test('Wallet recovery keeps an unavailable receipt ' + (overlap ? 'across resumes' : 'without overlaps'), async (t) => {
+    const { h, f, blocked, receipt } = await pendingWallet(t);
+    const tx = deferred<null>();
+    f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+    f.settledTransaction = () => tx.promise;
+    f.balanceError = new Error('Balance offline');
+    await h.resume();
+    if (overlap) await h.resume();
+    blocked();
+    tx.resolve(null);
+    await h.settle();
+    assert.match(h.current.resultMessage ?? '', /Refresh Wallet/);
+    await h.resume();
+    await receipt('Unavailable');
+  });
+}
+
+test('Wallet recovery shares polls during slow status and balance reads and shows settled SOL', async (t) => {
+  const { h, f, tick, blocked, receipt } = await pendingWallet(t);
+  const status = deferred<{ value: { confirmationStatus: string; err: null }[] }>();
+  const reads = t.mock.method(f.wallet.connection!, 'getSignatureStatuses', () => status.promise);
+  const balance = deferred<typeof f.balances>();
+  f.balanceRequest = () => balance.promise;
+  const owner = f.wallet.address!;
+  const token = (amount: string) => ({ accountIndex: 1, mint: fixtureUsdc, owner, uiTokenAmount: { amount } });
+  f.settledTransaction = () => ({
+    transaction: { message: { accountKeys: [{ toBase58: () => owner }] } },
+    meta: {
+      preBalances: [1_000_000_000], postBalances: [1_162_000_000],
+      preTokenBalances: [token('1000000000')], postTokenBalances: [token('990000000')],
+    },
+  });
+  await tick(5000);
+  await tick(5000);
+  await h.resume();
+  blocked();
+  assert.equal(reads.mock.callCount(), 1);
+  status.resolve({ value: [{ confirmationStatus: 'finalized', err: null }] });
+  await h.settle();
+  assert.equal(f.calls.balance, 2);
+  await tick(5000);
+  blocked();
+  assert.equal((await f.store.list()).length, 1);
+  balance.resolve(f.balances);
+  await h.settle();
+  await receipt('0.162 SOL');
+});
+
+test('Wallet recovery after leaving mid-read belongs to the returning wallet only', async (t) => {
+  const { h, f, receipt, tick } = await pendingWallet(t);
+  const original = f.wallet;
+  const tx = deferred<null>();
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  f.settledTransaction = () => tx.promise;
+  await h.resume();
+  await h.update({ walletTray: true, active: false });
+  f.wallet = { ...original, address: 'another-owner', sessionKey: 'another-session' };
+  await h.update({ walletTray: true });
+  await h.run((c) => c.setManualAmount('7'));
+  await tick(350);
+  const quote = h.current.quote;
+  tx.resolve(null);
+  await h.settle();
+  assert.equal(h.current.phase, 'compose');
+  assert.equal(h.current.amount, '7');
+  assert.equal(h.current.quote, quote);
+  assert.equal(f.calls.refresh, 0);
+  assert.equal((await f.store.list(original.address!)).length, 1);
+  await h.update({ walletTray: true, active: false });
+  await h.update({ walletTray: true });
+  await tick(350);
+  assert.equal(h.current.amount, '7');
+  assert.ok(h.current.quoteCurrent && h.current.quote !== quote);
+  f.wallet = original;
+  await h.update();
+  await receipt('Unavailable');
+});
+
+test('Wallet recovery survives a rapid same-session return and ignores the abandoned read', async (t) => {
+  const { h, f, receipt, blocked } = await pendingWallet(t);
+  const old = deferred<null>();
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  f.settledTransaction = () => old.promise;
+  await h.resume();
+  await h.update({ walletTray: true, active: false });
+  assert.equal((await f.store.list()).length, 1);
+  const next = deferred<null>();
+  f.settledTransaction = () => next.promise;
+  await h.update({ walletTray: true });
+  await h.resume();
+  old.resolve(null);
+  await h.settle();
+  blocked();
+  assert.equal(f.calls.refresh, 0);
+  next.resolve(null);
+  await h.settle();
+  await receipt('Unavailable');
+});
+
+for (const [typed, kept] of [['7', '7'], ['10.000000', ''], ['', '']] as const) {
+  test('Wallet recovery of 10 USDC clears only its exact spend, draft ' + (typed || 'empty'), async (t) => {
+    const { h, f, s, render } = await pendingWallet(t, false, typed);
+    f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+    await h.resume();
+    render();
+    assert.equal(h.current.amount, kept);
+    assert.equal(h.current.quote, null);
+    assert.ok(s.find('Receipt: sent 10 USDC · got Unavailable'));
+    await h.resume();
+    assert.equal(h.current.amount, kept);
+    assert.equal(f.calls.refresh, 1);
+  });
+}
+
+test('Wallet recovery of a second receipt preserves the edit that dismissed the first', async (t) => {
+  const { h, f, s, render } = await pendingWallet(t);
+  const [first] = await f.store.list();
+  await f.store.save({
+    ...first, requestId: 'older', updatedAt: '2020-01-01T00:00:00Z',
+    inAmountAtomic: '4000000', signature: 'older-wallet-swap',
+  });
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  await h.resume();
+  render();
+  assert.ok(s.find('Receipt: sent 10 USDC · got Unavailable'));
+  assert.equal(h.current.amount, '');
+  await h.run((c) => c.setManualAmount('1'));
+  render();
+  assert.equal(h.current.amount, '1');
+  assert.ok(s.find('Receipt: sent 4 USDC · got Unavailable'));
+  assert.equal(f.calls.refresh, 2);
+  assert.equal((await f.store.list()).length, 0);
+});
+
+for (const exact of [true, false]) {
+  test('Wallet recovery resets reversal and clears only spent USD, match ' + exact, async (t) => {
+    const h = await createControllerFixture({ walletTray: true });
+    t.after(() => h.dispose());
+    const f = h.fixture;
+    await h.run((c) => c.setManualAmount('10'));
+    await h.settle(350);
+    await h.run((c) => c.reversePair());
+    await h.run((c) => c.toggleDollars!());
+    assert.equal(h.current.solDollars, '22.50');
+    const now = new Date().toISOString();
+    await f.store.save({
+      version: 1, outcome: 'unknown', requestId: 'usd-recovery', walletAddress: f.wallet.address!,
+      inputMint: fixtureSol, outputMint: fixtureUsdc, inAmountAtomic: exact ? '150000000' : '149999999',
+      minimumOutAmountAtomic: '10000000', lastValidBlockHeight: '1111',
+      signature: 'pending-usd-swap', createdAt: now, updatedAt: now,
+    });
+    f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+    await h.resume();
+    assert.equal(h.current.phase, 'confirmed');
+    assert.equal(h.current.solDollars, exact ? undefined : '22.50');
+    assert.equal(h.current.amount, exact ? '' : '0.15');
+    await h.run((c) => c.reversePair());
+    assert.equal(h.current.amount, '');
+    assert.equal(f.calls.orders.length + f.calls.sign + f.calls.execute, 0);
+  });
+}
+
+test('Wallet recovery retries durable cleanup without replaying the receipt or clearing the next draft', async (t) => {
+  const { h, f, s, render, tick } = await pendingWallet(t);
+  const write = deferred<void>();
+  f.storageWriteRequest = () => write.promise;
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  await h.resume();
+  render();
+  assert.equal(h.current.pendingReady, false);
+  assert.match(screenText(s.tree), /Receipt: sent 10 USDC/);
+  await h.resume();
+  write.reject(new Error('Cleanup offline'));
+  await h.settle();
+  render();
+  assert.equal(s.find('Retry pending status check').props.disabled, false);
+  assert.equal(f.calls.refresh, 1);
+  assert.equal((await f.store.list()).length, 1);
+  await h.run((c) => c.setManualAmount('2'));
+  await tick(350);
+  render();
+  assert.equal(h.current.pendingReady, false);
+  assert.equal(s.tree.root.findAllByProps({ accessibilityLabel: 'Hold to swap' }).length, 0);
+  f.storageWriteRequest = null;
+  await h.run(() => s.find('Retry pending status check').props.onPress());
+  render();
+  assert.equal(h.current.phase, 'compose');
+  assert.equal(h.current.amount, '2');
+  assert.equal(f.calls.refresh, 1);
+  assert.equal((await f.store.list()).length, 0);
+  assert.equal(s.find('Hold to swap').props.disabled, false);
+});
+
+test('Wallet recovery reports another pair without borrowing or clearing the current draft', async (t) => {
+  const { h, f, s, render } = await pendingWallet(t, true);
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  await h.resume();
+  render();
+  assert.equal(h.current.amount, '1.5');
+  assert.equal(h.current.inputToken.address, fixtureSol);
+  assert.equal(h.current.outputToken.address, fixtureUsdc);
+  assert.equal(f.calls.refresh, 1);
+  assert.equal((await f.store.list()).length, 0);
+  assert.doesNotMatch(screenText(s.tree), /Receipt: sent/);
+  assert.ok(s.find('The previous swap is confirmed. Balances have been refreshed.'));
+});
+
+test('Wallet recovery keeps the next draft blocked until every pending row is resolved', async (t) => {
+  const { h, f, s, render, blocked, tick } = await pendingWallet(t);
+  const [first] = await f.store.list();
+  await f.store.save({ ...first, requestId: 'older', updatedAt: '2020-01-01T00:00:00Z', signature: null });
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  await h.resume();
+  render();
+  assert.match(screenText(s.tree), /Receipt: sent 10 USDC/);
+  assert.equal(h.current.pendingReady, false);
+  assert.equal((await f.store.list())[0].requestId, 'older');
+  await h.run((c) => c.setManualAmount('1'));
+  await tick(350);
+  blocked();
+  assert.equal(h.current.unknownRequestId, 'older');
+  f.blockHeight = 1112;
+  await tick(5000);
+  await tick(350);
+  render();
+  assert.equal(h.current.amount, '1');
+  assert.equal(f.calls.refresh, 1);
+  assert.equal((await f.store.list()).length, 0);
+  assert.equal(s.find('Hold to swap').props.disabled, false);
+});
+
+test('Wallet recovery keeps unknown work through errors and retries a failure with a fresh quote only', async (t) => {
+  const { h, f, s, render, blocked, tick } = await pendingWallet(t);
+  f.statusError = new Error('Status unavailable');
+  await h.resume();
+  blocked();
+  assert.equal((await f.store.list()).length, 1);
+  f.statusError = null;
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: { InstructionError: [0, 1] } };
+  await tick(5000);
+  render();
+  assert.equal(h.current.phase, 'failed');
+  assert.equal(h.current.amount, '10');
+  assert.equal((await f.store.list()).length, 0);
+  assert.equal(f.calls.refresh, 0);
+  const retry = s.find("This swap couldn't be built. Try a different amount.");
+  const before = f.calls.quotes.length;
+  await h.run(() => retry.props.onPress());
+  await tick(350);
+  render();
+  assert.equal(f.calls.quotes.length, before + 1);
+  assert.equal(s.find('Hold to swap').props.disabled, false);
+});
+
 test('picking a token and the wallet-sheet gate: the slider will not swipe while a surface is open', async () => {
   const state = controller();
   const h = await renderComposer(state.c, { walletActions: true });
