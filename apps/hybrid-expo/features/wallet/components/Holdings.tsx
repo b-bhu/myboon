@@ -152,7 +152,12 @@ export function useHoldings(props: Props) {
     holdingsLoading = false,
     holdingsError = null,
   } = props;
-  const [expanded, expand] = useState<Id | null>(null);
+  const identity = JSON.stringify([solana, evm?.toLowerCase()]);
+  const [previousIdentity, setPreviousIdentity] = useState(identity);
+  const [selected, expand] = useState<Id | null>(null);
+  // A reveal can coincide with replacement. Gate detail reads before the reset effect runs.
+  const keepOrders = props.ordersOpen && selected === 'polymarket';
+  const expanded = !props.reset && (identity === previousIdentity || keepOrders) ? selected : null;
   const [lens, setLens] = useState<'protocol' | 'asset'>('protocol');
   const [page, setPage] = useState(initialPage);
   const lp = useMeteoraPositions(
@@ -163,17 +168,15 @@ export function useHoldings(props: Props) {
     active && !hidden && lens === 'protocol' && expanded === 'meteora'
       ? (lp.positions ?? []).map((position) => position.poolAddress) : [],
   );
-  const identity = JSON.stringify([solana, evm?.toLowerCase()]);
-  const previousIdentity = useRef(identity);
   useEffect(() => {
-    if (identity === previousIdentity.current) return;
-    previousIdentity.current = identity;
+    if (identity === previousIdentity) return;
+    setPreviousIdentity(identity);
     // The controller keeps this visit alive through deposit setup and retires
     // it on owner, session or resolved wallet replacement.
-    expand(row => props.ordersOpen && row === 'polymarket' ? row : null);
+    expand(expanded);
     setLens('protocol');
     setPage(initialPage);
-  }, [identity, props.ordersOpen]);
+  }, [identity, previousIdentity, expanded]);
   useEffect(() => {
     if (props.reset) {
       expand(null);
@@ -186,6 +189,7 @@ export function useHoldings(props: Props) {
   const spot = lens === 'protocol' ? spotProjection(apps?.spot, holdings) : null;
   const tokens = spot && Array.from(spot.values, ([item, valueUsd]) => ({ ...item, valueUsd }));
   const spotCount = holdings?.items.length ?? apps?.spot.summary?.tokenCount ?? 0;
+  const spotLabel = spotCount === 1 ? '1 token' : spotCount + ' tokens';
   const previewCount = (props.viewport ?? 0) >= 586 ? 2 : (props.viewport ?? 0) >= 482 ? 1 : 0;
   function previewRows(id: Id): Preview[] {
     if (!previewCount || hidden || apps?.[id].status !== 'ok') return [];
@@ -233,7 +237,7 @@ export function useHoldings(props: Props) {
         ? 'Resolving…'
         : !connected
           ? 'Not connected'
-          : status ?? (id === 'spot' ? spotCount + ' tokens' : lines[id]);
+          : status ?? (id === 'spot' ? spotLabel : lines[id]);
       return { id, value, text, unknown };
     })
     .sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
@@ -414,21 +418,29 @@ export function useHoldings(props: Props) {
     );
   }
   function slot(id: Id) {
+    if (hidden) {
+      return (
+        <Text
+          style={[h.note, { paddingHorizontal: 7, paddingBottom: 12 }]}
+          accessibilityLabel="Balances hidden. Use Show balances in Portfolio to show details."
+        >
+          Balances hidden. Use the eye in Portfolio to show details.
+        </Text>
+      );
+    }
     const locked = stale.has(id) || apps?.[id]?.status !== 'ok';
     return (
       <View key={identity + id} style={{ gap: 9, paddingHorizontal: 7 }}>
-        {lens === 'protocol' &&
-          !hidden &&
-          id === 'spot' &&
+        {id === 'spot' &&
           (holdings && renderTokens ? (
             renderTokens(tokens ?? [], props.onToken)
           ) : (
             <Text style={h.note}>Token details unavailable</Text>
           ))}
-        {lens === 'protocol' && !hidden && id === 'polymarket' && !!evm && (
+        {id === 'polymarket' && !!evm && (
           <PolymarketAppView compact solana={solana} evm={evm} onOpenMove={onOpenMove} />
         )}
-        {lens === 'protocol' && !hidden && id === 'phoenix' && (
+        {id === 'phoenix' && (
           solana && props.assetActions.solanaConnected ? (
             <>
               <Text style={h.note}>
@@ -448,7 +460,7 @@ export function useHoldings(props: Props) {
             </>
           ) : profileLinks()
         )}
-        {lens === 'protocol' && !hidden && id === 'meteora' && (
+        {id === 'meteora' && (
           <LiquidityCards
             read={lp}
             meta={meta}
@@ -456,7 +468,7 @@ export function useHoldings(props: Props) {
             fees={apps?.meteora.summary?.unclaimedFeesUsd ?? null}
           />
         )}
-        {lens === 'protocol' && !hidden && id !== 'phoenix' && (
+        {id !== 'phoenix' && (
           <Link press={() => id === 'polymarket' ? onSelectApp(id, 'orders') : onSelectApp(id)}>
             {'Open ' +
               names[id] +
@@ -585,6 +597,7 @@ export function useHoldings(props: Props) {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={(open ? 'Collapse ' : 'Expand ') + names[id]}
+                  accessibilityState={{ expanded: open }}
                   onPress={toggleRow}
                   hitSlop={6}
                 >

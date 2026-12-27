@@ -54,6 +54,7 @@ type Props = {
   holdingsLoading?: boolean;
   active?: boolean;
   reset?: boolean;
+  ordersOpen?: boolean;
   stalePhoenix?: boolean;
   orderCount?: number;
   holdingsError?: string;
@@ -78,6 +79,7 @@ type PoolReads = {
 function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = false) {
   let clearPin: (() => void) | undefined;
   let positionRetries = 0;
+  const positionOwners: string[] = [];
   let tokenRows: Holding[] = [];
   let values: ReadonlyMap<Holding, string | null> | undefined;
   let locked = false;
@@ -177,14 +179,17 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
       },
     },
     '../app-view/useMeteoraPositions': {
-      useMeteoraPositions: (owner: string | null) => ({
-        positions: pools ? owner ? pools.positions : null : [],
-        totalPools: 0,
-        hasMore: pools?.hasMore ?? false,
-        loading: pools?.loading ?? false,
-        error: pools?.error ?? null,
-        retry: () => { positionRetries++; },
-      }),
+      useMeteoraPositions: (owner: string | null) => {
+        if (owner) positionOwners.push(owner);
+        return {
+          positions: pools ? owner ? pools.positions : null : [],
+          totalPools: 0,
+          hasMore: pools?.hasMore ?? false,
+          loading: pools?.loading ?? false,
+          error: pools?.error ?? null,
+          retry: () => { positionRetries++; },
+        };
+      },
     },
     '../app-view/useMeteoraPoolsMeta': {
       useMeteoraPoolsMeta: () => new Map(),
@@ -256,6 +261,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
       assetActions: { solanaConnected: true, owner: props.session ?? 'session', active: props.active ?? true },
       active: props.active ?? true,
       reset: props.reset,
+      ordersOpen: props.ordersOpen,
       profile: {
         open: (origin: string) => calls.opened.push('profile:' + origin),
         release: () => calls.releases++,
@@ -306,7 +312,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
       tree = create(React.createElement(Harness, props));
     });
     const update = (next: Props) => act(() => tree.update(React.createElement(Harness, next)));
-    return { tree, update, calls, clear: () => clearPin };
+    return { tree, update, calls, positionOwners, clear: () => clearPin };
   }
   return { mount, calls, positionRetries: () => positionRetries, spot: () => ({ tokenRows, values, locked }) };
 }
@@ -901,6 +907,140 @@ test('the counted orders link works for zero and respects incoming summary P&L',
   update({ summary, orderCount: 0 });
   act(() => tree.root.findByProps({ accessibilityLabel: 'Phoenix open orders (0)' }).props.onPress());
   assert.deepEqual(calls.opened, ['profile:orders']);
+  act(() => tree.unmount());
+});
+
+const hiddenNotice = 'Balances hidden. Use the eye in Portfolio to show details.';
+
+test('masked protocol name and chevron toggle one accessible note without starting detail reads', () => {
+  const { tree, update, calls, positionOwners } = load().mount({ hidden: true });
+  const chevron = (label: string) => tree.root.findByProps({ accessibilityLabel: label });
+  const name = () => tree.root.findByProps({ children: 'Polymarket' }).parent!.parent!;
+  const notices = () => tree.root.findAllByProps({ children: hiddenNotice });
+  act(() => chevron('Expand Polymarket').props.onPress());
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0].props.accessibilityLabel, /Show balances.*Portfolio/);
+  assert.equal(notices()[0].props.onPress, undefined);
+  assert.equal(notices()[0].props.numberOfLines, undefined);
+  assert.equal(name().props.accessibilityState.expanded, true);
+  assert.equal(chevron('Collapse Polymarket').props.accessibilityState.expanded, true);
+  assert.doesNotMatch(textNodes(tree).join('|'), /Polymarket compact|Orders ↗/);
+  act(() => name().props.onPress());
+  assert.equal(notices().length, 0);
+  assert.equal(chevron('Expand Polymarket').props.accessibilityState.expanded, false);
+  act(() => name().props.onPress());
+  assert.equal(notices().length, 1);
+  for (const venue of ['Solana', 'Phoenix', 'Meteora']) {
+    act(() => chevron('Expand ' + venue).props.onPress());
+    assert.equal(notices().length, 1);
+    assert.equal(notices()[0].parent, chevron('Collapse ' + venue).parent!.parent);
+    assert.doesNotMatch(textNodes(tree).join('|'), /Token list|positions|tokens|↗|\$/);
+  }
+  act(() => chevron('Collapse Meteora').props.onPress());
+  update({});
+  assert.equal(notices().length, 0);
+  assert.equal(calls.tokens + calls.polymarketProps.length + calls.perpProps.length, 0);
+  assert.deepEqual(positionOwners, []);
+  act(() => tree.unmount());
+});
+
+test('masked protocol switches survive refresh and retry, revealing only the latest selection', () => {
+  const { tree, update, calls } = load().mount();
+  const press = (label: string) => act(() => tree.root.findByProps({ accessibilityLabel: label }).props.onPress());
+  press('Expand Solana');
+  assert.ok(textNodes(tree).includes('Token list'));
+  update({ hidden: true });
+  assert.ok(textNodes(tree).includes(hiddenNotice));
+  assert.doesNotMatch(textNodes(tree).join('|'), /Token list|Open Solana/);
+  press('Expand Polymarket');
+  const failed = structuredClone(walletSummaryFixture);
+  failed.apps.polymarket = { status: 'unavailable', valueUsd: null, summary: null, error: 'offline' };
+  for (const props of [{ loading: true }, { summary: failed }, { summary: structuredClone(walletSummaryFixture) }]) {
+    update({ ...props, hidden: true });
+    assert.equal(textNodes(tree).filter((value) => value === hiddenNotice).length, 1);
+    assert.equal(calls.polymarketProps.length, 0);
+    assert.doesNotMatch(textNodes(tree).join('|'), /Orders ↗|Token list/);
+    if (props.summary === failed) {
+      assert.ok(textNodes(tree).includes('Polymarket unavailable'));
+      press('Retry holdings');
+      assert.equal(calls.retries, 1);
+    }
+  }
+  update({});
+  assert.ok(textNodes(tree).includes('Polymarket compact'));
+  assert.equal(calls.tokens, 1);
+  assert.ok(!textNodes(tree).includes(hiddenNotice));
+  act(() => tree.unmount());
+});
+
+test('masked protocol selection expires on owner replacement, lens change and departure before reveal', () => {
+  const { tree, update, calls } = load().mount({ hidden: true });
+  const press = (label: string) => act(() => tree.root.findByProps({ accessibilityLabel: label }).props.onPress());
+  press('Expand Polymarket');
+  update({ solana: 'new' });
+  assert.equal(calls.polymarketProps.length, 0);
+  update({ hidden: true, solana: 'new' });
+  press('Expand Polymarket');
+  press('By asset');
+  assert.ok(!textNodes(tree).includes(hiddenNotice));
+  press('By protocol');
+  update({ solana: 'new' });
+  assert.equal(calls.polymarketProps.length, 0);
+  update({ hidden: true, solana: 'new' });
+  press('Expand Polymarket');
+  update({ solana: 'new', active: false, reset: true });
+  update({ solana: 'new' });
+  assert.equal(calls.polymarketProps.length, 0);
+  act(() => tree.unmount());
+});
+
+test('deposit setup during Orders preserves Polymarket, but a controller reset takes precedence', () => {
+  const { tree, update, calls } = load().mount({ evm: null });
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Polymarket' }).props.onPress());
+  act(() => tree.root.findByProps({ children: 'Open Polymarket · Orders ↗' }).props.press());
+  assert.deepEqual(calls.opened, ['polymarket:orders']);
+  update({ ordersOpen: true, evm: 'deposit', hidden: true });
+  update({ evm: 'deposit' });
+  assert.ok(textNodes(tree).includes('Polymarket compact'));
+  assert.equal(calls.polymarketProps.at(-1)?.evm, 'deposit');
+  update({ evm: 'deposit', hidden: true });
+  const mounts = calls.polymarketProps.length;
+  update({ ordersOpen: true, evm: 'replacement', reset: true });
+  update({ evm: 'replacement' });
+  assert.equal(calls.polymarketProps.length, mounts);
+  act(() => tree.unmount());
+});
+
+test('Solana token count prefers inventory, stays private and yields to source status', () => {
+  const summary = structuredClone(walletSummaryFixture);
+  summary.apps.spot.summary!.tokenCount = 1;
+  summary.apps.spot.valueUsd = 0;
+  const { tree, update, calls } = load().mount({ summary, holdings: null });
+  const counts = () => textNodes(tree).filter((part) => /^\d+ tokens?$/.test(part));
+  assert.deepEqual(counts(), ['1 token']);
+  const other = structuredClone(summary);
+  other.apps.spot.summary!.tokenCount = 9;
+  const holdings = { asOf: new Date(0).toISOString(), gaps: [], partial: false, items: [sampleHolding] };
+  update({ summary: other, holdings });
+  assert.deepEqual(counts(), ['1 token']);
+  assert.ok(textNodes(tree).includes('Unpriced'));
+  update({ summary: other, holdings, hidden: true });
+  assert.deepEqual(counts(), []);
+  update({ summary: other, holdings: { ...holdings, items: [] } });
+  assert.deepEqual(counts(), ['0 tokens']);
+  assert.ok(!textNodes(tree).includes('Unpriced'));
+  update({ summary: other, holdings: { ...holdings, items: [sampleHolding, { ...sampleHolding, assetKey: 'spl:other' }] } });
+  assert.deepEqual(counts(), ['2 tokens']);
+  const failed = structuredClone(summary);
+  failed.apps.spot = { status: 'unavailable', valueUsd: null, summary: null, error: 'offline' };
+  update({ ...scopedRead(failed, mapWalletSummaryApps(summary)), holdings });
+  assert.deepEqual(counts(), []);
+  assert.ok(textNodes(tree).some((part) => part.startsWith('Stale · ')));
+  update({ ...scopedRead(failed), holdings });
+  assert.deepEqual(counts(), []);
+  assert.ok(textNodes(tree).includes('Solana unavailable'));
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Retry holdings' }).props.onPress());
+  assert.equal(calls.retries, 1);
   act(() => tree.unmount());
 });
 
