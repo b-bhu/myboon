@@ -40,8 +40,6 @@ export async function call<T>(path: string, body?: Intent | Record<string, unkno
   ).catch(() => {
     throw Error('Phoenix offline or timed out. Check account.');
   });
-  if (path.includes('/exit-setup/') && response.status === 404)
-    throw Error('TP/SL is unavailable right now.');
   const data = await response.json();
   if (!response.ok) {
     const code = String(data?.code ?? '');
@@ -58,15 +56,18 @@ export async function call<T>(path: string, body?: Intent | Record<string, unkno
   }
   return data as T;
 }
+export function readSnapshot(authority: string, signature?: string) {
+  return call<Snapshot>(
+    'accounts/' +
+      encodeURIComponent(authority) +
+      (signature ? '?signature=' + encodeURIComponent(signature) : ''),
+  );
+}
+
 export function client(authority: string, symbol: string): Client {
   return {
     ...receipts(AsyncStorage, authority, symbol),
-    read: (signature) =>
-      call<Snapshot>(
-        'accounts/' +
-          encodeURIComponent(authority) +
-          (signature ? '?signature=' + encodeURIComponent(signature) : ''),
-      ),
+    read: (signature) => readSnapshot(authority, signature),
     preview: (i) => call<Preview>('preview', i),
     build: (i) => call<Build>('order', i),
   };

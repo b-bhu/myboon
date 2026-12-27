@@ -23,6 +23,7 @@ export function fixture(authority: string): Account {
       effectiveCollateralUsd: short ? 200 : 600,
       exposureUsd: short ? 200 : 300,
       margin: {
+        withdrawableQuoteCollateral: { ui: short ? '0.000000' : '25.000000' },
         unrealizedPnl: { ui: short ? '-3' : '8' },
         positions: {
           [symbol]: {
@@ -120,10 +121,10 @@ export function protectedFixture(authority: string) {
       const [tp] = group.takeProfitTriggers,
         [sl] = group.stopLossTriggers;
       group.conditionalTakeProfitTriggers = [
-        { status: 'active', conditionalTakeProfitId: '7', trigger: { ...tp.trigger, usePercent: true } },
+        { status: 'active', conditionalTakeProfitId: '7', trigger: { ...tp.trigger, usePercent: true, percent: 100 } },
       ];
       group.conditionalStopLossTriggers = [
-        { status: 'active', conditionalStopLossId: '7', trigger: { ...sl.trigger, usePercent: true } },
+        { status: 'active', conditionalStopLossId: '7', trigger: { ...sl.trigger, usePercent: true, percent: 100 } },
       ];
       group.takeProfitTriggers = [];
       group.stopLossTriggers = [];

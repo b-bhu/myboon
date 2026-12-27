@@ -12,6 +12,8 @@ import {
   getCancelOrdersByIdDecoder,
   getCancelConditionalOrderDecoder,
   getPlaceMarketOrderDecoder,
+  getPlaceLimitOrderDecoder,
+  getTransferCollateralChildToParentDecoder,
   getPlaceLimitOrderWithConditionalsDecoder,
   getPlacePositionConditionalOrderDecoder,
   type ExchangeSnapshotView,
@@ -157,6 +159,7 @@ async function fixture(
   }
   const client = createPhoenixClient({
     apiUrl: rpcUrl,
+    rpcUrl,
     ws: false,
     exchangeMetadata: { stream: false, rpc: { enabled: false } },
     flight: { builderAuthority, builderPdaIndex: 0, builderSubaccountIndex: 0 },
@@ -175,6 +178,9 @@ async function fixture(
         exchangeStatusFeatures: [],
         programId: PHOENIX_PROGRAM_ADDRESS,
         globalConfig: key(5),
+        canonicalMint: key(11),
+        usdcMint: key(12),
+        withdrawQueue: key(13),
         perpAssetMap: key(6),
         globalTraderIndex: [key(7)],
         activeTraderBuffer: [key(8)],
@@ -314,20 +320,105 @@ const limit = { orderType: 'limit', limitPrice: '50000', slippageBps: undefined 
 
 for (const marginMode of ['cross', 'isolated'])
   for (const orderType of ['market', 'limit'])
-    test('measure unprotected ' + marginMode + ' ' + orderType, async (t) => {
-      const { post, sims } = await fixture(t)
-      const result = await post({
+    for (const side of ['long', 'short'])
+      test('unprotected ' + marginMode + ' ' + orderType + ' ' + side, async (t) => {
+        const { post, sims, client, trader, book } = await fixture(t)
+        book.bids = [[50000, 1]]
+        const isolated = marginMode === 'isolated'
+        const result = await post({
+          ...base,
+          side,
+          ...(isolated ? isolate : {}),
+          ...(orderType === 'limit' ? limit : {}),
+          takeProfit: undefined,
+          stopLoss: undefined,
+        })
+        const probe = decode(sims[0], 1_400_000)
+        assert.deepEqual(decode(result.unsignedTransaction), probe)
+        assert.equal(sims[1], result.unsignedTransaction)
+        assert.equal(result.raw.instructionCount, probe.length + 1)
+        assert.equal(Buffer.from(result.instructions[0].data).readUInt32LE(1), 325253)
+        assert.equal(probe.length, isolated ? 5 : 1)
+        const account = await client.pda.getTraderAddress({
+          authority,
+          traderPdaIndex: 0,
+          subaccountIndex: isolated ? 1 : 0,
+        })
+        if (isolated) {
+          const setup = ['register_trader', 'sync_parent_to_child', 'realloc_trader', 'transfer_collateral']
+          setup.forEach((name, n) => {
+            assert.equal(probe[n].program, PHOENIX_PROGRAM_ADDRESS)
+            assert.deepEqual(probe[n].data.subarray(0, 8), disc('global:' + name))
+            assert.ok(probe[n].keys.includes(account))
+          })
+          assert.equal(probe[3].data.readBigUInt64LE(8), 100000000n)
+        }
+        const ix = probe.at(-1)!
+        assert.equal(ix.program, flight.FLIGHT_PROGRAM_ADDRESS)
+        assert.equal(ix.keys[3], trader)
+        assert.equal(ix.keys[10], account)
+        const packet = orderType === 'market'
+          ? getPlaceMarketOrderDecoder().decode(ix.data.subarray(8))
+          : getPlaceLimitOrderDecoder().decode(ix.data.subarray(8))
+        assert.equal(packet.side, side === 'long' ? 0 : 1)
+        assert.equal(packet.numBaseLots, 100n)
+        assert.equal(packet.priceInTicks, orderType === 'limit' ? 500000n : side === 'long' ? 502500n : 497500n)
+        assert.equal(packet.orderFlags, 0)
+        if ('minBaseLotsToFill' in packet) {
+          assert.equal(packet.minBaseLotsToFill, 100n)
+          assert.equal(packet.minQuoteLotsToFill, 1n)
+        }
+      })
+
+test('registration fails closed when the selected child already exists on chain', async (t) => {
+  const f = await fixture(t)
+  f.data.account = { data: ['AA==', 'base64'] }
+  await rejects(f, {
+    ...base,
+    ...isolate,
+    takeProfit: undefined,
+    stopLoss: undefined,
+  }, 'POSITION_CHANGED', 409)
+  assert.equal(f.sims.length, 0)
+})
+
+for (const subaccountIndex of [0, 1])
+  for (const lots of [25, 100])
+    test('reduce-only close ' + lots + '% on account ' + subaccountIndex, async (t) => {
+      const f = await fixture(t)
+      const held = { ...exposed(100), subaccountIndex }
+      f.data.rows = subaccountIndex ? [row(), held] : [held]
+      f.book.bids = [[50000, 1]]
+      const result = await f.post({
         ...base,
-        ...(marginMode === 'isolated' ? isolate : {}),
-        ...(orderType === 'limit' ? limit : {}),
+        marginMode: subaccountIndex ? 'isolated' : 'cross',
+        subaccountIndex,
+        side: 'short',
+        reduceOnly: true,
+        close: { positionLots: '100', lots, sequence: '7' },
+        notionalUsd: undefined,
         takeProfit: undefined,
         stopLoss: undefined,
       })
-      const probe = decode(sims[0], 1_400_000)
-      assert.deepEqual(decode(result.unsignedTransaction), probe)
-      assert.equal(sims[1], result.unsignedTransaction)
-      assert.equal(result.raw.instructionCount, probe.length + 1)
-      assert.equal(Buffer.from(result.instructions[0].data).readUInt32LE(1), 325253)
+      const ixs = decode(result.unsignedTransaction)
+      assert.equal(ixs.length, subaccountIndex ? 2 : 1)
+      assert.equal(ixs[0].program, flight.FLIGHT_PROGRAM_ADDRESS)
+      assert.equal(ixs[0].keys[3], f.trader)
+      const account = await target(f, subaccountIndex)
+      assert.equal(ixs[0].keys[10], account)
+      const packet = getPlaceMarketOrderDecoder().decode(ixs[0].data.subarray(8))
+      assert.equal(packet.orderFlags, 128)
+      assert.equal(packet.side, 1)
+      assert.equal(packet.priceInTicks, 497500n)
+      assert.equal(packet.numBaseLots, BigInt(lots))
+      assert.equal(packet.minBaseLotsToFill, BigInt(lots))
+      assert.equal(packet.minQuoteLotsToFill, 1n)
+      if (subaccountIndex) {
+        assert.equal(ixs[1].program, PHOENIX_PROGRAM_ADDRESS)
+        getTransferCollateralChildToParentDecoder().decode(ixs[1].data)
+        assert.ok(ixs[1].keys.includes(account))
+        assert.ok(ixs[1].keys.includes(await target(f, 0)))
+      }
     })
 
 test('do not reserve a failed final simulation or missing estimate and cap the buffer', async (t) => {
@@ -707,19 +798,28 @@ test('PX34 distinguish missing, capacity, unavailable and existing child', async
 test('PX35 every fee-bearing instruction must route to the exact builder and trader', async (t) => {
   const f = await fixture(t)
   for (const name of [
-    'buildPlaceMarketOrder',
+    'buildPlaceMarketOrderFlow',
     'buildPlacePositionConditionalOrder',
-    'buildPlaceLimitOrderWithConditionals',
+    'buildPlaceLimitOrderWithConditionalsFlow',
   ] as const) {
     const original = f.client.ixs[name]
-    const body = name === 'buildPlaceLimitOrderWithConditionals' ? { ...base, ...limit } : base
+    const body = name === 'buildPlaceLimitOrderWithConditionalsFlow' ? { ...base, ...limit } : base
     for (const index of [-1, 3, 10]) {
       Object.assign(f.client.ixs, {
         [name]: async (input: never) => {
-          const ix = await original(input)
-          return index < 0
-            ? { ...ix, programAddress: key(18) }
-            : { ...ix, accounts: ix.accounts.map((k, n) => (n === index ? { ...k, address: key(18) } : k)) }
+          const result = await original(input)
+          function corrupt(ix: Awaited<ReturnType<typeof f.client.ixs.buildPlacePositionConditionalOrder>>) {
+            return index < 0
+              ? { ...ix, programAddress: key(18) }
+              : { ...ix, accounts: ix.accounts.map((k, n) => (n === index ? { ...k, address: key(18) } : k)) }
+          }
+          if (!('instructions' in result)) return corrupt(result)
+          return {
+            ...result,
+            instructions: result.instructions.map((ix) =>
+              ix.programAddress === flight.FLIGHT_PROGRAM_ADDRESS ? corrupt(ix) : ix,
+            ),
+          }
         },
       })
       await rejects(f, body, 'FLIGHT_ATTRIBUTION_UNVERIFIED', 503)

@@ -148,6 +148,34 @@ export async function prepareIntent(
   return prepared
 }
 
+// Wallet Move and V2 use the same native Rise collateral instructions.
+// Only the legacy transport accepts a distinct fee payer or deposit permission.
+export function crossFunds(
+  up: PhoenixUpstream,
+  state: Portfolio,
+  action: 'deposit' | 'withdraw',
+  amount: bigint,
+  options: { feePayer?: string; permissionAddress?: string } = {},
+) {
+  check(state.status === 'ready' && state.accounts.some((x) => x.subaccountIndex === 0), 'TRADER_NOT_READY', 409)
+  check(amount > 0n && amount <= BigInt(Number.MAX_SAFE_INTEGER), 'INVALID_AMOUNT')
+  if (action === 'withdraw') checkWithdrawal(state, amount)
+  const ixs = up.getRawSdkClient().ixs
+  const account = {
+    authority: sdkAuthority(state.authority),
+    traderPdaIndex: 0,
+    traderSubaccountIndex: 0,
+    amount,
+    ...(options.feePayer && { feePayer: sdkAuthority(options.feePayer) }),
+  }
+  return action === 'withdraw'
+    ? ixs.buildWithdrawIxs(account)
+    : ixs.buildDepositIxs({
+        ...account,
+        ...(options.permissionAddress && { permissionAddress: address(options.permissionAddress) }),
+      })
+}
+
 export async function funds(
   up: PhoenixUpstream,
   state: ReturnType<typeof snapshot> & { withdrawalsAvailable?: boolean },
@@ -159,21 +187,15 @@ export async function funds(
   const authority = sdkAuthority(state.authority),
     n = i.subaccountIndex
   const ixs = up.getRawSdkClient().ixs
-  const account = { authority, traderPdaIndex: 0, traderSubaccountIndex: n }
   if (i.action === 'sweep') {
     check(n && idle(a) && a.depositedUsdc > 0 && !i.amountUsdc, 'NOT_SWEEPABLE')
     return ixs.buildTransferCollateralChildToParent({ authority, traderPdaIndex: 0, childSubaccountIndex: n })
   }
   const amount = parseUsdcAmountAtomic(i.amountUsdc)
   check(amount && amount <= BigInt(Number.MAX_SAFE_INTEGER), 'INVALID_AMOUNT')
-  if (i.action === 'deposit') {
-    check(!n, 'DEPOSIT_TO_CROSS')
-    return ixs.buildDepositIxs({ ...account, amount })
-  }
-  if (i.action === 'withdraw') {
-    check(!n, 'WITHDRAW_FROM_CROSS')
-    checkWithdrawal(state, amount)
-    return ixs.buildWithdrawIxs({ ...account, amount })
+  if (i.action === 'deposit' || i.action === 'withdraw') {
+    check(!n, i.action === 'deposit' ? 'DEPOSIT_TO_CROSS' : 'WITHDRAW_FROM_CROSS')
+    return crossFunds(up, state, i.action, amount)
   }
   const source = i.action === 'add' ? cross : a
   check(
@@ -275,9 +297,8 @@ export function foundation(
     const authority = c.req.param('authority')
     check(isAddress(authority), 'INVALID_INPUT', 400)
     const index = z.coerce.number().int().min(0).max(255).parse(c.req.param('index'))
-    const state = await discover(up, authority)
-    check(hasAccounts(state), 'ACTIVATION_REQUIRED', 409)
-    return c.json(await profileRead(exitSetup(up, state, index)))
+    // Cost only. POST /exits re-reads the trader and checks identity and exact rent.
+    return c.json(await profileRead(exitSetup(up, authority, index)))
   })
   routes.get('/accounts/:authority', async (c) => {
     const authority = address(c.req.param('authority'))
