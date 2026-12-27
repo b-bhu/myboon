@@ -158,7 +158,7 @@
     "zod": "^4.3.5"
   },
   "devDependencies": {
-    "@polymarket/client": "0.12.0",
+    "@polymarket/client": "0.24.0",
     "@types/bn.js": "5.2.0",
     "@types/node": "^20.0.0",
     "@types/ws": "^8.18.1",
