@@ -208,3 +208,70 @@ test('native spendable floors at zero while SPL Max includes every unit', async 
   assert.equal(h.current.heldTokens.length, 0);
   assert.match(h.current.balanceError ?? '', /Not enough/);
 });
+
+const conflict = { address: BONK, symbol: 'BONK', name: 'Bonk', decimals: 3 };
+const oneToken = { ...held[2], mint: BONK, kind: 'spl', amount: '1000000', decimals: 6, uiAmount: 1 };
+
+test('conflicting sell precision blocks Max whether the balance or requested token arrives first', async (t) => {
+  for (const first of ['balance', 'search']) {
+    const h = await createControllerFixture({ active: false, mode: 'sell', requestedMint: BONK });
+    t.after(() => h.dispose());
+    const balance = deferred<Response>();
+    const search = deferred<SwapToken[]>();
+    h.fixture.searchRequest = () => search.promise;
+    h.fixture.swapFetch = () => balance.promise;
+    const resolveBalance = () => balance.resolve(Response.json({ wallet: h.fixture.wallet.address, tokens: [oneToken] }));
+    await h.update({ active: true, mode: 'sell', requestedMint: BONK });
+    if (first === 'balance') {
+      resolveBalance();
+      await h.settle();
+      assert.equal(h.current.balances[BONK], '1000000');
+      search.resolve([conflict]);
+    } else {
+      search.resolve([conflict]);
+      await h.settle();
+      assert.equal(h.current.inputToken.address, BONK);
+      resolveBalance();
+    }
+    await h.settle();
+    assert.equal(h.current.inputToken.address, BONK);
+    await h.run((c) => c.setBalancePercent(100));
+    assert.equal(h.current.amount, '', first);
+    assert.equal(h.current.balancesResolved, false, first);
+    assert.ok(h.current.balancesError);
+    assert.equal(h.current.inputBalanceAtomic, undefined);
+    assert.equal(h.current.heldTokens.length, 0);
+    assert.equal(h.fixture.calls.balance, 1);
+    assert.equal(h.fixture.calls.orders.length, 0);
+  }
+});
+
+test('restoring, reversing or selecting a conflicting pair never sizes from incompatible units', async (t) => {
+  const h = await createControllerFixture({ active: false });
+  t.after(() => h.dispose());
+  const wallet = h.fixture.wallet.address!;
+  const pair = { input: h.fixture.tokens[0], output: conflict };
+  await h.fixture.storage.setItem('@myboon/swap/last-pair/v1', JSON.stringify({ [wallet]: pair }));
+  h.fixture.swapFetch = async () => Response.json({ wallet, tokens: [oneToken] });
+  await h.update({ active: true });
+  assert.equal(h.current.outputToken.address, BONK);
+  assert.ok(h.current.balancesError);
+  await h.run((c) => c.reversePair());
+  assert.equal(h.current.inputToken.address, BONK);
+  await h.run((c) => c.setBalancePercent(100));
+  assert.equal(h.current.amount, '');
+  assert.equal(h.current.balancesResolved, false);
+  await h.run((c) => c.openPicker('input'));
+  await h.run((c) => c.selectToken({ ...conflict, decimals: 6 }));
+  await h.run((c) => c.retryBalances());
+  await h.run((c) => c.setBalancePercent(100));
+  assert.equal(h.current.amount, '1');
+  const oldMax = h.current.setBalancePercent;
+  await h.run((c) => c.setManualAmount(''));
+  await h.run((c) => c.openPicker('input'));
+  await h.run((c) => c.selectToken(conflict));
+  await h.run(() => oldMax(100));
+  assert.equal(h.current.amount, '');
+  assert.equal(h.current.inputBalanceAtomic, undefined);
+  assert.ok(h.current.balancesError);
+});

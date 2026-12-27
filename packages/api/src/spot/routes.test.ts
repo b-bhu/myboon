@@ -279,15 +279,42 @@ test('Swap rejects invalid wallets, upstream failures and incomplete pages befor
   assert.equal(bad.status, 400)
   assert.deepEqual(await bad.json(), { error: 'Invalid wallet address', code: 'INVALID_ADDRESS' })
   assert.equal(calls.mock.callCount(), 0)
-  const app = swapApp()
   for (result of [
     null, {}, { items: 'bad' }, { items: [], errors: [{}] }, { items: [], total: 1 },
     { items: [], page: 2 }, { items: [{}], limit: 1 }, { items: Array(1000).fill({}) },
   ]) {
-    const r = await app.request('/spot/' + WALLET_ALL + '/swap-balances')
+    const r = await swapApp().request('/spot/' + WALLET_ALL + '/swap-balances')
     assert.equal(r.status, 502)
     assert.deepEqual(await r.json(), { error: 'Spot balances unavailable' })
   }
+  const app = swapApp()
+  result = {}
+  assert.equal((await app.request('/spot/' + WALLET_ALL + '/swap-balances')).status, 502)
   result = { items: [] }
   assert.equal((await app.request('/spot/' + WALLET_ALL + '/swap-balances')).status, 200)
+})
+
+test('a full DAS page keeps the legacy TTL while Swap stays unavailable', async (t) => {
+  const app = swapApp()
+  const result = { page: 1, total: 1000, limit: 1000, items: Array(1000).fill({ interface: 'V1_NFT' }) }
+  const calls = t.mock.method(globalThis, 'fetch', async () => Response.json({ result }))
+  const path = '/spot/' + WALLET_ALL
+  assert.equal((await app.request(path + '/balances')).status, 200)
+  assert.equal((await app.request(path + '/balances')).status, 200)
+  assert.equal((await app.request(path + '/swap-balances')).status, 502)
+  assert.equal(calls.mock.callCount(), 1)
+})
+
+test('Swap isolates an explicit conflicting asset owner while legacy still returns both tokens', async (t) => {
+  const app = swapApp()
+  const token = (id: string, owner: string) => ({
+    id, interface: 'FungibleToken', ownership: { owner }, token_info: { balance: 42, decimals: 6 },
+  })
+  const items = [token(MINT, WALLET_MISSING), token(UNPRICED, WALLET_ALL)]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ result: { items } }))
+  const path = '/spot/' + WALLET_ALL
+  const legacy = await (await app.request(path + '/balances')).json() as { tokens: unknown[] }
+  assert.equal(legacy.tokens.length, 2)
+  const swap = await (await app.request(path + '/swap-balances')).json() as { tokens: { mint: string }[] }
+  assert.deepEqual(swap.tokens.map((row) => row.mint), [UNPRICED])
 })

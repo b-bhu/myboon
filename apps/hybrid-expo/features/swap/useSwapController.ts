@@ -98,6 +98,17 @@ function spendableBalance(balance: string | undefined, mint: string) {
   return eligibleSwapBalanceAtomic(balance, mint, SOL.address, SOL_FEE_RESERVE_LAMPORTS);
 }
 
+function precisionConflict(
+  held: SwapToken[],
+  pair: { inputMint: string; inputDecimals: number; outputMint: string; outputDecimals: number },
+) {
+  return held.some((row) =>
+    (row.address === pair.inputMint && row.decimals !== pair.inputDecimals) ||
+    (row.address === pair.outputMint && row.decimals !== pair.outputDecimals));
+}
+
+const PRECISION_ERROR = 'Swap balance precision unavailable';
+
 /** Quotes follow typing after this pause. */
 export const QUOTE_DEBOUNCE_MS = 300;
 /** An idle screen with a valid amount re-quotes this often. */
@@ -431,10 +442,27 @@ export function useSwapController({
     held: SwapToken[];
     error: string | null;
   } | null>(null);
-  const snapshot = read?.scope === balanceScope ? read : null;
+  const draft = {
+    inputMint: inputToken.address,
+    outputMint: outputToken.address,
+    amount,
+    inputDecimals: inputToken.decimals,
+    outputDecimals: outputToken.decimals,
+  };
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  // Search and saved pairs can arrive after the balance. Check both sides
+  // before displaying any units, including on selection and reversal.
+  const currentRead = read?.scope === balanceScope ? read : null;
+  const balancesError = currentRead && precisionConflict(currentRead.held, draft)
+    ? PRECISION_ERROR
+    : currentRead?.error ?? null;
+  const snapshot = balancesError ? null : currentRead;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
   const balances = snapshot?.balances ?? EMPTY_BALANCES;
-  const balancesResolved = !!snapshot && !snapshot.error;
-  const balancesError = snapshot?.error ?? null;
+  const balancesResolved = !!snapshot;
   const heldTokens = useMemo(() => {
     // A confirmed transaction can supersede lagging units in the DAS feed.
     if (!snapshot) return [];
@@ -490,13 +518,6 @@ export function useSwapController({
   const immediateQuoteRef = useRef(false);
   const tokenResultsForRef = useRef<string | null>(null);
   const pairTouchedRef = useRef(false);
-  const draftRef = useRef({
-    inputMint: inputToken.address,
-    outputMint: outputToken.address,
-    amount,
-    inputDecimals: inputToken.decimals,
-    outputDecimals: outputToken.decimals,
-  });
   const pendingReadyRef = useRef(pendingReady);
   const pendingErrorRef = useRef(pendingError);
   const quoteSequence = useRef(0);
@@ -538,13 +559,6 @@ export function useSwapController({
   walletSessionRef.current = wallet.sessionKey;
   phaseRef.current = phase;
   quoteRef.current = quote;
-  draftRef.current = {
-    inputMint: inputToken.address,
-    outputMint: outputToken.address,
-    amount,
-    inputDecimals: inputToken.decimals,
-    outputDecimals: outputToken.decimals,
-  };
   pendingReadyRef.current = pendingReady;
   pendingErrorRef.current = pendingError;
   tradeBusyRef.current =
@@ -651,14 +665,11 @@ export function useSwapController({
             throw new Error('Swap balances unavailable');
           }
           const loaded = result.data.tokens;
-          const draft = draftRef.current;
-          if (loaded.some((row) =>
-            (row.mint === draft.inputMint && row.decimals !== draft.inputDecimals) ||
-            (row.mint === draft.outputMint && row.decimals !== draft.outputDecimals))) {
-            throw new Error('Swap balance precision unavailable');
-          }
-          next = Object.fromEntries(loaded.map((token) => [token.mint, token.amount]));
           held = heldTokensFromBalances(loaded, (url) => url ?? undefined);
+          // A forced pre-order check must reject a conflict before returning
+          // spendable units to the caller, even before the next React render.
+          if (precisionConflict(held, draftRef.current)) throw new Error(PRECISION_ERROR);
+          next = Object.fromEntries(loaded.map((token) => [token.mint, token.amount]));
         }
         if (!current()) return null;
         // While a settled confirm's catch-up runs, a feed read that has not
@@ -1167,7 +1178,7 @@ export function useSwapController({
       walletSheet.open('solana');
       return;
     }
-    if (!balancesResolved || scopeRef.current !== balanceScope) return;
+    if (!snapshot || snapshotRef.current !== snapshot || scopeRef.current !== balanceScope) return;
     if (!pendingReady || pendingError || phaseRef.current !== 'compose' || tradeBusyRef.current) return;
     if (preparingReviewRef.current || tradeInteractionBusy()) return;
     if (
@@ -1666,7 +1677,7 @@ export function useSwapController({
     active,
     amount,
     balanceScope,
-    balancesResolved,
+    snapshot,
     customSlippageState.error,
     extremeConfirmation,
     inputToken.address,
@@ -1891,7 +1902,7 @@ export function useSwapController({
   const balancePercent = useCallback(
     (percent: number) => {
       const available = spendableBalance(balances[inputToken.address], inputToken.address);
-      if (!available || scopeRef.current !== balanceScope) return;
+      if (!available || snapshotRef.current !== snapshot || draftRef.current.inputMint !== inputToken.address) return;
       const spendable = BigInt(available);
       // Max (100) fills the exact spendable balance, so no dust is left behind.
       setManualAmount(
@@ -1902,7 +1913,7 @@ export function useSwapController({
         ),
       );
     },
-    [balanceScope, balances, inputToken.address, inputToken.decimals, setManualAmount],
+    [balances, inputToken.address, inputToken.decimals, setManualAmount, snapshot],
   );
   // Token search (spec 3.4): the empty query is the Popular list, fetched once;
   // a typed query follows after a short pause. Rows are never cleared, only replaced.

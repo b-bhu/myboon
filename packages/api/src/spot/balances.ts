@@ -23,6 +23,7 @@ interface HeliusTokenInfo {
 interface HeliusAsset {
   id: string
   interface?: string
+  ownership?: { owner?: string }
   content?: {
     metadata?: { name?: string; symbol?: string }
     links?: { image?: string }
@@ -88,20 +89,23 @@ export interface SpotWalletBalances {
 // off the legacy wire, including duplicates rejected before row conversion.
 const swapPages = new WeakMap<SpotWalletBalances, Set<string>>()
 
-function completePage(result: HeliusGetAssetsByOwnerResult): boolean {
-  const { items, page, limit, total, errors } = result
-  return Array.isArray(items) && items.length < 1000 &&
-    (page === undefined || page === 1) &&
-    (limit === undefined || (Number.isInteger(limit) && items.length < limit)) &&
-    (total === undefined || total === items.length) &&
-    (errors === undefined || (Array.isArray(errors) && errors.length === 0))
+// A full first page is still useful to legacy readers within the TTL,
+// but cannot establish that the spendable token list is complete.
+function pageCoverage(result: HeliusGetAssetsByOwnerResult): 'complete' | 'limited' | 'invalid' {
+  const { items, page, limit = 1000, total, errors } = result
+  if (!Array.isArray(items) || (page !== undefined && page !== 1) ||
+      !Number.isInteger(limit) || limit < 1 || limit > 1000 || items.length > limit ||
+      (total !== undefined && (!Number.isInteger(total) || total < items.length)) ||
+      (errors !== undefined && (!Array.isArray(errors) || errors.length > 0))) return 'invalid'
+  if (items.length === limit) return 'limited'
+  return total === undefined || total === items.length ? 'complete' : 'invalid'
 }
 
 export function swapBalances(wallet: string, balances: SpotWalletBalances) {
-  const duplicates = swapPages.get(balances)
-  if (!duplicates || balances.wallet !== wallet) throw new Error('Unverified Swap balance page')
+  const excluded = swapPages.get(balances)
+  if (!excluded || balances.wallet !== wallet) throw new Error('Unverified Swap balance page')
   const tokens = balances.tokens.flatMap((token) => {
-    if (duplicates.has(token.mint) || invalidUnits.has(token)) return []
+    if (excluded.has(token.mint) || invalidUnits.has(token)) return []
     const row = { ...token, kind: balanceOrigin(token), amount: balanceRaw(token) }
     // The wrapped SPL mint aliases the native route. Only nativeBalance can fund it.
     return isSwapBalanceRow(row) ? [row] : []
@@ -237,10 +241,13 @@ export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalan
     if (sol) { rememberOrigin(sol,'native',result.nativeBalance); tokens.push(sol) }
 
     const seen = new Set<string>()
-    const duplicates = new Set<string>()
+    const excluded = new Set<string>()
     for (const asset of result.items ?? []) {
       if (asset?.interface !== 'FungibleToken' && asset?.interface !== 'FungibleAsset') continue
-      if (asset.id !== NATIVE_SOL_MINT && seen.has(asset.id)) duplicates.add(asset.id)
+      const owner = asset.ownership?.owner
+      if (asset.id !== NATIVE_SOL_MINT && (seen.has(asset.id) || (owner !== undefined && owner !== wallet))) {
+        excluded.add(asset.id)
+      }
       seen.add(asset.id)
       const token = fungibleTokenBalance(asset)
       if (token) { rememberOrigin(token,'spl',asset.token_info); tokens.push(token) }
@@ -257,10 +264,9 @@ export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalan
 
     const data: SpotWalletBalances = { wallet, totalValueUsd, tokens }
     if ((result.items?.length ?? 0) >= 1000) limitedPages.add(data)
-    if (completePage(result)) {
-      swapPages.set(data, duplicates)
-      balancesCache.set(wallet, { data, expiresAt: now + BALANCES_CACHE_TTL_MS })
-    }
+    const coverage = pageCoverage(result)
+    if (coverage === 'complete') swapPages.set(data, excluded)
+    if (coverage !== 'invalid') balancesCache.set(wallet, { data, expiresAt: now + BALANCES_CACHE_TTL_MS })
     return data
   }
 
