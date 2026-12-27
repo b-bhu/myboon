@@ -1,3 +1,15 @@
+import type { SwapToken } from '@/features/swap/swap.types';
+import { USDC } from './asset-ownership';
+import { USDT } from './token-price';
+
+export function isSwapStablecoin(token: SwapToken) {
+  return (
+    token.address === USDC ||
+    token.address === USDT ||
+    (token.verified === true && ['USDT', 'USDC', 'PYUSD'].includes(token.symbol))
+  );
+}
+
 // #906: puts a Spot token in the Swap pay card using only the controller's
 // public API (the hook only loads the token for requestedMint in Swap mode).
 export type SwapPrefillStep = 'open-picker' | 'select' | null;

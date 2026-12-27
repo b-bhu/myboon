@@ -336,6 +336,7 @@ export async function createControllerFixture(
   });
   return {
     fixture,
+    useSwapController: hook,
     baseOrder,
     get current() {
       return current;

@@ -1,18 +1,18 @@
 import { TrayCompactSearch } from '@/components/ui/ActionTray';
-import { useContext, useEffect, useState, useRef } from 'react';
+import { useContext, useEffect, useLayoutEffect, useState, useRef } from 'react';
 import type { RefObject } from 'react';
-import { Text, View, type TextInput } from 'react-native';
+import { Pressable, Text, View, type TextInput } from 'react-native';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import { SwapComposer } from '@/features/swap/components/SwapComposer';
 import {
   SOL,
-  USDC,
   useSwapController,
+  type SwapController,
   type SwapControllerOptions,
   type SwapFormMemory,
 } from '@/features/swap/useSwapController';
 import type { SwapToken } from '@/features/swap/swap.types';
-import { isSwapPrefillPending, nextSwapPrefillStep } from '@/features/wallet/swap-prefill';
+import { isSwapPrefillPending, isSwapStablecoin, nextSwapPrefillStep } from '@/features/wallet/swap-prefill';
 
 // Wallet and every routed Spot trade render the same controlled composer.
 export { SwapComposer as WalletActionPanelView } from '@/features/swap/components/SwapComposer';
@@ -77,20 +77,19 @@ export function WalletActionPanel({
     formMemory: walletSwapForm,
   });
   const { inputToken, outputToken } = controller;
+  const resolving = !!activePrefillMint && inputToken.address !== activePrefillMint;
   useEffect(() => {
-    onPickerDismiss?.(controller.phase === 'picker' ? controller.cancelPicker : null);
+    onPickerDismiss?.(!resolving && controller.phase === 'picker' ? controller.cancelPicker : null);
     return () => onPickerDismiss?.(null);
-  }, [controller.phase, controller.cancelPicker, onPickerDismiss]);
-  const stableOutput =
-    outputToken.address === USDC.address ||
-    (outputToken.verified === true && ['USDT', 'USDC', 'PYUSD'].includes(outputToken.symbol));
+  }, [resolving, controller.phase, controller.cancelPicker, onPickerDismiss]);
   const pair = [inputToken, outputToken]
     .map((t) => t.address + ':' + !!t.verified)
     .sort()
     .join('|');
   const [choice, choose] = useState<{ pair: string; mint: string }>();
   const [preview, setPreview] = useState<SwapToken | null>(null);
-  const preferred = stableOutput ? inputToken : outputToken;
+  const seedPay = activePrefillMint === inputToken.address && !isSwapStablecoin(inputToken);
+  const preferred = isSwapStablecoin(outputToken) || seedPay ? inputToken : outputToken;
   // Preserve an explicit choice or the current market across a pivot, never across a new pair.
   const previous = useRef({ pair, mint: preferred.address });
   const mint =
@@ -109,7 +108,7 @@ export function WalletActionPanel({
   }, [controller.phase, active, pair, chartToken, choice]);
   useEffect(() => {
     onChartTokenChange?.(
-      active
+      active && !resolving
         ? {
             address: shown.address,
             symbol: shown.symbol,
@@ -122,14 +121,11 @@ export function WalletActionPanel({
           }
         : null,
     );
-  }, [active, shown, chartToken, alternate, pair, preview, controller.phase, onChartTokenChange]);
-  // The hook loads the token for requestedMint; move it into the pay side once.
+  }, [active, resolving, shown, chartToken, alternate, pair, preview, controller.phase, onChartTokenChange]);
+  // Either read can supply Pay. Never present the controller's temporary input picker.
   const selectedToken =
-    prefillMint === SOL.address
-      ? SOL
-      : prefillMint === USDC.address
-        ? USDC
-        : (controller.heldTokens.find((token) => token.address === prefillMint) ?? controller.selectedToken);
+    controller.heldTokens.find((token) => token.address === activePrefillMint) ??
+    controller.selectedToken;
   const step = !controllerActive
     ? null
     : nextSwapPrefillStep({
@@ -142,10 +138,8 @@ export function WalletActionPanel({
   const { openPicker, selectToken } = controller;
   useEffect(() => {
     if (step === 'open-picker') openPicker('input');
-    else if (step === 'select' && selectedToken) {
-      selectToken(selectedToken);
-      if (swapPrefill) setConsumedPrefill(swapPrefill);
-    } else if (activePrefillMint && controller.inputToken.address === activePrefillMint && swapPrefill) {
+    else if (step === 'select' && selectedToken) selectToken(selectedToken);
+    else if (activePrefillMint && controller.inputToken.address === activePrefillMint && swapPrefill) {
       setConsumedPrefill(swapPrefill);
     }
   }, [
@@ -157,22 +151,14 @@ export function WalletActionPanel({
     activePrefillMint,
     controller.inputToken.address,
   ]);
-  if (activePrefillMint && inputToken.address !== activePrefillMint && !controller.interactionBusy) {
+  if (resolving) {
     return (
-      <View
-        style={{
-          minHeight: 380,
-          justifyContent: 'center',
-          alignItems: 'center',
-          backgroundColor: color.navy,
-        }}
-      >
-        <Text accessibilityLiveRegion="polite" style={{ color: color.text }}>
-          {selectedToken || (!controller.balancesResolved && !controller.balancesError)
-            ? 'Loading token…'
-            : 'This token is unavailable for Swap.'}
-        </Text>
-      </View>
+      <PrefillStatus
+        active={active && controllerActive}
+        controller={controller}
+        identified={selectedToken?.address === activePrefillMint}
+        onBusyChange={onBusyChange}
+      />
     );
   }
   return (
@@ -195,5 +181,81 @@ export function WalletActionPanel({
       onSearchChange={onSearchChange}
       onAmountEntryChange={onAmountEntryChange}
     />
+  );
+}
+
+function PrefillStatus({
+  active, controller: c, identified, onBusyChange,
+}: {
+  active: boolean;
+  controller: SwapController;
+  identified: boolean;
+  onBusyChange: (busy: boolean) => void;
+}) {
+  const [retryingBalances, setRetryingBalances] = useState(false);
+  const balanceRead = c.wallet.connected && !!c.wallet.address;
+  const balanceFailed = balanceRead && !!c.balancesError;
+  const searchFailed = c.requestedTokenStatus === 'failed';
+  const loading = identified || retryingBalances || c.requestedTokenStatus === 'loading' ||
+    (balanceRead && !c.balancesResolved && !balanceFailed);
+  useEffect(() => {
+    if (!c.interactionBusy) return;
+    onBusyChange(true);
+    return () => onBusyChange(false);
+  }, [c.interactionBusy, onBusyChange]);
+
+  let status = 'This token is unavailable for Swap.';
+  let action: { label: string; run: () => void } | undefined;
+  // A previous submission may need attention before the input picker can run.
+  if (c.pendingError) {
+    status = 'Couldn’t check previous swap';
+    action = { label: 'Retry pending status check', run: c.reconcilePending };
+  } else if (c.interactionBusy) {
+    status = c.resultMessage ?? 'Checking your swap…';
+  } else if (c.phase === 'confirmed' || c.phase === 'failed') {
+    status = c.resultMessage ?? (c.phase === 'confirmed' ? 'Swap complete' : 'Swap failed');
+    action = { label: 'Continue', run: c.invalidatePreparedTrade };
+  } else if (loading) {
+    status = 'Loading token…';
+  } else if (searchFailed || balanceFailed) {
+    status = 'Couldn’t load token';
+    action = {
+      label: 'Retry',
+      run: () => {
+        if (searchFailed) c.retryRequestedToken();
+        if (balanceFailed) {
+          setRetryingBalances(true);
+          void c.retryBalances().catch(() => null).finally(() => setRetryingBalances(false));
+        }
+      },
+    };
+  }
+
+  // Retire the handler on dismissal or replacement and lock it before the next render.
+  const live = useRef<typeof action>(undefined);
+  useLayoutEffect(() => {
+    live.current = active ? action : undefined;
+    return () => { live.current = undefined; };
+  }, [active, action]);
+  return (
+    <View style={{ minHeight: 380, justifyContent: 'center', alignItems: 'center', backgroundColor: color.navy }}>
+      <Text accessibilityLiveRegion="polite" style={{ color: color.text, textAlign: 'center' }}>
+        {status}
+      </Text>
+      {action && (
+        <Pressable
+          accessibilityRole="button"
+          disabled={!active}
+          style={{ minHeight: 44, padding: 12, justifyContent: 'center' }}
+          onPress={() => {
+            if (!action || action !== live.current) return;
+            live.current = undefined;
+            action.run();
+          }}
+        >
+          <Text style={{ color: color.gold, textAlign: 'center' }}>{action.label}</Text>
+        </Pressable>
+      )}
+    </View>
   );
 }
