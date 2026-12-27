@@ -6,6 +6,10 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { walletSummaryFixture, type WalletSummary } from '@myboon/shared/wallet-summary';
+import { mapWalletSummaryApps, type WalletAppSourceStates } from '../wallet-summary.mapping';
+import { portfolioScope } from '../wallet.totals';
+import { walletSourcesFromSummary } from '../wallet-sources-from-summary';
 import * as history from '../value-history';
 import * as token from '../token-history';
 import * as scrub from '../../../components/ui/useTimeScrubber';
@@ -35,16 +39,8 @@ function load(path: string, mocks: Record<string, unknown>) {
   });
   return exports;
 }
-test('zero SOL, disconnected Polymarket, stale private subtotal and public close stay independent through scrub, mask, errors and late reads', async () => {
-  const pending: { url: string; signal: AbortSignal; finish: (response: unknown) => void }[] = [];
-  const feed = load('../../feed/use-replay.ts', {
-    '@/lib/api': {
-      resolveApiBaseUrl: () => '',
-      fetchWithTimeout: (url: string, { signal }: { signal: AbortSignal }) =>
-        new Promise((finish) => pending.push({ url, signal, finish })),
-    },
-  });
-  const { PortfolioOverview } = load('./PortfolioOverview.tsx', {
+function loadPortfolio(feed: unknown) {
+  return load('./PortfolioOverview.tsx', {
     '../../feed/use-replay': feed,
     '@/components/MarketCredit': load('../../../components/MarketCredit.tsx',{'react-native':{Text:'Text',View:'View'}}),
     '../value-history': history,
@@ -70,16 +66,28 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
     './WalletRead': { s: {}, Coverage: 'Coverage', Action: 'Action' },
     '@/features/swap/swap.theme': { swapTheme: {} },
     '../app-view/phoenix-top': { usd: (n: number) => '$' + n.toFixed(2) },
+  }).PortfolioOverview;
+}
+
+test('zero SOL, disconnected Polymarket, stale private subtotal and public close stay independent through scrub, mask, errors and late reads', async () => {
+  const pending: { url: string; signal: AbortSignal; finish: (response: unknown) => void }[] = [];
+  const feed = load('../../feed/use-replay.ts', {
+    '@/lib/api': {
+      resolveApiBaseUrl: () => '',
+      fetchWithTimeout: (url: string, { signal }: { signal: AbortSignal }) =>
+        new Promise((finish) => pending.push({ url, signal, finish })),
+    },
   });
+  const PortfolioOverview = loadPortfolio(feed);
   let tree!: ReactTestRenderer;
-  let compact = '';
+  let compact!: history.PortfolioBalance;
   const props = {
     active: true,
     hidden: false,
     refreshKey: 0,
     scroll: { value: 0 },
     totals: { totalUsd: 1470.28 },
-    onCompactValue: (s: string) => {
+    onCompactValue: (s: history.PortfolioBalance) => {
       compact = s;
     },
     walletSources: Object.fromEntries(
@@ -128,7 +136,8 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   };
   const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
   await act(async () => pending[0].finish(ok(sample)));
-  assert.equal(compact, '$1470.28');
+  assert.equal(compact.text, '$1470.28');
+  assert.equal(compact.cue, 'Stale');
   assert.match(text(), /123.45/);
   assert.match(text(), /Some assets unpriced/);
   assert.match(text(), /Stale/);
@@ -143,11 +152,14 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   assert.ok(labels().includes('$100.00'));
   await act(async () => trace().cancel());
   assert.ok(labels().includes('$105.00'));
-  assert.equal(compact, '$1470.28');
+  assert.equal(compact.text, '$1470.28');
+  assert.equal(compact.cue, 'Stale');
   await act(async () =>
     tree.update(React.createElement(PortfolioOverview, { ...props, hidden: true, refreshKey: 1 })),
   );
-  assert.equal(compact, '••••');
+  assert.equal(compact.text, '••••');
+  assert.equal(compact.status, '');
+  assert.equal(compact.cue, '');
   assert.doesNotMatch(text(), /1470|123.45/);
   let decoded = false;
   const missing = {
@@ -204,4 +216,98 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   await act(async () => pending.at(-1)!.finish(ok({ ...sample, points: 'bad data' })));
   assert.ok(labels().includes('Couldn’t load SOL price'));
   await act(async () => tree.unmount());
+});
+
+test('constant equity carries its coverage through compact return, action layout, masking and recovery', async () => {
+  const Portfolio = loadPortfolio({});
+  let compact!: history.PortfolioBalance;
+  let preview!: React.ReactElement;
+  let tree!: ReactTestRenderer;
+  let action!: ReactTestRenderer;
+  let retries = 0;
+  const holding = { partial: true, gaps: ['Market enrichment unavailable'], items: [], asOf: 'bad' };
+  const common = {
+    active: false,
+    refreshKey: 0,
+    hidden: false,
+    scroll: { value: 0 },
+    holdings: { retry: () => retries++, loading: false, data: holding },
+    onCompactValue: (b: history.PortfolioBalance) => { compact = b; },
+    onPreviewChange: (node: React.ReactElement) => { preview = node; },
+  };
+  const summary = structuredClone(walletSummaryFixture);
+  summary.apps.spot = { status: 'ok', summary: { tokens: [], tokenCount: 0 }, valueUsd: 0 };
+  summary.apps.meteora.valueUsd = 0;
+  summary.apps.meteora.summary = { ...summary.apps.meteora.summary!, pools: [], poolCount: 0, totalPools: 0 };
+  summary.apps.phoenix.valueUsd = 12;
+  summary.apps.pacifica.valueUsd = 8;
+  summary.evm = null;
+  const state = (input: WalletSummary, previous?: WalletAppSourceStates) => {
+    const mapped = mapWalletSummaryApps(input, previous);
+    const scoped = portfolioScope(input.solana, input.evm, input, walletSourcesFromSummary(mapped, 'idle'), mapped);
+    return {
+      solana: input.solana, evm: input.evm, summary: scoped.summary,
+      walletSources: scoped.sources, totals: scoped.totals, legacyFunded: scoped.legacyFunded,
+    };
+  };
+  const render = async (props: object) => {
+    const node = React.createElement(Portfolio, { ...common, ...props });
+    await act(async () => { if (tree) tree.update(node); else tree = create(node); });
+    await act(async () => { if (action) action.update(preview); else action = create(preview); });
+  };
+  const layout = async (width: number, height: number) => {
+    const view = action.root.findByProps({ pointerEvents: 'none' });
+    assert.equal(view.props.importantForAccessibility, 'no-hide-descendants');
+    assert.equal(view.props.accessibilityElementsHidden, true);
+    await act(async () => view.props.onLayout({ nativeEvent: { layout: { width, height } } }));
+  };
+  const previewText = () => JSON.stringify(action.toJSON());
+  const main = () => JSON.stringify(tree.toJSON());
+  const fresh = state(summary);
+  await render(fresh);
+  await layout(390, 250);
+  assert.match(previewText(), /Scoped · \$12.00/);
+  assert.match(main(), /Excludes Pacifica/);
+  assert.doesNotMatch(main(), /Invalid Date|Partial balance|Stale/);
+
+  const failed = structuredClone(summary);
+  failed.apps.phoenix = { status: 'unavailable', summary: null, valueUsd: null };
+  const stale = state(failed, mapWalletSummaryApps(summary));
+  await render({ ...stale, contracted: true, clearPin: () => {} });
+  assert.equal(compact.text, '$12.00');
+  assert.match(history.compactBalanceLabel(compact, false), /\$12.00.*Excludes Pacifica.*Stale.*Return to portfolio overview/);
+  assert.match(compact.status, /Stale · /);
+  assert.ok(compact.status.includes(new Date(summary.fetchedAt).toLocaleString()));
+  assert.match(previewText(), /Stale · \$12.00/);
+  await layout(152, 52);
+  assert.match(previewText(), /Stale/);
+  assert.doesNotMatch(previewText(), /\$12/);
+  await layout(390, 250);
+  await render({ ...fresh, resolving: true });
+  assert.match(previewText(), /Resolving · \$12.00/);
+  assert.match(compact.status, /Excludes Pacifica.*Resolving Polymarket/);
+  await render(fresh);
+  assert.match(previewText(), /Scoped · \$12.00/);
+  assert.doesNotMatch(compact.status, /Stale|Resolving/);
+  await render({ ...fresh, legacyFunded: false });
+  assert.equal(compact.status, '');
+  assert.equal(compact.cue, '');
+  await render({ ...fresh, holdings: { ...common.holdings, error: 'offline' } });
+  assert.match(previewText(), /Partial · \$12.00/);
+  assert.doesNotMatch(main(), /Invalid Date|Stale/);
+  await render(state(failed));
+  assert.match(previewText(), /Partial · \$0.00/);
+  assert.match(main(), /Partial balance/);
+  await render({ ...stale, hidden: true });
+  assert.doesNotMatch(previewText() + main() + history.compactBalanceLabel(compact, true), /12\.00|Pacifica|Stale|Partial/);
+  assert.match(previewText(), /••••/);
+
+  const disconnected = state({ ...summary, solana: null });
+  await render({ ...disconnected, resolving: true, evm: null });
+  assert.match(previewText(), /Loading portfolio/);
+  assert.doesNotMatch(previewText() + main(), /12\.00|Pacifica|Stale/);
+  await render({ ...disconnected, holdings: { ...common.holdings, loading: true } });
+  assert.match(previewText(), /Portfolio unavailable/);
+  assert.equal(retries, 0);
+  await act(async () => { action.unmount(); tree.unmount(); });
 });
