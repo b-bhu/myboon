@@ -192,7 +192,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
       },
     },
     '../app-view/useMeteoraPoolsMeta': {
-      useMeteoraPoolsMeta: () => new Map(),
+      useMeteoraDrawerMeta: () => ({ meta: new Map(), loading: false }),
       useMeteoraSplitDetails: () => ({ meta: new Map() }),
     },
   };

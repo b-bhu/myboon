@@ -27,7 +27,7 @@ import type { UseWalletSummaryResult } from '../useWalletSummary';
 import type { MovePrefill } from '../move-prefill';
 import { appSummaryLines } from '../wallet-portfolio.rows';
 import { useMeteoraPositions } from '../app-view/useMeteoraPositions';
-import { useMeteoraPoolsMeta, useMeteoraSplitDetails } from '../app-view/useMeteoraPoolsMeta';
+import { useMeteoraDrawerMeta, useMeteoraSplitDetails } from '../app-view/useMeteoraPoolsMeta';
 import { PolymarketAppView } from '../app-view/PolymarketAppView';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 import { useAssetTray, type AssetActions } from './AssetTray';
@@ -166,7 +166,7 @@ export function useHoldings(props: Props) {
     active && !hidden && (expanded === 'meteora' || lens === 'asset') ? solana : null,
     true,
   );
-  const meta = useMeteoraPoolsMeta(
+  const { meta, loading: poolLoading } = useMeteoraDrawerMeta(
     active && !hidden && lens === 'protocol' && expanded === 'meteora'
       ? (lp.positions ?? []).map((position) => position.poolAddress) : [],
   );
@@ -624,7 +624,7 @@ export function useHoldings(props: Props) {
   return {
     header, body, assetTray, cancelReveal,
     venue: active && !hidden && summary && lens === 'protocol' ? expanded : null,
-    venueLoading: loading || holdingsLoading || lp.loading || (lp.updating && !lp.delayed) ||
+    venueLoading: loading || holdingsLoading || lp.loading || poolLoading || (lp.updating && !lp.delayed) ||
       (!!expanded && refreshing.has(expanded)) || (expanded === 'polymarket' && !!evm && compactLoading),
     spotValues: spot?.values,
     spotLocked: stale.has('spot') || refreshing.has('spot') || !!spot?.mismatch || apps?.spot.status !== 'ok',

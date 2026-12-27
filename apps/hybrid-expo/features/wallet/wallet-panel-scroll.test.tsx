@@ -32,6 +32,10 @@ runInNewContext(ts.transpileModule(
 });
 
 type RenderProps = Record<string, unknown>;
+type DrawerReads = {
+  polymarket?: ReturnType<typeof polymarketView>;
+  getPool?: (address: string) => Promise<unknown>;
+};
 
 function host(name: string) {
   const Component = React.forwardRef(
@@ -433,7 +437,7 @@ function loadOverview(
     cancelAnimationFrame: (fn: () => void) => frames.delete(fn),
     require: (name: string) => name in mocks ? mocks[name] : require(name),
   });
-  function mountHoldings() {
+  function mountHoldings(reads: DrawerReads = {}) {
     const dependencies: RenderProps = {
       ...mocks,
       "react-native-reanimated": {
@@ -452,12 +456,14 @@ function loadOverview(
       "../asset-ownership": require("./asset-ownership"),
       "../wallet.types": require("./wallet.types"),
       "../wallet-portfolio.rows": { appSummaryLines: () => ({}) },
-      "../app-view/useMeteoraPositions": { useMeteoraPositions: () => ({ positions: [], retry() {} }) },
-      "../app-view/useMeteoraPoolsMeta": {
-        useMeteoraPoolsMeta: () => ({}), useMeteoraSplitDetails: () => ({ meta: {} }),
+      "../app-view/useMeteoraPositions": {
+        useMeteoraPositions: () => ({ positions: reads.getPool ? [{ poolAddress: "pool" }] : [], retry() {} }),
       },
+      "../app-view/useMeteoraPoolsMeta": {},
+      "@/features/meteora/meteora.client": { meteoraClient: { getPool: reads.getPool } },
+      "@myboon/shared/meteora/data-api": {},
       "../app-view/HoldingCards": { h: {}, usd: String, Link: "Link", LiquidityCards: "LiquidityCards" },
-      "../app-view/PolymarketAppView": { PolymarketAppView: "CompactPolymarket" },
+      "../app-view/PolymarketAppView": { PolymarketAppView: reads.polymarket?.PolymarketAppView ?? "CompactPolymarket" },
       "./AssetTray": { useAssetTray: () => ({ tray: null }) },
       "./AssetHoldings": {
         AssetHoldings: ({ profile }: RenderProps) => React.createElement("LongList", { profile, style: { height: 1400 } }),
@@ -467,6 +473,7 @@ function loadOverview(
     for (const [path, name] of [
       ["../../components/ui/SegmentedControl/index.tsx", "@/components/ui/SegmentedControl"],
       ["./components/useAllocation.tsx", "./useAllocation"],
+      ["./app-view/useMeteoraPoolsMeta.ts", "../app-view/useMeteoraPoolsMeta"],
       ["./components/Holdings.tsx", "@/features/wallet/components/Holdings"],
     ]) {
       const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
@@ -1191,9 +1198,9 @@ test("the sticky Holdings header shares one holdings read and toggles the same s
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
 });
 
-function measuredHoldings(initial: RenderProps = {}) {
+function measuredHoldings(initial: RenderProps = {}, reads?: DrawerReads) {
   const l = loadOverview();
-  l.mountHoldings();
+  l.mountHoldings(reads);
   const scrollToTopRef = { current: null as (() => void) | null };
   const summary = walletSummaryFixture;
   const render = (changes: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, {
@@ -1224,8 +1231,8 @@ function measuredHoldings(initial: RenderProps = {}) {
   return { ...l, tree, scroll, scroller, scrollToTopRef, update, move, measure, heading, button, press, expand, targets };
 }
 
-function venueVisit(name = "Polymarket", offset = 714, deposit: string | null = "deposit") {
-  const h = measuredHoldings({ summaryEvm: deposit });
+function venueVisit(name = "Polymarket", offset = 714, deposit: string | null = "deposit", reads?: DrawerReads) {
+  const h = measuredHoldings({ summaryEvm: deposit }, reads);
   const content = {};
   h.scroll.props.innerViewRef.current = content;
   const header = (height: number) => act(() => h.heading()({ nativeEvent: { layout: { y: 390, height } } }));
@@ -1315,6 +1322,60 @@ test("venue return respects viewport, content limits and an unpinned opening", (
   h.flush();
   assert.equal(h.targets().at(-1)?.y, 390);
   h.close();
+});
+
+test("hydrated Orders waits for the real compact warning to settle before restoring its link", () => {
+  const poly = polymarketView();
+  poly.data.error = "Could not refresh";
+  const h = venueVisit("Polymarket", 714, "deposit", { polymarket: poly });
+  h.venue.AppView = poly.AppView;
+  const warning = () => h.tree.root.findByType("Compact" as never).props.warning;
+  assert.equal(warning(), "Could not refresh");
+  h.open();
+  poly.data.error = null;
+  poly.data.refreshing = true; // Shared read. The first-load flag stays false.
+  h.update();
+  h.back();
+  h.flush();
+  assert.equal(warning(), "Positions may be stale");
+  assert.deepEqual(h.navigation.focus, []);
+  h.layout.top = 768;
+  poly.data.refreshing = false;
+  h.update();
+  h.flush();
+  assert.equal(warning(), null);
+  assert.deepEqual(h.targets(), [{ y: 668, animated: false }]);
+  assert.deepEqual(h.navigation.focus, [51]);
+  h.close();
+});
+
+test("Meteora waits for the drawer's existing pool read, including failure, after positions settle", async () => {
+  for (const valid of [true, false]) {
+    let finish!: (data: unknown) => void;
+    const calls: string[] = [];
+    const h = venueVisit("Meteora", 714, "deposit", {
+      getPool: (address) => {
+        calls.push(address);
+        return new Promise(resolve => { finish = resolve; });
+      },
+    });
+    h.open();
+    h.back();
+    h.flush();
+    assert.deepEqual(h.navigation.focus, []);
+    if (valid) h.layout.top = 836;
+    await act(async () => finish({
+      data: { address: "pool", approvedByMeteora: valid, tokenX: { address: "A" }, tokenY: { address: "B" } },
+      freshness: { state: "live" },
+    }));
+    h.flush();
+    const cards = h.tree.root.findByType("LiquidityCards" as never);
+    assert.equal(cards.props.meta.has("pool"), valid);
+    assert.deepEqual(calls, ["pool"]);
+    assert.deepEqual(h.targets(), valid ? [{ y: 736, animated: false }] : []);
+    assert.deepEqual(h.navigation.focus, [51]);
+    h.close();
+  }
 });
 
 test("pending venue data can fail and settle once, with only the last measurement allowed to restore", () => {

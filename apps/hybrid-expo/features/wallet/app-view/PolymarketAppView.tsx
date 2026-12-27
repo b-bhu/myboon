@@ -132,8 +132,8 @@ export function PolymarketAppView({
     onWalletReset: () => clearCashOutPositionRef.current(),
   });
   useLayoutEffect(() => {
-    if (compact) onCompactLoading?.(portfolioLoading || refreshing);
-  }, [compact, onCompactLoading, portfolioLoading, refreshing]);
+    if (compact) onCompactLoading?.(portfolioLoading || activityFreshness.loading || refreshing);
+  }, [compact, onCompactLoading, portfolioLoading, activityFreshness.loading, refreshing]);
   const {
     accountState,
     connectSheet,

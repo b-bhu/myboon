@@ -26,7 +26,7 @@ export function polymarketView() {
   const markets: string[] = [];
   const data = {
     account: 'ready', orders: [waiting], loading: false, error: null as string | null, reads: 0,
-    deposit: 'deposit', settings: false,
+    deposit: 'deposit', settings: false, refreshing: false,
   };
   const forbidden = () => assert.fail('No wallet operation is authorized by navigation');
   const empty = () => ({});
@@ -64,7 +64,7 @@ export function polymarketView() {
     '@/features/portfolio/polymarket/usePolymarketPortfolioData': {
       usePolymarketPortfolioData: () => ({
         portfolioLoading: data.loading, cashBalance: 100, openOrders: data.orders,
-        activityFreshness: { stale: !!data.error, error: data.error },
+        activityFreshness: { loading: data.refreshing, stale: !!data.error || data.refreshing, error: data.error },
         loadPortfolio: async () => { data.reads++; },
         portfolio: {
           address: data.deposit, positions: [], redeemablePositions: [], closedPositions: [],
@@ -120,6 +120,7 @@ export function polymarketView() {
       return React.createElement(tabs.PortfolioTabBody, props);
     },
   };
-  mocks['./PolymarketAppView'] = compile('./PolymarketAppView.tsx');
-  return { AppView: compile('./AppView.tsx').AppView, data, bars, bodies, markets };
+  const venue = compile('./PolymarketAppView.tsx');
+  mocks['./PolymarketAppView'] = venue;
+  return { AppView: compile('./AppView.tsx').AppView, PolymarketAppView: venue.PolymarketAppView, data, bars, bodies, markets };
 }
