@@ -17,6 +17,7 @@ const modules: Record<string, string> = {
   './MoveRunStatus': './components/MoveRunStatus.tsx',
   './useMoveSizing': './components/useMoveSizing.ts',
   Send: './components/SendPanel.tsx',
+  WalletActionPanel: './WalletActionPanel.tsx',
 };
 const compiled = new Map<string, string>();
 

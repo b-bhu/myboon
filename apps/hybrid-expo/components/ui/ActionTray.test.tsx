@@ -11,7 +11,7 @@ import ts from "typescript";
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
-function load(defer?: (() => void)[]) {
+function load(defer?: (() => void)[], bottomInset = 10) {
   const src = ts.transpileModule(readFileSync(new URL("./ActionTray/index.tsx", import.meta.url), "utf8"), {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
@@ -103,7 +103,7 @@ function load(defer?: (() => void)[]) {
     react: React,
     "react-native": rn,
     "react-native-safe-area-context": {
-      useSafeAreaInsets: () => ({ top: 20, bottom: 10 }),
+      useSafeAreaInsets: () => ({ top: 20, bottom: bottomInset }),
     },
     "react-native-reanimated": {
       __esModule: true,
@@ -503,45 +503,99 @@ test("Wallet Swap keeps one mounted form through keypad and picker focus and Bac
   act(() => tree.unmount());
 });
 
-test("Send To field respects floating keyboard insets without double lifting a docked keyboard", () => {
-  const l = load();
-  let tree!: ReturnType<typeof create>;
-  let bottom = 800;
-  act(() => {
-    tree = create(
-      <l.Component
-        visible
-        recipient
-        title="Send"
-        keyboardHandledByParent
-        walletDock={{ expanded: false, amountForm: true, setExpanded: () => {} }}
-        onDismiss={() => {}}
-      />,
-      {
-        createNodeMock: () => ({
-          measureInWindow: (report: (...args: number[]) => void) => report(0, 80, 390, bottom - 80),
-        }),
-      },
-    );
+for (const mode of ["Swap", "Send", "Move"]) {
+  test(mode + " respects floating keyboard insets without double lifting a docked keyboard", () => {
+    const l = load();
+    let tree!: ReturnType<typeof create>;
+    let bottom = 800;
+    act(() => {
+      tree = create(
+        <l.Component
+          visible
+          swap={mode === "Swap"}
+          searching={mode === "Swap"}
+          recipient={mode !== "Swap"}
+          title={mode}
+          keyboardHandledByParent
+          walletDock={{ expanded: false, amountForm: mode !== "Swap", setExpanded: () => {} }}
+          onDismiss={() => {}}
+        />,
+        {
+          createNodeMock: () => ({
+            measureInWindow: (report: (...args: number[]) => void) => report(0, 80, 390, bottom - 80),
+          }),
+        },
+      );
+    });
+    const panel = () => tree.root.findAllByType("MotionView" as never).at(-1)!;
+    const host = () => tree.root.findByProps({ accessibilityViewIsModal: true });
+    const measure = () =>
+      host().props.onLayout({ nativeEvent: { layout: { width: 390, height: bottom - 80 } } });
+    act(() => measure());
+    assert.equal(panel().props.style.paddingBottom, 10);
+    act(() => l.keyboard.keyboardDidShow({ endCoordinates: { screenY: 550, width: 240, height: 145 } }));
+    assert.equal(host().props.style.paddingBottom, 0);
+    assert.equal(panel().props.style.paddingBottom, 10);
+    act(() => l.keyboard.keyboardDidShow({ endCoordinates: { screenY: 790, width: 390, height: 10 } }));
+    assert.equal(host().props.style.paddingBottom, 0);
+    assert.equal(panel().props.style.paddingBottom, 10);
+    act(() => l.keyboard.keyboardDidShow({ endCoordinates: { screenY: 500, width: 390, height: 300 } }));
+    assert.equal(host().props.style.paddingBottom, 300);
+    assert.equal(panel().props.style.paddingBottom, 2);
+    bottom = 500;
+    act(() => measure());
+    assert.equal(host().props.style.paddingBottom, 0);
+    assert.equal(panel().props.style.paddingBottom, 2);
+    act(() => l.keyboard.keyboardDidHide());
+    assert.equal(panel().props.style.paddingBottom, 10);
+    act(() => tree.unmount());
   });
+}
+
+test("Wallet ignores retired native frames and late host measurements, including across replacement", () => {
+  const l = load(undefined, 34);
+  const measurements: ((...args: number[]) => void)[] = [];
+  const render = (selectionId: number, searching = true, foreground = true) => (
+    <l.Component visible title="Swap" swap searching={searching} foreground={foreground}
+      keyboardHandledByParent selectionId={selectionId} onDismiss={() => {}}
+      walletDock={{ expanded: false, setExpanded: () => {} }} />
+  );
+  let tree!: ReturnType<typeof create>;
+  act(() => {
+    tree = create(render(1), {
+      createNodeMock: () => ({ measureInWindow: (report: (...args: number[]) => void) => measurements.push(report) }),
+    });
+  });
+  const host = () => tree.root.findAllByType("MotionView" as never)[0];
   const panel = () => tree.root.findAllByType("MotionView" as never).at(-1)!;
-  const host = () => tree.root.findByProps({ accessibilityViewIsModal: true });
-  const measure = () =>
-    host().props.onLayout({ nativeEvent: { layout: { width: 390, height: bottom - 80 } } });
-  act(() => measure());
-  assert.equal(panel().props.style.paddingBottom, 10);
-  act(() => l.keyboard.keyboardDidShow({ endCoordinates: { screenY: 550, width: 240, height: 145 } }));
-  assert.equal(host().props.style.paddingBottom, 0);
-  assert.equal(panel().props.style.paddingBottom, 10);
-  act(() => l.keyboard.keyboardDidShow({ endCoordinates: { screenY: 500, width: 390, height: 300 } }));
-  assert.equal(host().props.style.paddingBottom, 300);
-  assert.equal(panel().props.style.paddingBottom, 2);
-  bottom = 500;
-  act(() => measure());
-  assert.equal(host().props.style.paddingBottom, 0);
-  assert.equal(panel().props.style.paddingBottom, 2);
-  act(() => l.keyboard.keyboardDidHide());
-  assert.equal(panel().props.style.paddingBottom, 10);
+  const layout = () => host().props.onLayout({ nativeEvent: { layout: { width: 390, height: 410 } } });
+  const inset = () => [host().props.style.paddingBottom, panel().props.style.paddingBottom];
+  const docked = { endCoordinates: { screenY: 500, width: 390, height: 300 } };
+  const oldShow = l.keyboard.keyboardDidShow;
+  const oldHide = l.keyboard.keyboardDidHide;
+  act(() => oldShow({ endCoordinates: { screenY: 766, width: 390, height: 34 } }));
+  assert.deepEqual(inset(), [0, 34]);
+  act(() => { oldShow(docked); layout(); });
+  assert.deepEqual(inset(), [300, 2]);
+  const delayed = measurements.at(-1)!;
+  act(() => { layout(); measurements.at(-1)!(0, 90, 390, 410); });
+  act(() => delayed(0, 90, 390, 710));
+  assert.deepEqual(inset(), [0, 2]);
+  act(() => layout());
+  const stale = measurements.at(-1)!;
+  act(() => tree.update(render(1, false)));
+  act(() => tree.update(render(2)));
+  act(() => { oldShow(docked); stale(0, 0, 390, 525); });
+  assert.deepEqual(inset(), [0, 34]);
+  act(() => { l.keyboard.keyboardDidShow(docked); oldHide(); });
+  assert.deepEqual(inset(), [300, 2]);
+  const previous = l.keyboard.keyboardDidShow;
+  act(() => tree.update(render(2, true, false)));
+  assert.equal(host().props.pointerEvents, "none");
+  assert.equal(host().props.importantForAccessibility, "no-hide-descendants");
+  act(() => tree.update(render(2)));
+  act(() => previous(docked));
+  assert.deepEqual(inset(), [0, 34]);
   act(() => tree.unmount());
 });
 

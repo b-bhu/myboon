@@ -97,7 +97,6 @@ function loadChart() {
 }
 
 function loadOverview(
-  lift: { keyboardLiftPx?: number } = {},
   TokenChartNode: React.ElementType = host("TokenChart"),
   realPosition = false,
 ) {
@@ -266,23 +265,6 @@ function loadOverview(
     }, []);
     return React.createElement("WalletActionPanel", props);
   }
-  // #805: the keyboard hook is mocked, so this harness never loads react-native
-  // or the keyboard library. Stable identities keep MemoActionPanel's memo
-  // behaviour exactly as in production (the real hook returns stable refs too).
-  const keyboardLiftStyle = {
-    transform: [{ translateY: lift.keyboardLiftPx ? -lift.keyboardLiftPx : 0 }],
-  };
-  const sliderRowRef = { current: null };
-  const amountFieldRef = { current: null };
-  const onSliderRowLayout = () => {};
-  function useWalletKeyboardLift() {
-    return {
-      keyboardLiftStyle,
-      sliderRowRef,
-      amountFieldRef,
-      onSliderRowLayout,
-    };
-  }
   const Animated = {
     View: host("AnimatedView"),
     ScrollView: AnimatedScrollView,
@@ -380,7 +362,7 @@ function loadOverview(
       },
     },
     "@/features/wallet/WalletActionPanel": { WalletActionPanel },
-    "@/features/wallet/useWalletKeyboardLift": { useWalletKeyboardLift },
+    "./wallet-layout": require("./wallet-layout"),
     "@/features/wallet/components/ReceivePanel": { ReceivePanel: () => null },
     "@/features/wallet/components/WalletNotConnectedPanel": {
       WalletNotConnectedPanel: () => null,
@@ -1163,7 +1145,7 @@ test("the tray Close control dismisses the action", async () => {
 
 test("Swap adapts the selected chart to the height above its tray and preserves Wallet scroll", async () => {
   const { TokenChart, Trace, Periods } = loadChart();
-  const loaded = loadOverview({}, TokenChart);
+  const loaded = loadOverview(TokenChart);
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(React.createElement(loaded.Overview, overviewProps()));
@@ -1514,7 +1496,7 @@ test("hardware Back during a switch consumes the press without closing the succe
   l.close();
 });
 
-test("Home keeps protected Move across deposit resolution and retires it on owner change", () => {
+function mountHomeWallet() {
   // Mount the actual parent so the React key and the controller both participate.
   const l = loadOverview();
   const wallet = { connected: true, address: "solana-a", sessionKey: "session-a" };
@@ -1522,6 +1504,7 @@ test("Home keeps protected Move across deposit resolution and retires it on owne
   const poly = { isReady: false, polygonAddress: "evm-a", tradingAddress: "deposit-a" };
   const defaults = overviewProps();
   const params = { openApp: "wallet" };
+  const screen = {focused:true};
   const deps: RenderProps = {
     react: React,
     "react-native": {
@@ -1539,7 +1522,7 @@ test("Home keeps protected Move across deposit resolution and retires it on owne
       useRouter: () => ({setParams: (next: object) => Object.assign(params, next)}),
       useLocalSearchParams: () => params,
     },
-    "@react-navigation/native": {useIsFocused: () => true},
+    "@react-navigation/native": {useIsFocused: () => screen.focused},
     "expo-status-bar": {StatusBar: "Status"},
     "react-native-safe-area-context": {useSafeAreaInsets: () => ({top: 0, bottom: 0})},
     "@/components/AppTopBar": {AppTopBarLogo: "Logo"},
@@ -1548,6 +1531,7 @@ test("Home keeps protected Move across deposit resolution and retires it on owne
     "@/features/home/components/HomeFeedOverview": {HomeFeedOverview: "Feed"},
     "@/features/home/components/HomeNavigation": {HomeNavigation: "Navigation"},
     "@/features/wallet/HomeWalletOverview": { HomeWalletOverview: l.Overview },
+    "@/features/wallet/wallet-layout": require("./wallet-layout"),
     "@/features/wallet/WalletSecondarySheet": {WalletSecondarySheet: "Sheet"},
     "@/features/wallet/wallet-visibility": {useBalancePrivacy: () => [false, () => {}]},
     "@/features/wallet/dormantBalance": {findFundedDormantChains: () => [], observeChains: () => []},
@@ -1577,6 +1561,81 @@ test("Home keeps protected Move across deposit resolution and retires it on owne
   act(() => { tree = create(React.createElement(home.default)); });
   const dock = () => tree.root.findAllByType(l.ModeSwitchHost)[0].props;
   const move = () => l.moveRenders.at(-1)!;
+  return { l, tree, move, dock, update, wallet, evm, poly, screen };
+}
+
+test("Home and the mounted Wallet agree on action rows, editing, keyboard ownership and return", () => {
+  const { l, tree, move, dock, update, screen } = mountHomeWallet();
+  const tray = () => tree.root.findByType(l.ActionTrayHost).props;
+  const select = (mode: string) => act(() => dock().onSelect(mode));
+  const swap = () => tree.root.findByType("WalletActionPanel" as never);
+  const rows = (header: boolean, tabs: boolean, actions: boolean) => {
+    assert.equal(tree.root.findAllByType("Logo" as never).length, Number(header));
+    assert.equal(tree.root.findAllByType("Navigation" as never).length, Number(tabs));
+    assert.equal(tree.root.findByType("Home" as never).props.enabled, tabs);
+    const switches = tree.root.findAllByType(l.ModeSwitchHost);
+    const resting = tree.root.findAllByType(l.View).find((node) => node.props.collapsable === false &&
+      node.findAllByType(l.ModeSwitchHost).length === 1)!;
+    const covered = !!tray().visible;
+    assert.equal(resting.props.pointerEvents, covered || !screen.focused ? "none" : "auto");
+    assert.equal(resting.props.importantForAccessibility, covered || !screen.focused ? "no-hide-descendants" : "auto");
+    assert.equal(switches.length - Number(covered || !screen.focused), Number(actions));
+    if (actions && covered) assert.equal(switches[1].props.mode, dock().mode);
+  };
+  rows(true, true, true);
+  select("swap");
+  rows(true, true, true);
+  const original = swap();
+  act(() => original.props.onAmountEntryChange(true));
+  rows(false, false, false);
+  assert.equal(tray().entering, true);
+  act(() => original.props.onSearchChange(true));
+  rows(true, false, true);
+  assert.equal(tray().entering, false);
+  update();
+  assert.equal(swap(), original);
+  assert.equal(l.actionMounts, 1);
+  act(() => original.props.onSearchChange(false));
+  rows(false, false, false);
+  act(() => original.props.onAmountEntryChange(false));
+  rows(true, true, true);
+  const retired = original.props.onSearchChange;
+  select("receive");
+  act(() => retired(true));
+  rows(true, true, true);
+  select("swap");
+  rows(true, true, true);
+  select("move");
+  const firstMove = move().instance;
+  const report = move().onEntryChange as (entry: string | null) => void;
+  act(() => report("amount"));
+  rows(false, false, false);
+  act(() => report("recipient"));
+  rows(true, false, false);
+  act(() => report(null));
+  rows(true, true, true);
+  assert.equal(move().instance, firstMove);
+  select("send");
+  const send = tree.root.findByType("SendPanel" as never);
+  act(() => send.props.onEntryChange("recipient"));
+  rows(true, false, false);
+  act(() => { send.props.onEntryChange(null); send.props.onBusyChange(true); });
+  screen.focused = false;
+  update();
+  assert.equal(tray().foreground, false);
+  assert.equal(tray().locked, true);
+  screen.focused = true;
+  update();
+  rows(true, true, true);
+  assert.equal(tree.root.findByType("SendPanel" as never), send);
+  act(() => send.props.onBusyChange(false));
+  select("receive");
+  rows(true, true, true);
+  act(() => tree.unmount());
+});
+
+test("Home keeps protected Move across deposit resolution and retires it on owner change", () => {
+  const { l, tree, move, dock, update, wallet, evm, poly } = mountHomeWallet();
   const request = {from: "phoenix"};
   act(() => (l.holdingsRenders.at(-1)!.onOpenMove as (value: object) => void)(request));
   const original = move();
@@ -2190,7 +2249,7 @@ const solMint = "So11111111111111111111111111111111111111112";
 
 for (const change of ["removed", "reissued with different decimals"]) {
   test("protocol detail closes when switched Wrapped SOL is " + change, () => {
-    const l = loadOverview({}, undefined, true);
+    const l = loadOverview(undefined, true);
     const native = { assetKey: "solana:native", kind: "native", mint: solMint, symbol: "SOL",
       quantityRaw: "1000000000", decimals: 9 };
     const wrapped = { ...native, assetKey: "solana:spl:" + solMint, kind: "spl", quantityRaw: "2000000000" };

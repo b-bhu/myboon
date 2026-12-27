@@ -53,6 +53,7 @@ function load(initial: { inputToken: SwapToken; outputToken: SwapToken }) {
   };
   const mocks: Record<string, unknown> = {
     react: React,
+    '@/components/ui/ActionTray': { TrayCompactSearch: React.createContext(false) },
     'react-native': { Text: 'Text', View: 'View' },
     '@/features/swap/swap.theme': { swapTheme: { navy: '#001', text: '#fff' } },
     '@/features/swap/components/SwapComposer': { SwapComposer: 'Composer' },
