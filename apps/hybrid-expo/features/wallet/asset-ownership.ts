@@ -52,6 +52,56 @@ function synthetic(mint: string, symbol: string | null, decimals: number): Holdi
   };
 }
 const close = (a: number, b: number) => Math.abs(a - b) < 0.000001;
+// Keys are the original rows of this exact snapshot. A display mark must
+// never change token identity, transferable units or the input to an action.
+export function spotProjection(spot: WalletSummary['apps']['spot'] | undefined, holdings: WalletHoldings | null) {
+  // The summary owns Helius valuation. The detail read can price the
+  // same inventory at another instant. Match by unique mint and exact units before
+  // preferring summary marks, never scale unrelated quotes to fit the total.
+  const tokens = spot?.status === 'ok' ? spot.summary?.tokens : undefined;
+  const byMint = new Map(tokens?.map((token) => [token.mint, token]));
+  const matched =
+    !!tokens &&
+    !!holdings &&
+    tokens.length === holdings.items.length &&
+    byMint.size === tokens.length &&
+    new Set(holdings.items.map((item) => item.mint)).size === tokens.length &&
+    holdings.items.every((item) => {
+      const token = byMint.get(item.mint);
+      return (
+        token?.balance != null &&
+        Number.isFinite(token.balance) &&
+        atomic(String(token.balance), item.decimals) === item.quantityRaw
+      );
+    });
+  let marked = 0;
+  const values = new Map<Holding, string | null>();
+  const seen = new Set<string>();
+  for (const item of holdings?.items ?? []) {
+    if (
+      seen.has(item.assetKey) ||
+      item.assetKey !== 'solana:' + item.kind + ':' + item.mint ||
+      !/^\d+$/.test(item.quantityRaw)
+    )
+      continue;
+    // A positions read can outlive its summary. Keep units, but never add
+    // stale Spot marks to an allocation that excludes Spot equity.
+    seen.add(item.assetKey);
+    const mark = matched ? byMint.get(item.mint)?.valueUsd : item.valueUsd;
+    const usd =
+      spot?.status === 'ok' && spot.valueUsd != null && mark != null && Number.isFinite(+mark)
+        ? +mark
+        : null;
+    marked += usd ?? 0;
+    values.set(item, usd === null ? null : String(usd));
+  }
+  const mismatch = spot?.status === 'ok' && (!holdings || !close(marked, spot.valueUsd ?? 0));
+  if (mismatch) {
+    for (const item of values.keys()) values.set(item, null);
+  }
+  return { values, mismatch };
+}
+
 export function assetOwnership(
   summary: WalletSummary,
   holdings: WalletHoldings | null,
@@ -79,66 +129,23 @@ export function assetOwnership(
     assets.set(key, row);
     return true;
   }
-  // The summary owns Helius valuation. /wallet/holdings adds CoinGecko
-  // quotes at another instant. Match by unique mint and exact units before
-  // preferring summary marks, never scale unrelated quotes to fit the total.
-  const tokens = apps.spot.status === 'ok' ? apps.spot.summary?.tokens : undefined;
-  const byMint = new Map(tokens?.map((token) => [token.mint, token]));
-  const matched =
-    !!tokens &&
-    !!holdings &&
-    tokens.length === holdings.items.length &&
-    byMint.size === tokens.length &&
-    new Set(holdings.items.map((item) => item.mint)).size === tokens.length &&
-    holdings.items.every((item) => {
-      const token = byMint.get(item.mint);
-      return (
-        token?.balance != null &&
-        Number.isFinite(token.balance) &&
-        atomic(String(token.balance), item.decimals) === item.quantityRaw
-      );
-    });
-  let marked = 0;
-  for (const item of holdings?.items ?? []) {
-    if (
-      assets.has(item.assetKey) ||
-      item.assetKey !== 'solana:' + item.kind + ':' + item.mint ||
-      !/^\d+$/.test(item.quantityRaw)
-    )
-      continue;
-    // A positions read can outlive its summary. Keep units, but never add
-    // stale Spot marks to an allocation that excludes Spot equity.
-    const mark = matched ? byMint.get(item.mint)?.valueUsd : item.valueUsd;
-    const usd =
-      apps.spot.status === 'ok' && apps.spot.valueUsd != null && mark != null && Number.isFinite(+mark)
-        ? +mark
-        : null;
-    marked += usd ?? 0;
+  const { values, mismatch } = spotProjection(apps.spot, holdings);
+  const partial = apps.spot.status === 'ok' && (mismatch || holdings?.partial);
+  for (const [item, value] of values) {
     add(item, {
       id: 'spot',
       quantityRaw: item.quantityRaw,
-      availableRaw: stale.has('spot') || apps.spot.status !== 'ok' ? null : item.quantityRaw,
-      usd,
+      availableRaw: mismatch || stale.has('spot') || apps.spot.status !== 'ok' ? null : item.quantityRaw,
+      usd: value === null ? null : Number(value),
     });
   }
-  if (
-    apps.spot.status === 'ok' &&
-    (!holdings || !close(marked, apps.spot.valueUsd ?? 0) || holdings.partial)
-  ) {
-    const mismatch = !holdings || !close(marked, apps.spot.valueUsd ?? 0);
+  if (partial) {
     residuals.push({
       id: 'spot',
       usd: mismatch ? apps.spot.valueUsd : null,
       reason: mismatch ? 'Spot total · token values out of sync' : 'Incomplete token or market coverage',
     });
-    for (const asset of assets.values()) {
-      asset.partial = true;
-      if (mismatch) {
-        asset.item.valueUsd = null;
-        asset.sources[0].usd = null;
-        asset.sources[0].availableRaw = null;
-      }
-    }
+    for (const asset of assets.values()) asset.partial = true;
   }
   // Reconcile the entire LP snapshot before attributing either leg. Never infer
   // quantities from a pool value or repeat pool-wide fees for each position.

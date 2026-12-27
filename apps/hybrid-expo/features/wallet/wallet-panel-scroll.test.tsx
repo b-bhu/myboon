@@ -1496,3 +1496,36 @@ test("LP management preserves the asset anchor only for its originating session"
   assert.equal(l.scrollCalls.length,before);
   act(() => tree.unmount());
 });
+
+test("a protocol holding stays selected across repricing but retires on identity loss", () => {
+  const l = loadOverview();
+  const holding = { assetKey: "solana:spl:mint-a", kind: "spl", mint: "mint-a",
+    symbol: "AAA", quantityRaw: "1234", decimals: 3, valueUsd: "1.23" };
+  const render = (extra: RenderProps = {}) => React.createElement(
+    l.Overview, overviewProps(1, { chainAddress: () => "wallet-a", ...extra }),
+  );
+  let tree!: ReactTestRenderer;
+  l.holdingsState.data.items = [holding];
+  act(() => { tree = create(render()); });
+  const visible = () => tree.root.findByType(l.ActionTrayHost).props.visible;
+  const update = (extra: RenderProps = {}) => act(() => tree.update(render(extra)));
+  for (const invalidate of [
+    () => update({ walletSessionKey: "other" }),
+    () => update({ chainAddress: () => "wallet-b" }),
+    () => update({ chainAddress: () => null }),
+    () => { l.holdingsState.data.items = []; update(); },
+    () => { l.holdingsState.data.items = [{ ...holding, decimals: 6 }]; update(); },
+  ]) {
+    act(() => { (l.holdingsRenders.at(-1)!.onToken as (item: object) => void)(holding); });
+    assert.equal(visible(), true);
+    l.holdingsState.data.items = [{ ...holding, valueUsd: "1.25" }];
+    update();
+    assert.equal(visible(), true);
+    invalidate();
+    assert.equal(visible(), false);
+    l.holdingsState.data.items = [holding];
+    update();
+    assert.equal(visible(), false);
+  }
+  act(() => tree.unmount());
+});

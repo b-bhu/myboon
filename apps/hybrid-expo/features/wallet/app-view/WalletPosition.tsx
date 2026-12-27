@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
 import { SOL, USDC } from '@/features/swap/useSwapController';
@@ -12,6 +12,8 @@ type Props = {
   assetKey?: string;
   hidden?: boolean;
   holdings?: WalletHoldings | null;
+  displayValues?: ReadonlyMap<Holding, string | null>;
+  actionsLocked?: boolean;
   holdingsLoading?: boolean;
   holdingsError?: string | null;
   retry?: () => void;
@@ -30,7 +32,7 @@ export function WalletPosition(props: Props) {
 
 function Position({
   solana, mint, assetKey, hidden = false, holdings: suppliedHoldings, holdingsLoading,
-  holdingsError, retry, busy = false, style, onClose, onSwap, onMove, onSend, onReceive,
+  displayValues, actionsLocked, holdingsError, retry, busy = false, style, onClose, onSwap, onMove, onSend, onReceive,
 }: Props & { solana: string }) {
   const [selectedAssetKey, setSelectedAssetKey] = useState(assetKey);
   const read = useWalletRead<WalletHoldings>(
@@ -43,6 +45,21 @@ function Position({
     : { data, loading: holdingsLoading ?? false, error: holdingsError ?? undefined, retry: retry ?? (() => {}) };
   const matches = data?.items.filter((item) => item.mint === mint) ?? [];
   const holding = selectHolding(matches, mint, selectedAssetKey);
+
+  const locked = busy || !!actionsLocked;
+  // Retained presses from an earlier price, account or quantity snapshot
+  // cannot dispatch. Standalone details keep their existing behavior.
+  const current = useRef<object | null>(null);
+  const frame = {};
+  useLayoutEffect(() => {
+    current.current = frame;
+    return () => { current.current = null; };
+  });
+  function run(action: () => void) {
+    if (locked || (displayValues && current.current !== frame)) return;
+    if (displayValues) current.current = null;
+    action();
+  }
 
   if (data && !matches.length) return null;
   return (
@@ -67,13 +84,18 @@ function Position({
         <>
           <View style={s.row}>
             {onSwap && !(holding.kind === 'spl' && holding.mint === SOL.address) ? (
-              <Action label="Swap" onPress={() => onSwap(holding.mint)} disabled={busy} />
+              <Action label="Swap" onPress={() => run(() => onSwap(holding.mint))} disabled={locked} />
             ) : null}
-            {onMove ? <Action label="Move" onPress={() => onMove(holding)} disabled={busy} /> : null}
-            {holding.mint === USDC.address && onSend ? <Action label="Send" onPress={onSend} disabled={busy} /> : null}
-            {onReceive ? <Action label="Receive" onPress={onReceive} disabled={busy} /> : null}
+            {onMove ? <Action label="Move" onPress={() => run(() => onMove(holding))} disabled={locked} /> : null}
+            {holding.mint === USDC.address && onSend ? <Action label="Send" onPress={() => run(onSend)} disabled={locked} /> : null}
+            {onReceive ? <Action label="Receive" onPress={() => run(onReceive)} disabled={locked} /> : null}
           </View>
-          <TokenDetail key={`${solana}:${holding.assetKey}`} item={holding} solana={solana} hidden={hidden} />
+          <TokenDetail
+            key={[solana, holding.assetKey].join(':')}
+            item={displayValues ? { ...holding, valueUsd: displayValues.get(holding) ?? null } : holding}
+            solana={solana}
+            hidden={hidden}
+          />
         </>
       ) : null}
     </View>

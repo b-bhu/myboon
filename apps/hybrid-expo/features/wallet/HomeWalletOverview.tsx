@@ -1,5 +1,5 @@
 import { useReportWalletBusy } from "./wallet-visibility";
-import { memo, useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import {
   BackHandler,
   Keyboard,
@@ -443,12 +443,18 @@ export function HomeWalletOverview({
     [tradeBusy],
   );
 
+  const holdingKey = useCallback(
+    (item: Holding) => JSON.stringify([
+      walletId, walletSessionKey, summaryEvm, item.assetKey, item.kind, item.mint, item.decimals,
+    ]),
+    [walletId, walletSessionKey, summaryEvm],
+  );
   const openHolding = useCallback(
     (item: Holding) => {
       if (tradeBusy) return;
-      setSelectedHoldingKey(item.assetKey);
+      setSelectedHoldingKey(holdingKey(item));
     },
-    [tradeBusy],
+    [tradeBusy, holdingKey],
   );
   const openSpotMint = useCallback(
     (mint: string) => {
@@ -489,8 +495,13 @@ export function HomeWalletOverview({
     },
     [tradeBusy, setMode],
   );
-  const selectedHolding =
-    holdingsRead.data?.items.find((item) => item.assetKey === selectedHoldingKey) ?? null;
+  const selectedRows = selectedHoldingKey && solanaAddress
+    ? holdingsRead.data?.items.filter((item) => holdingKey(item) === selectedHoldingKey)
+    : undefined;
+  const selectedHolding = selectedRows?.length === 1 ? selectedRows[0] : null;
+  useLayoutEffect(() => {
+    if (selectedHoldingKey && !selectedHolding) setSelectedHoldingKey(null);
+  }, [selectedHoldingKey, selectedHolding]);
   const tokenDetailOpen =
     selectedHolding !== null || (appView.selectedApp === "spot" && selectedSpotMint !== null);
 
@@ -878,6 +889,8 @@ export function HomeWalletOverview({
             solana={solanaAddress}
             mint={selectedHolding.mint}
             assetKey={selectedHolding.assetKey}
+            displayValues={holdingsPanel.spotValues}
+            actionsLocked={holdingsPanel.spotLocked}
             holdings={holdingsRead.data ?? null}
             holdingsLoading={holdingsRead.loading}
             holdingsError={holdingsRead.error ?? null}
