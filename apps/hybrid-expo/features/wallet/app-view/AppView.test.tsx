@@ -25,7 +25,10 @@ function compile(file: string) {
 const appView = compile('./AppView.tsx');
 const exit = compile('./PacificaExit.tsx');
 
-function fixture(read: (name: keyof typeof data) => Promise<unknown> = async name => data[name]) {
+function fixture(
+  read: (name: keyof typeof data) => Promise<unknown> = async name => data[name],
+  request: (kind: string) => Promise<unknown> = sign,
+) {
   const reads: string[] = [];
   const bodies: string[] = [];
   const focus: unknown[] = [];
@@ -51,7 +54,9 @@ function fixture(read: (name: keyof typeof data) => Promise<unknown> = async nam
     '@/features/wallet/useWalletSummary': { useWalletSummary: reader },
     '@/theme': { semantic: { text: {} }, tokens: { colors: {} } },
     '@/hooks/useWallet': { useWallet: () => ({ connected: true, address: owner, signMessage: sign }) },
-    '@/features/perps/perps.signed-api': { cancelOrder: sign, cancelStopOrder: sign, closePosition: sign },
+    '@/features/perps/perps.signed-api': {
+      cancelOrder: () => request('Cancel'), cancelStopOrder: sign, closePosition: () => request('Close'),
+    },
     '@/features/perps/perps.public-api': {
       pacificGet: (path: string) => {
         const name = path.slice(1).split('?')[0] as keyof typeof data;
@@ -108,6 +113,12 @@ function fixture(read: (name: keyof typeof data) => Promise<unknown> = async nam
   };
   return {
     render, snapshot, expectPrivate, reads, bodies, focus,
+    action: (prefix: string) => {
+      const button = tree.root.findAllByProps({ accessibilityRole: 'button' })
+        .find(node => node.children.some(child => typeof child !== 'string' && child.children.join('').startsWith(prefix)));
+      assert.ok(button, prefix);
+      return button.props;
+    },
     spotMask: () => tree.root.findAll(node => ['Spot', 'Detail'].includes(String(node.type))).map(node => node.props.hidden),
     reveal: () => tree.root.findByProps({ accessibilityLabel: 'Show balances' }).props.onPress(),
     close: () => act(() => tree.unmount()),
@@ -154,6 +165,68 @@ test('a late Pacifica response cannot undo masking on success or failure', async
     assert.match(l.snapshot(), fail ? /Unavailable/ : /73\.1284/);
     l.close();
   }
+});
+
+test('masked Pacifica exits keep pending close and cancel locked until settlement and request fresh reads', async () => {
+  for (const kind of ['Cancel', 'Close']) {
+    const calls: string[] = [];
+    let finish!: () => void;
+    const waiting = new Promise<void>(resolve => { finish = resolve; });
+    const l = fixture(undefined, async action => {
+      calls.push(action);
+      await waiting;
+      if (kind === 'Close') throw Error('offline');
+    });
+    await l.render('pacifica', false);
+    act(l.action(kind).onPress);
+    const confirm = l.action('Confirm and sign').onPress;
+    act(() => { confirm(); confirm(); });
+    assert.deepEqual(calls, [kind]);
+    const before = l.reads.length;
+    await l.render('pacifica', true);
+    l.expectPrivate();
+    assert.equal(l.reads.length, before);
+    await l.reveal();
+    for (const action of ['Close', 'Cancel', 'Withdraw', 'Refresh']) assert.equal(l.action(action).disabled, true, action);
+    assert.match(l.snapshot(), /Checking request/);
+    act(l.action(kind).onPress);
+    assert.doesNotMatch(l.snapshot(), /Confirm and sign/);
+    act(confirm);
+    assert.deepEqual(calls, [kind]);
+    if (kind === 'Close') await l.render('pacifica', true);
+    const pendingReads = l.reads.length;
+    await act(async () => { finish(); });
+    if (kind === 'Close') {
+      l.expectPrivate();
+      assert.equal(l.reads.length, pendingReads);
+      await l.reveal();
+    }
+    assert.ok(l.reads.length > pendingReads);
+    assert.match(l.snapshot(), kind === 'Close' ? /Could not confirm/ : /Request submitted/);
+    assert.equal(l.action(kind).disabled, false);
+    act(confirm);
+    assert.deepEqual(calls, [kind]);
+    l.close();
+  }
+});
+
+test('masking Pacifica retires unconfirmed reviews and their retained actions', async () => {
+  const calls: string[] = [];
+  const l = fixture(undefined, async kind => calls.push(kind));
+  await l.render('pacifica', false);
+  act(l.action('Cancel').onPress);
+  const confirm = l.action('Confirm and sign').onPress;
+  await l.render('pacifica', true);
+  await act(async () => { confirm(); });
+  l.expectPrivate();
+  await l.reveal();
+  assert.doesNotMatch(l.snapshot(), /Confirm and sign/);
+  await act(async () => { confirm(); });
+  act(l.action('Close').onPress);
+  const cancelled = l.action('Confirm and sign').onPress;
+  await act(async () => { l.action('Go back').onPress(); cancelled(); });
+  assert.deepEqual(calls, []);
+  l.close();
 });
 
 test('private venue bodies stay unmounted and Spot keeps its own masking', async () => {

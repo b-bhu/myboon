@@ -1,4 +1,4 @@
-import { PacificaExit } from './PacificaExit';
+import { PacificaExit, usePacificaExitRequest } from './PacificaExit';
 /**
  * Wallet app view shell (issue #771, design wallet.html "App view").
  *
@@ -159,6 +159,7 @@ export const AppView = memo(function AppView({
   // Spot masks individual values. Other venue bodies contain private actions,
   // so keep both their readers and their entire native trees out of view.
   const masked = hidden && app !== 'spot';
+  const pacificaRequest = usePacificaExitRequest(solana);
   const heading = useRef<View>(null);
   const maskedApp = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -304,7 +305,7 @@ export const AppView = memo(function AppView({
           {solana && <RecentPositions key={solana} wallet={solana} />}
         </ScrollView>
       ) : app === 'pacifica' ? (
-        <PacificaExit key={solana} owner={solana} onOpenMove={onOpenMove} />
+        <PacificaExit key={solana} owner={solana} onOpenMove={onOpenMove} request={pacificaRequest} />
       ) : isPhoenix ? (
         <ScrollView
           style={styles.meteoraScroll}
