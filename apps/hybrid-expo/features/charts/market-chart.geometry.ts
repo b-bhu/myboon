@@ -276,13 +276,14 @@ export function buildLinePath(
 export function buildVolumePaths(
   candles: readonly MarketCandle[],
   geometry: MarketChartGeometry,
+  rounded = false,
 ): MarketChartPaths {
   if (geometry.maximumVolume <= 0 || geometry.volumeBottom <= geometry.volumeTop) {
     return { positive: '', negative: '' };
   }
   let positive = '';
   let negative = '';
-  const barWidth = Math.max(1, Math.min(geometry.candleWidth, 8));
+  const barWidth = Math.max(1, rounded ? geometry.candleWidth : Math.min(geometry.candleWidth, 8));
   for (
     let index = geometry.visibleStartIndex;
     index <= geometry.visibleEndIndex;
@@ -297,12 +298,15 @@ export function buildVolumePaths(
       (candle.volume / geometry.maximumVolume)
       * (geometry.volumeBottom - geometry.volumeTop),
     );
-    const path = [
-      `M${round(x - barWidth / 2)},${round(geometry.volumeBottom)}`,
-      `V${round(geometry.volumeBottom - height)}`,
-      `H${round(x + barWidth / 2)}`,
-      `V${round(geometry.volumeBottom)}Z`,
-    ].join('');
+    const left = x - barWidth / 2;
+    const right = x + barWidth / 2;
+    const top = geometry.volumeBottom - height;
+    const radius = rounded ? Math.min(2, height, barWidth / 2) : 0;
+    const cap = radius ? [
+      `V${round(top + radius)}Q${round(left)},${round(top)} ${round(left + radius)},${round(top)}`,
+      `H${round(right - radius)}Q${round(right)},${round(top)} ${round(right)},${round(top + radius)}`,
+    ].join('') : `V${round(top)}H${round(right)}`;
+    const path = `M${round(left)},${round(geometry.volumeBottom)}${cap}V${round(geometry.volumeBottom)}Z`;
     if (candle.close >= candle.open) positive += path;
     else negative += path;
   }

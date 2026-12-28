@@ -29,3 +29,6 @@ export type {
   MarketChartStatus,
   MarketChartViewport,
 } from '@/features/charts/market-chart.types';
+export { PriceChartPlot, PriceChartPanel, type PriceChartProps, type PriceControls } from './price-chart';
+export { priceGeometry, type PriceRange } from './price-chart.geometry';
+export type { MarketCandleValidationIssue, NormalizedMarketCandles } from './market-chart.normalization';
