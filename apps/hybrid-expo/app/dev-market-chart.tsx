@@ -1,9 +1,9 @@
 import { Redirect, Stack } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { PriceChartPanel, type MarketCandle, type MarketChartStatus } from '@/features/charts';
+import { PriceChartPanel, type MarketCandle, type MarketChartSelection, type MarketChartStatus } from '@/features/charts';
 import { tokens } from '@/theme/tokens';
 
 const { colors } = tokens;
@@ -34,7 +34,37 @@ export default function DevMarketChartRoute() {
   return <Preview />;
 }
 
+const emptySelection = { candle: null, candleIndex: null };
+const formatPrice = (value: number) => '$' + value.toFixed(2);
+const formatVolume = (value: number) => value.toFixed(2);
+const formatTime = (time: number) => new Date(time).toISOString().slice(11, 16);
+const formatInspectionTime = (time: number) =>
+  new Date(time).toLocaleString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) + ' ' + formatTime(time) + ' UTC';
+
+function Readout({ candle, live }: { candle: MarketCandle | null; live: number | null }) {
+  const { width, fontScale } = useWindowDimensions();
+  const columns = Math.max(1, Math.min(5, Math.floor((width - 24) / (70 * fontScale))));
+  const row = Math.ceil((tokens.fontSize.sm + tokens.fontSize.md) * 1.5 * fontScale) + 2 * tokens.spacing.xs;
+  const fields = candle ? [
+    ['Open', formatPrice(candle.open)], ['High', formatPrice(candle.high)],
+    ['Low', formatPrice(candle.low)], ['Close', formatPrice(candle.close)],
+    ...(candle.volume == null ? [] : [['Volume', formatVolume(candle.volume)]]),
+  ] : [['Live quote', live === null ? 'Unavailable' : formatPrice(live)]];
+  return (
+    <View testID="price-readout" style={{ backgroundColor: colors.walletCore, height: row * Math.ceil(5 / columns),
+      flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-start' }}>
+      {fields.map(([label, value]) => (
+        <View key={label} style={{ width: candle ? `${100 / columns}%` : '100%', height: row, gap: tokens.spacing.xs }}>
+          <Text style={{ fontSize: tokens.fontSize.sm, color: colors.textDim }}>{label}</Text>
+          <Text style={{ fontSize: tokens.fontSize.md, color: !candle && live === null ? colors.textDim : colors.bone }}>{value}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function Preview() {
+  const [selection, setSelection] = useState<MarketChartSelection>(emptySelection);
   const [candles] = useState(fixture);
   const [scenario, setScenario] = useState<keyof typeof scenarios>('Ready');
   const [quote, setQuote] = useState(true);
@@ -42,11 +72,13 @@ function Preview() {
   const [compact, setCompact] = useState(false);
   const [retries, setRetries] = useState(0);
   const retained = scenario === 'Ready' || scenario === 'Retained';
+  const live = quote ? 147.12 : null;
   return (
     <SafeAreaView style={styles.page}>
       <Stack.Screen options={{ headerShown: false }} />
       <ScrollView contentContainerStyle={styles.content}>
         <Text accessibilityRole="header" style={styles.heading}>Market chart · Simulated</Text>
+        <Readout candle={retained ? selection.candle : null} live={live} />
         <View style={{ marginHorizontal: compact ? 26 : 0 }}>
           <PriceChartPanel
             key={historyRun}
@@ -56,9 +88,12 @@ function Preview() {
             series={{ kind: 'candles', data: retained ? candles : [] }}
             mode="candles"
             height={compact ? 260 : 400}
-            liveQuote={quote ? 147.12 : null}
-            formatPrice={value => '$' + value.toFixed(2)}
-            formatTime={time => new Date(time).toISOString().slice(11, 16)}
+            liveQuote={live}
+            formatPrice={formatPrice}
+            formatTime={formatTime}
+            formatInspectionTime={formatInspectionTime}
+            formatVolume={formatVolume}
+            onSelectionChange={setSelection}
             accessibilityLabel="Simulated SOL price in dollars"
             status={scenarios[scenario]}
             onRetry={() => {
@@ -71,6 +106,7 @@ function Preview() {
           <Choice label={quote ? 'Remove quote' : 'Show quote'} press={() => setQuote(!quote)} />
           <Choice label={compact ? 'Expand' : 'Shrink'} press={() => setCompact(!compact)} />
           {retained && <Choice label="View history" press={() => {
+            setSelection(emptySelection);
             setQuote(false);
             setHistoryRun(run => run + 1);
           }} />}
@@ -78,7 +114,10 @@ function Preview() {
         <Text style={styles.note}>Offline fixtures · Retry calls {retries}</Text>
         <View style={styles.controls}>
           {(Object.keys(scenarios) as (keyof typeof scenarios)[]).map(name => (
-            <Choice key={name} label={name} selected={scenario === name} press={() => setScenario(name)} />
+            <Choice key={name} label={name} selected={scenario === name} press={() => {
+              if (name !== 'Ready' && name !== 'Retained') setSelection(emptySelection);
+              setScenario(name);
+            }} />
           ))}
         </View>
       </ScrollView>
