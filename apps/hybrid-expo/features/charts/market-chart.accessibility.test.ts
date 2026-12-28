@@ -1,3 +1,4 @@
+import { inspectionTime } from './price-chart.geometry';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildMarketChartAccessibilityValue } from '@/features/charts/market-chart.accessibility';
@@ -40,4 +41,11 @@ describe('buildMarketChartAccessibilityValue', () => {
       null,
     );
   });
+});
+
+it('MC1518-02 · Price preserves UTC date, zero and absent volume', () => {
+  const description = (day: number, volume?: number) => buildMarketChartAccessibilityValue(
+    { ...candle, timeMs: Date.UTC(2026, 11, day, 16), volume }, String, inspectionTime);
+  assert.equal(description(24, 0), 'Dec 24 16:00 UTC, open 100, high 112, low 96, close 108, volume 0');
+  assert.equal(description(25), 'Dec 25 16:00 UTC, open 100, high 112, low 96, close 108');
 });

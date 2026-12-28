@@ -39,6 +39,7 @@ export interface PriceWindow {
   readonly endTimeMs: number | null;
   readonly count: number;
   readonly centerTimeMs?: number;
+  readonly focalX?: number;
 }
 
 export function resolveWindow(data: readonly MarketCandle[], window: PriceWindow): IndexViewport {
@@ -49,15 +50,18 @@ export function resolveWindow(data: readonly MarketCandle[], window: PriceWindow
 export function priceGeometry(
   data: readonly MarketCandle[], requested: IndexViewport, width: number, height: number,
   axisWidth: number, font: number, quote?: number | null, centerTimeMs?: number,
+  scale = 1, focalX?: number,
 ) {
   const plotLeft = 4;
   const plotRight = width - axisWidth;
   const plotWidth = plotRight - plotLeft;
   const plotTop = font + 5;
-  const volumeBottom = height - font - 12;
+  const volumeBottom = height - Math.max(48, font + 20);
   const priceBottom = volumeBottom - font;
   const priceHeight = priceBottom - plotTop;
   const span = requested.end - requested.start;
+  if ((centerTimeMs !== undefined && !Number.isFinite(centerTimeMs))
+    || (focalX !== undefined && !Number.isFinite(focalX))) return null;
   if (![width, height, axisWidth, font, span, requested.start].every(Number.isFinite)
     || plotWidth <= 1 || priceHeight <= 1 || span <= 0 || !data.length
     || requested.start < 0 || requested.end > data.length) return null;
@@ -75,7 +79,7 @@ export function priceGeometry(
   // Slot centers are half a pitch from the edge. The full plot includes
   // the live allowance, even when historical candles occupy that space.
   const projectedStart = centerTimeMs === undefined ? requested.start
-    : clamp(indexForTime(centerTimeMs) + 0.5 - horizontalSpan / 2, 0, data.length - span);
+    : clamp(indexForTime(centerTimeMs) + 0.5 - (focalX === undefined ? horizontalSpan / 2 : (focalX - plotLeft) / pitch), 0, data.length - span);
   // Round-tripping epoch milliseconds can put an exact slot boundary a few
   // billionths below its index. Avoid including a phantom preceding candle.
   const nearest = Math.round(projectedStart);
@@ -95,14 +99,16 @@ export function priceGeometry(
     maximumVolume = Math.max(maximumVolume, row.volume ?? 0);
   }
   const pad = high === low ? Math.max(Math.abs(low) * 0.005, 1e-8) : (high - low) * 0.08;
-  const minimumPrice = low - pad;
-  const maximumPrice = high + pad;
+  const midpoint = low + (high - low) / 2;
+  const half = ((high - low) / 2 + pad) / clamp(scale, 0.25, 8);
+  const minimumPrice = midpoint - half;
+  const maximumPrice = midpoint + half;
   const range = maximumPrice - minimumPrice;
   if (!Number.isFinite(range) || range <= 0 || !Number.isFinite(horizontalSpan)) return null;
   const geometry: MarketChartGeometry = {
     width, height, plotLeft, plotRight, plotWidth, plotTop, priceBottom, priceHeight,
     volumeBottom, volumeTop: volumeBottom - (volumeBottom - plotTop) * 0.155,
-    timeAxisY: height - font / 2 - 5, horizontalSpan, rightPaddingWidth,
+    timeAxisY: (volumeBottom + height) / 2, horizontalSpan, rightPaddingWidth,
     viewport, visibleStartIndex, visibleEndIndex, minimumPrice, maximumPrice, maximumVolume,
     candleWidth: Math.max(1, pitch * 0.74),
   };
@@ -118,8 +124,48 @@ export function priceGeometry(
     return data[i].timeMs + (index - i) * (data[i + 1].timeMs - data[i].timeMs);
   }
   return {
-    geometry, live, xForTime, timeForX,
+    geometry, live, xForTime, timeForX, pitch,
+    // A historical anchor can project onto the last slot without following it.
+    atLiveEdge: centerTimeMs === undefined && requested.end === data.length,
+    nearest(x: number) {
+      const time = timeForX(clamp(x, plotLeft, plotRight));
+      const i = lowerBound(data, time);
+      if (i <= visibleStartIndex) return visibleStartIndex;
+      if (i > visibleEndIndex) return visibleEndIndex;
+      return time - data[i - 1].timeMs <= data[i].timeMs - time ? i - 1 : i;
+    },
     yForValue: (value: number) => yForPrice(geometry, value),
     valueForY: (y: number) => maximumPrice - (y - plotTop) / priceHeight * range,
   };
+}
+
+
+export type PriceProjection = NonNullable<ReturnType<typeof priceGeometry>>;
+
+export function inspectionTime(time: number) {
+  const date = new Date(time);
+  if (!Number.isFinite(date.getTime())) return String(time);
+  const month = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][date.getUTCMonth()];
+  return `${month} ${date.getUTCDate()} ${date.toISOString().slice(11, 16)} UTC`;
+}
+
+export function density(length: number, count: number) {
+  return Math.min(length, clamp(count, 8, 34));
+}
+
+export function panWindow(plot: PriceProjection, count: number, length: number, dx: number): PriceWindow {
+  const g = plot.geometry;
+  const start = clamp(g.viewport.start - dx / plot.pitch, 0, length - count);
+  if (start >= length - count) return { count, endTimeMs: null };
+  const center = plot.timeForX((g.plotLeft + g.plotRight) / 2 + (start - g.viewport.start) * plot.pitch);
+  return { count, centerTimeMs: center, endTimeMs: center };
+}
+
+/** Pin the sampled UTC time under a moving pointer until the real live edge clamps it. */
+export function focalWindow(plot: PriceProjection, length: number, count: number, time: number, x: number): PriceWindow {
+  const g = plot.geometry;
+  const slot = g.viewport.start + (plot.xForTime(time) - g.plotLeft) / plot.pitch;
+  const pitch = plot.pitch * (g.viewport.end - g.viewport.start) / count;
+  if (plot.atLiveEdge && slot - (x - g.plotLeft) / pitch >= length - count - 1e-7) return { count, endTimeMs: null };
+  return { count, endTimeMs: time, centerTimeMs: time, focalX: x };
 }
