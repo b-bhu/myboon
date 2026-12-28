@@ -1,7 +1,7 @@
 import { NotificationListener } from '@/features/feed/components/feed-notifications';
 import React from 'react';
-import { View } from 'react-native';
-import { Stack } from 'expo-router';
+import { Platform, View } from 'react-native';
+import { router, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -12,6 +12,15 @@ import { WalletSheetProvider } from '@/features/wallet/WalletSheetProvider';
 import { PolymarketWalletProvider } from '@/hooks/usePolymarketWallet';
 import { warmTokenIdentityCatalog } from '@/lib/token-identity';
 import 'react-native-reanimated';
+
+if (__DEV__ && Platform.OS !== 'web') {
+  const { registerDevMenuItems } = require('expo-dev-client') as typeof import('expo-dev-client');
+  void registerDevMenuItems([{
+    name: 'Open offline market chart',
+    callback: () => router.push('/dev-market-chart'),
+    shouldCollapse: true,
+  }]).catch(error => console.warn('Chart preview menu unavailable', error));
+}
 
 export default function RootLayout() {
   // Pull the whole token catalog once, up front. The app opens on the feed and
