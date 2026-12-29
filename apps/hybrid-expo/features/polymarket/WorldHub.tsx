@@ -12,7 +12,7 @@ import { BrowseRows, type BrowseRow } from './PolymarketBrowseShell';
 import { WorldMap } from './WorldMap';
 import { atlas } from './catalog/worldMap';
 
-type Props = Pick<FeedProps, 'session' | 'bottom' | 'remember'>;
+type Props = Pick<FeedProps, 'session' | 'bottom' | 'remember' | 'following'>;
 type Open = (id: string) => void;
 
 function context(story: WorldStory) {
@@ -139,6 +139,7 @@ export function WorldHub(props: Props) {
     <View style={s.block}>
       <Text accessibilityRole="header" style={s.title}>{schedule ? 'Next milestones in UTC'
         : map && !map.list && !selected ? 'Stories in view' : 'World stories'}</Text>
+      {props.following}
       {!!filters && <View style={s.row}>
         <Text style={[s.meta, s.flex]}>{filters}</Text><Control label="Clear filters" press={clear} />
       </View>}
