@@ -40,6 +40,7 @@ type Exclusion = DiscoveryDiagnostics['exclusions'][number]['reason'];
 // for the entire context window so excluded items cannot leak through a neighbor.
 function exclude(row: DiscoveryRow, reviewed: boolean): Exclusion | undefined {
   if (!nonempty(row.main_entity_id) || typeof row.story_legacy !== 'boolean' ||
+      (row.origin_signal_ids !== undefined && !Array.isArray(row.origin_signal_ids)) ||
       !nullableBoolean(row.story_override) || !nullableBoolean(row.story_automated) ||
       typeof row.story_revision !== 'string' || !/^[1-9]\d*$/.test(row.story_revision) ||
       typeof row.title !== 'string' || !(row.summary === null || typeof row.summary === 'string')) return 'invalid_row';
@@ -79,6 +80,7 @@ function publicEvidence(input: Input, cutoff: string, exclusions: DiscoveryDiagn
     evidence.push({
       itemId: row.id, mainEntityId: row.main_entity_id, storyRevision: row.story_revision,
       entityName: row.entity_name, entitySlug: row.entity_slug, signalId: nonempty(row.signal_id) ? row.signal_id : null,
+      originSignalIds: [...new Set((row.origin_signal_ids ?? []).filter(nonempty))].sort(compareIds),
       headline: row.title, summary: row.summary, occurredAt: occurredAt!, createdAt: createdAt!,
       market: observation ? { observation } : { missing: 'no_observation_at_cutoff' },
     });

@@ -13,6 +13,7 @@ export interface DiscoveryRow {
   story_override: boolean | null;
   story_revision: string;
   signal_id: string | null;
+  origin_signal_ids?: string[];
   title: string;
   summary: string | null;
   occurred_at: string | null;
@@ -70,7 +71,10 @@ export async function readDiscoverySnapshot(pool: pg.Pool): Promise<DiscoverySna
       const page = await client.query<DiscoveryRow>(`
         select i.id, i.main_entity_id, e.name as entity_name, e.slug as entity_slug, e.status as entity_status,
           i.status, i.merged_into_id, i.story_legacy, i.story_automated, i.story_override, i.story_revision::text,
-          i.signal_id, i.title, i.summary, ${timestamp('i.occurred_at')} as occurred_at,
+          i.signal_id, array(select s.signal_id from atlas.item_signals s
+            where s.item_id = i.id and s.role = 'origin' and s.created_at < $1::timestamptz
+            order by s.signal_id) as origin_signal_ids,
+          i.title, i.summary, ${timestamp('i.occurred_at')} as occurred_at,
           ${timestamp('i.created_at')} as created_at
         ${windowSql} and ($2::uuid is null or i.id > $2) order by i.id limit $3`,
         [cutoff, rows.at(-1)?.id ?? null, PAGE_SIZE]);
