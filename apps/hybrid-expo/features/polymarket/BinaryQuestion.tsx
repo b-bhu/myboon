@@ -2,6 +2,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import { useAccessDraft } from './AccessDraftSheet';
 import { SaveButton } from './WatchSave';
+import { MarketRules, TicketRules, useRuleEvidence } from './MarketRules';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -25,7 +26,7 @@ type Props = {
   retry: () => void;
   attempt: number;
   row?: { label: string; selected: boolean; onInspect: () => void;
-    onPreview?: (target: PolymarketInspectionTarget) => void; onReconnect?: () => void };
+    onPreview?: (target: PolymarketInspectionTarget, price: number) => void; onReconnect?: () => void };
 };
 
 function percent(value: number) {
@@ -42,7 +43,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
   const [interval, setInterval] = useState<'5m' | '1h' | '1d'>('1h');
   const [expanded, setExpanded] = useState(false);
   const [broken, setBroken] = useState<string | null>();
-  const [draft, setDraft] = useState<PolymarketInspectionTarget | null>(null);
+  const [draft, setDraft] = useState<(PolymarketInspectionTarget & { expectedPrice: number }) | null>(null);
   const [amount, setAmount] = useState('0');
   const buttons = useRef<Record<string, View | null>>({});
   const [, refreshClock] = useState(0);
@@ -58,7 +59,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
 
   const ids = detail.outcomes.flatMap(o => o.target ? [o.target.assetId] : []);
   const stream = usePolymarketMarketStream(ids, {
-    conditionId: conditionId ?? undefined,
+    conditionId: conditionId ?? undefined, refreshKey: attempt,
     enabled: read === 'ready' && !detail.resolved && !detail.closed && (deadline == null || deadline > now),
   });
   const interrupted = useRef(false);
@@ -70,13 +71,16 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
       onReconnect?.();
     }
   }, [stream.status, onReconnect]);
-  const { status, verified, outcomes } = binarySelection(detail, stream, now);
+  const evidence = useRuleEvidence(detail.rules, expanded && (!row || row.selected));
+  const { status: bookStatus, verified, outcomes } = binarySelection(detail, stream, now);
+  const status = evidence.status === 'Open' ? bookStatus : evidence.status;
+  const rulesLabel = row ? 'Market rules' : 'How this settles';
   const inspected = outcomes.find(o => o.side === side)!;
   const expandedRow = !row || row.selected;
   const id = expandedRow ? inspected.target?.assetId : null;
   const history = useSelectionHistory(id ? [id] : [], interval, inspected.book ? stream.prices : {}, attempt);
   const points = history.lines[0] ?? [];
-  const picked = draft && read === 'ready' && outcomes.find(o => o.target?.assetId === draft.assetId &&
+  const picked = draft && read === 'ready' && evidence.allow(now) && outcomes.find(o => o.target?.assetId === draft.assetId &&
     o.target.conditionId === draft.conditionId && o.target.version === draft.version && o.side === draft.side && o.price != null);
   const quote = picked && buildExecutableBuyQuote(picked.book, Number(amount));
   const close = useCallback(() => {
@@ -182,8 +186,9 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
             ))}
           </View>
         </>
-      ) : inspected.book ? <OrderbookView book={inspected.book} loading={false} />
-        : <Text style={styles.meta}>No book to display for {inspected.label}.</Text>}
+      ) : <OrderbookView book={inspected.book} selected={inspected.target ?? undefined}
+        loading={read === 'loading' || stream.status === 'connecting'} failed={read === 'failed'}
+        stale={stream.status === 'degraded'} retry={retry} />}
 
       {!!issue && <Text accessibilityLiveRegion="polite" style={styles.meta}>{issue}</Text>}
       {read !== 'loading' && (issue || history.failed || status !== 'Open' ||
@@ -193,9 +198,13 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
         </Pressable>
       )}
       </>}
+      {evidence.read === 'failed' && !expanded && <Pressable accessibilityRole="button" style={styles.link}
+        accessibilityLabel="Retry resolution" onPress={evidence.retry}>
+        <Text style={styles.status}>Couldn’t verify resolution. Retry</Text>
+      </Pressable>}
       {status === 'Open' && <View style={styles.row}>
         {outcomes.map((o, i) => {
-          const eligible = read === 'ready' && o.price != null && !!o.target;
+          const eligible = read === 'ready' && evidence.allow(now) && o.price != null && !!o.target;
           const price = eligible ? percent(o.price!) + '¢' : 'Unavailable';
           const label = 'Buy ' + o.label;
           return (
@@ -204,15 +213,16 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
               accessibilityState={{ disabled: !eligible }} disabled={!eligible}
               ref={node => { if (o.target) buttons.current[o.target.assetId] = node; }}
               onPress={() => {
-                if (!eligible || !o.target || (deadline != null && Date.now() >= deadline)) return;
+                if (!eligible || !o.target || !evidence.allow(Date.now()) || (deadline != null && Date.now() >= deadline)) return;
                 if (row?.onPreview) {
-                  row.onPreview(o.target);
+                  row.onPreview(o.target, o.price!);
                   return;
                 }
                 if (openDraft) {
                   const button = buttons.current[o.target.assetId];
                   openDraft({
                     target: o.target, side: i === 0 ? 'yes' : 'no', label: o.label,
+                    rules: detail.rules,
                     price: o.price, question: detail.question, cutoff: deadline,
                     onDismiss: () => requestAnimationFrame(() => {
                       const handle = findNodeHandle(button);
@@ -222,7 +232,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
                   return;
                 }
                 setAmount('0');
-                setDraft(o.target);
+                setDraft({ ...o.target, expectedPrice: o.price! });
               }}
               style={[styles.tab, styles.buy, eligible && (i === 0 ? styles.yes : styles.no)]}>
               <Text style={[styles.label, eligible && styles.dark]}>{label}</Text>
@@ -231,19 +241,16 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
           );
         })}
       </View>}
-      {expandedRow && <Pressable accessibilityRole="button" accessibilityLabel="How this settles"
+      {expandedRow && <Pressable accessibilityRole="button" accessibilityLabel={rulesLabel}
         accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={[styles.row, styles.link]}>
-        <Text style={[styles.label, styles.flex]}>How this settles</Text>
+        <Text style={[styles.label, styles.flex]}>{rulesLabel}</Text>
         <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={22} color={semantic.text.dim} />
       </Pressable>}
-      {expandedRow && expanded && (
-        <>
-          <Text selectable style={styles.terms}>{detail.terms || 'Rules unavailable.'}</Text>
-          <Text selectable style={styles.meta}>{detail.source ? 'Resolution source ' + detail.source : 'Resolution source unavailable.'}</Text>
-        </>
-      )}
+      {expandedRow && expanded && <MarketRules evidence={evidence} stale={read !== 'ready'} />}
       {picked && quote && (
         <OrderComposerSheet visible side={picked === outcomes[0] ? 'yes' : 'no'} pickLabel={picked.label}
+          rules={<TicketRules rules={detail.rules} />}
+          selectedDepth={{ assetId: draft.assetId, conditionId: draft.conditionId, expectedPrice: draft.expectedPrice, book: picked.book }}
           question={detail.question} currentPrice={picked.price} amount={amount} onAmountChange={setAmount}
           executableAvgPrice={quote.executable ? quote.averagePrice : null} minimumOrderSize={picked.book?.minOrderSize}
           availableCash={null} guardrail={preview} onClose={close} onConfirm={() => {}} />
@@ -274,7 +281,6 @@ const styles = StyleSheet.create({
   active: { backgroundColor: tokens.colors.primary },
   bucket: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: tokens.radius.md },
   link: { minHeight: 44, justifyContent: 'center' },
-  terms: { color: semantic.text.primary, fontSize: tokens.fontSize.md, lineHeight: tokens.lineHeight.body },
   buy: { backgroundColor: semantic.background.surface, minHeight: 56 },
   yes: { backgroundColor: semantic.sentiment.positive },
   no: { backgroundColor: semantic.sentiment.negative },

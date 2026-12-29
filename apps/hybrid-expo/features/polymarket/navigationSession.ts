@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react';
+import type { WorldView } from './catalog/worldStories';
 
 export function isPolymarketPreviewEnabled(): boolean {
   return process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW === '1';
@@ -11,6 +12,8 @@ export interface BrowseState {
   league: string | null;
   sportsQuery?: string;
   leagueCount?: number;
+  politicsCalendar?: boolean;
+  world?: WorldView;
   competitionKickoff?: number;
   localDate: string | null;
   segment: string | null;
@@ -103,7 +106,15 @@ export function useNavigationSession(walletKey: string | null | undefined) {
   const back = useCallback(() => {
     if (walletKey === undefined || walletKey !== session.wallet) return false;
     const current = session.pages.Sports;
-    if (session.destination === 'Sports' && current?.segment && !current.league) {
+    const world = session.pages.World?.world;
+    const story = world?.trail?.at(-1);
+    if (session.destination === 'World' && story) {
+      update({ world: { ...world, trail: world?.trail?.slice(0, -1) }, ...story.origin }, 'World');
+    } else if (session.destination === 'World' && world?.tab && world.tab !== 'Overview') {
+      update({ world: { ...world, tab: 'Overview' }, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'World');
+    } else if (session.destination === 'Politics' && session.pages.Politics?.politicsCalendar) {
+      update({ politicsCalendar: false, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Politics');
+    } else if (session.destination === 'Sports' && current?.segment && !current.league) {
       update({ segment: null, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Sports');
     } else if (session.destination === 'Sports' && !current?.league && current?.filters.length) {
       update({ filters: [], scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Sports');

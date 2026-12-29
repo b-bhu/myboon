@@ -33,6 +33,14 @@ export function navigationFixture() {
     './WatchSave': { WatchSaveScope: ({ children }: { children: React.ReactNode }) => children, SaveButton: () => null },
     './Watchlist': { Watchlist: () => null },
     './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
+    './MarketRules': {
+      useRuleEvidence: (rules: { final: boolean }) => ({
+        rules, status: rules.final ? 'Resolved' : 'Open', read: 'ready', allow: () => !rules.final,
+      }),
+      MarketRules: ({ evidence }: { evidence: { rules: { terms?: string } } }) =>
+        React.createElement('Text', null, evidence.rules.terms),
+      TicketRules: 'TicketRules',
+    },
     './FixedRoundDetail': { FixedRoundDetail: 'FixedRoundDetail' },
     '@/features/polymarket/AccessDraftSheet': { useAccessDraft: () => null },
     'react-native': {

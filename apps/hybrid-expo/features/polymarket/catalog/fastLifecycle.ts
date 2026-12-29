@@ -4,6 +4,7 @@ import { getBestAsk, getBestBid } from '../orderbookQuote';
 import { client } from './client';
 import { binance, fetchRoundPage, verifiedWindow } from './crypto';
 import { assetId, type Match } from './model';
+import { contractRules } from './marketRules';
 import { fastPairs, roundState, type RoundWindow } from './rounds';
 import type { MarketState } from './stream';
 
@@ -39,7 +40,7 @@ export function fixedRound(event: Match) {
     row, series, symbol, comparable, source, upFirst, marketId: market.id, version: market.version,
     restricted: event.state.restricted === true,
     question: market.question || event.title || row.link.roundSlug,
-    rules: market.description || event.description,
+    rules: market.description || event.description, evidence: contractRules(market, event),
     target: positive(event.metadata?.priceToBeat),
     final: row.result ? positive(event.metadata?.finalPrice) : null,
   };
