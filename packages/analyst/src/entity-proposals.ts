@@ -77,8 +77,10 @@ function consequentialReport(s: SignalMetadata, subject: string, origin: string 
     || (host === 'cftc.gov' && /^\/pressroom\/pressreleases\/.+/.test(path))) {
     const regulator = sec ? 'sec' : 'cftc';
     const target = text.replace(/^(?:sec|cftc) (?:charges|fines|sanctions|files charges against) /, '');
+    // Punctuation can belong to the name (e.g. North Wing.US). Require the end
+    // of the assertion or an explicit connector immediately after the full name.
     if (text.startsWith(regulator + ' ') && target !== text && target.startsWith(name) &&
-      /^(?:$|[,.!]| (?:with|for|over|and|in) )/.test(target.slice(name.length))) {
+      /^(?:[.!]?$|,? (?:with|for|over|and|in) )/.test(target.slice(name.length))) {
       return 'formal_regulatory_action';
     }
   }

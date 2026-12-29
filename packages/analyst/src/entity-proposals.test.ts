@@ -51,6 +51,20 @@ describe('#1688 primary miss evidence', () => {
       raw_ids: { outlet: 'SEC' }, text: 'SEC charges North Wing with fraud' }).exception_category).toBe('formal_regulatory_action');
   });
 
+  it('only fast-tracks the exact regulatory target, including a dotted regional business', () => {
+    const action = (text: string, name: string) => proposalEvidence(report({
+      text, link: 'https://www.sec.gov/enforcement-litigation/abc', raw_ids: { outlet: 'SEC' },
+    }), name, trusted).exception_category;
+    for (const region of ['North Wing.US', 'North Wing.UK', 'North Wing-US', 'North Wing, US']) {
+      const text = 'SEC charges ' + region + ' with fraud';
+      expect(action(text, 'North Wing')).toBeNull();
+      expect(action(text, region)).toBe('formal_regulatory_action');
+    }
+    expect(action('SEC charges North Wing.', 'North Wing')).toBe('formal_regulatory_action');
+    expect(action('SEC charges North Wing.US.', 'North Wing')).toBeNull();
+    expect(action('SEC charges North Wing.US.', 'North Wing.US')).toBe('formal_regulatory_action');
+  });
+
   it('does not fast-track predictions, rumors, indirect mentions or unverifiable citations', () => {
     for (const overrides of [
       { text: 'North Wing confirms a major exploit at a rival' },
