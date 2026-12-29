@@ -1,3 +1,5 @@
+import { agenda } from './calendar';
+import { defaults } from './marketFinder';
 import { client } from './client';
 import type { CivicEvent } from './civic';
 import type { SearchLine } from './universalSearch';
@@ -19,6 +21,17 @@ export function politicalScope(row: CivicEvent, topic: Topic, country?: string) 
   if (topic === 'Global politics') return row.countries.some(c => c.code !== 'US') ||
     ['world', 'geopolitics', 'global-politics'].some(tag => row.tags.has(tag));
   return categories[topic].some(tag => row.tags.has(tag));
+}
+
+export function politicsAgenda(rows: CivicEvent[], now: number) {
+  const origins = new Map(rows.flatMap(row => row.group.lines.map(line => [line.id, row] as const)));
+  const blocks = agenda(rows.map(row => row.group), {
+    text: '', scope: 'Politics', milestone: 'close', finder: { ...defaults(), sort: 'soon' },
+  }, now);
+  return blocks.map(block => {
+    const row = origins.get(block.lines[0].id)!;
+    return { ...row, group: { ...row.group, id: block.id, lines: block.lines } };
+  });
 }
 
 type Choice = SearchLine['choices'][number];
@@ -57,5 +70,6 @@ export async function movesFor(input: Candidate[], now: number, signal: AbortSig
   }));
   const moves = result.flatMap(row => row.status === 'fulfilled' && row.value ? [row.value] : []);
   moves.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
-  return { moves, failed: result.some(row => row.status === 'rejected') };
+  const missing = input.filter((_, index) => result[index].status === 'rejected');
+  return { moves, failed: missing.length > 0, missing };
 }

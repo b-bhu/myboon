@@ -31,7 +31,6 @@ export function useCivicFeed(tag: string) {
     const ctrl = new AbortController();
     request.current = ctrl;
     setLoading(true);
-    setFailure(undefined);
     try {
       const next = await civicPage(tag, cursor, ctrl.signal);
       if (ctrl.signal.aborted) return;
@@ -40,6 +39,7 @@ export function useCivicFeed(tag: string) {
         setObserved(Date.now());
       } else cursors.current.add(cursor);
       if (next.cursor && cursors.current.has(next.cursor)) throw Error('Repeated page');
+      setFailure(undefined);
       setPage(prev => {
         const byId = new Map<string, Match>();
         for (const event of [...(cursor && prev ? prev.items : []), ...next.items]) byId.set(event.id, event);
@@ -60,7 +60,7 @@ export function useCivicFeed(tag: string) {
   useFocusedAppStateInterval(() => setNow(Date.now()), 15_000, { runImmediately: true });
   const events = useMemo(() => page ? civicEvents(page.items, now) : [], [page, now]);
   return {
-    events, page, loading, failure, observed, stale: !!failure || now - observed > 90_000,
+    events, page, now, loading, failure, observed, stale: !!failure || now - observed > 90_000,
     refresh: () => void load(), more: () => void load(page?.cursor),
     retry: () => void load(failure === 'more' ? page?.cursor : undefined),
   };

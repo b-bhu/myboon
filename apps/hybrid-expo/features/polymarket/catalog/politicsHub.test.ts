@@ -65,6 +65,7 @@ test('signed moves compare only the named side of the same asset against a bound
   const result = await politics.movesFor(inputs, now, new AbortController().signal, sdk);
   assert.deepEqual(assets, ['1112', '1212', '1312']);
   assert.equal(result.failed, true);
+  assert.deepEqual(result.missing, [inputs[2]]);
   assert.deepEqual(result.moves.map(m => [m.choice.label, m.delta]), [['No', -14], ['No', 3]]);
   assert.equal(politics.movement(inputs[0], now, []), null);
   assert.equal(politics.movement(inputs[0], now, [{ timestamp: day - 2_000_000, price: '0' }]), null);
@@ -76,7 +77,7 @@ test('mounted country and topic survive pagination error, exact No, retry, empty
   const f = navigationFixture();
   const items = await sample();
   let href: unknown;
-  let calendar = 0;
+  let finishRetry!: () => void;
   let requests = 0;
   f.router.push = route => { href = route; };
   const models = { ...civic, civicPage: async (tag: string, cursor?: string) => {
@@ -84,6 +85,7 @@ test('mounted country and topic survive pagination error, exact No, retry, empty
     assert.equal(tag, 'politics');
     if (!cursor) return { items: items.slice(0, 2), cursor: 'next' };
     if (requests === 2) throw Error('unreachable');
+    await new Promise<void>(resolve => { finishRetry = resolve; });
     return { items: items.slice(1) };
   } };
   const common = { './polymarket.navigation': nav, './catalog/civic': models };
@@ -102,7 +104,7 @@ test('mounted country and topic survive pagination error, exact No, retry, empty
     const [state, setState] = React.useState({ segment: 'Overview', filters: [] });
     return React.createElement(screen, {
       session: { state, update: (patch: typeof state) => setState({ ...state, ...patch }) },
-      calendar: () => { calendar++; }, calendarRef: { current: null }, bottom: 10, remember() {},
+      calendarRef: { current: null }, bottom: 10, remember() {},
     });
   }
   let tree!: ReactTestRenderer;
@@ -117,11 +119,18 @@ test('mounted country and topic survive pagination error, exact No, retry, empty
   await press('More political markets');
   assert.ok(button('Inspect Question 11, No, Unavailable'));
   await press('Couldn’t load markets. Retry');
+  assert.ok(button('Inspect Question 11, No, Unavailable'));
+  await act(async () => finishRetry());
+  await press('Calendar');
+  assert.ok(button('Markets'));
+  assert.ok(button('Inspect Question 11, No, 68%'));
+  assert.equal(button('Inspect Question 12, No, 68%'), undefined);
+  await press('Markets');
   assert.ok(button('France').props.accessibilityState.selected);
   assert.ok(button('Elections').props.accessibilityState.selected);
   await press('Public opinion');
   await press('Browse all politics');
   assert.ok(button('Inspect Question 13, No, 68%'));
   await press('Calendar');
-  assert.equal(calendar, 1);
+  assert.ok(button('Markets'));
 });
