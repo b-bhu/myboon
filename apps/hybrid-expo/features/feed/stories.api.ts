@@ -29,9 +29,10 @@ export async function fetchStories(options?: { signal?: AbortSignal }): Promise<
   return (await fetchStoriesPage(options)).stories;
 }
 
-export async function fetchStoriesPage(options?: { signal?: AbortSignal; cursor?: string | null }) {
+export async function fetchStoriesPage(options?: { signal?: AbortSignal; cursor?: string | null; ranked?: boolean }) {
+  const discovery = options?.ranked ? '&discovery=ranked' : '';
   const suffix = options?.cursor ? '&cursor=' + encodeURIComponent(options.cursor) : '';
-  const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/stories?markets=spot${suffix}`, { signal: options?.signal });
+  const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/stories?markets=spot${discovery}${suffix}`, { signal: options?.signal });
   if (!response.ok) throw new Error(`Stories request failed (${response.status})`);
 
   const payload = (await response.json()) as StoriesResponse;

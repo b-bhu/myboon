@@ -19,7 +19,9 @@ type Attempt = { data: Snapshot; kind: Read; anchor?: string; through: number; b
 
 // Keep the last complete list on screen until a replacement reaches the visible
 // group. A retry can resume the exact cursor that failed, even mid-refresh.
-export function useStoryDiscovery(active: boolean, read = fetchStoriesPage) {
+export function useStoryDiscovery(active: boolean, { ranked = false, read = fetchStoriesPage }: {
+  ranked?: boolean; read?: typeof fetchStoriesPage;
+} = {}) {
   const [snapshot, publish] = useState(empty);
   const [busy, setBusy] = useState<Read | null>('focus');
   const [failed, setFailed] = useState<Failure | null>(null);
@@ -49,7 +51,7 @@ export function useStoryDiscovery(active: boolean, read = fetchStoriesPage) {
     setFailed(null);
     try {
       do {
-        const page = await read({ signal: controller.signal, cursor: task.data.next });
+        const page = await read({ signal: controller.signal, cursor: task.data.next, ranked });
         if (controller.signal.aborted) return;
         const cursors = new Set(task.data.cursors);
         if (page.nextCursor) {
@@ -81,11 +83,12 @@ export function useStoryDiscovery(active: boolean, read = fetchStoriesPage) {
       const invalid = task.data.next && error instanceof Error &&
         /Invalid Stories cursor|Stories request failed \((400|410)\)/.test(error.message);
       interrupted.current = invalid ? null : task;
-      setFailed(invalid ? 'expired' : task.data.next ? 'tail' : 'head');
+      const refreshFailed = ranked && task.kind !== 'more';
+      setFailed(invalid ? 'expired' : task.data.next && !refreshFailed ? 'tail' : 'head');
     } finally {
       if (!controller.signal.aborted) { request.current = null; setBusy(null); }
     }
-  }, [active, read]);
+  }, [active, read, ranked]);
 
   useEffect(() => {
     if (!active) { setBusy(null); return; }

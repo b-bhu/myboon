@@ -8,6 +8,9 @@ import test from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
+import { useStoryDiscovery } from './use-story-discovery';
+import { feedTabKey } from './feed-home';
+import type { StorySummary } from './feed.types';
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -590,6 +593,11 @@ test('SegmentedTabs: active/inactive states and presses report the option key', 
   const eventsSegment = segmentByLabel('Events');
   await pressNode(eventsSegment, 'inactive segment');
   assert.deepEqual(pressedKeys, ['events']);
+  await act(() => renderer.update(React.createElement(SegmentedTabs, { options, value: 'events', connected: true })));
+  const connected = renderer.root.findAllByType('Pressable' as never);
+  assert.deepEqual(connected.map(tab => tab.props['aria-selected']), [false, false, true]);
+  assert.deepEqual(connected.map(tab => tab.props.accessibilityState.selected), [false, false, true]);
+  await act(() => renderer.unmount());
 });
 
 test('FeedSheet: modal shell with backdrop close, grabber and no Close label; hidden when not visible', async () => {
@@ -1542,6 +1550,7 @@ test('Calendar refreshes an open release, follows a unique correction and retire
 test('Feed handles fresh and warm widget links and honours manual tabs', async () => {
   let params: Record<string, string> = {};
   const Tabs = componentOf(loadFeedComponent('./FeedScreen.tsx', { mocks: {
+    '@react-native-async-storage/async-storage': { getItem: async () => null, setItem: async () => {} },
     'react-native': { ...makeReactNativeMocks(), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
     'expo-router': { useLocalSearchParams: () => params },
     '@react-navigation/native': {}, 'react-native-safe-area-context': {},
@@ -1553,7 +1562,7 @@ test('Feed handles fresh and warm widget links and honours manual tabs', async (
     './ActivityScreen': { __esModule: true, default: host('Activity') }, './AllStoriesScreen': {},
     './CalendarScreen': { __esModule: true, default: host('Calendar') },
   } }), 'FeedTabs');
-  const props = { active: true, bottomPadding: 0 };
+  const props = { active: true, bottomPadding: 0, feedV5: false };
   const renderer = await mount(Tabs, props);
   const tabs = () => renderer.root.findByType('Tabs' as never).props;
   const calendar = () => renderer.root.findByType('Calendar' as never).props;
@@ -1617,6 +1626,131 @@ test('Feed handles fresh and warm widget links and honours manual tabs', async (
   await checkInitial({ tab: 'Activity', activityEventId: 'sectors_123' }, { eventId: 'sectors_123', mint: undefined });
   await checkInitial({ tab: 'Calendar', expires: String(expires), day, eventId }, { day, eventId });
   await checkInitial({ tab: 'Latest', status: 'offline', updateId }, { updateId: undefined });
+});
+
+async function storiesTabs(params: Record<string, string> = {}, readTab?: (key: string) => Promise<string | null>) {
+  const stored = new Map<string, string>();
+  let owner = 'feed.visit.v1:live:wallet:reader';
+  const links: string[] = [];
+  const requests: { ranked: boolean; signal: AbortSignal; finish: (id: string) => void }[] = [];
+  const read: typeof import('./stories.api').fetchStoriesPage = options => new Promise(resolve => {
+    requests.push({ ranked: !!options?.ranked, signal: options!.signal!, finish: id =>
+      resolve({ stories: [{ entityId: id } as StorySummary], nextCursor: null }) });
+  });
+  const Tabs = componentOf(loadFeedComponent('./FeedScreen.tsx', { mocks: {
+    '@react-native-async-storage/async-storage': {
+      getItem: readTab ?? (async (key: string) => stored.get(key) ?? null),
+      setItem: async (key: string, value: string) => { stored.set(key, value); },
+    },
+    'react-native': { ...makeReactNativeMocks(), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    'expo-router': { useLocalSearchParams: () => params },
+    '@react-navigation/native': {}, 'react-native-safe-area-context': {},
+    './feed.constants': { FEED_COLORS: TOKEN_COLORS },
+    './use-timeline': { useReadingKey: () => owner },
+    './components/FeedHeader': {},
+    './components/ui/SegmentedTabs': { SegmentedTabs: host('Tabs') },
+    './components/latest-list': { LatestList: latestHarness(async (_, __, ids) => {
+      if (ids) links.push(...ids);
+      return { updates: ids?.map(id => listReport(id, 0)) ?? [], nextCursor: null };
+    }) },
+    './ActivityScreen': { __esModule: true, default: host('Activity') },
+    './CalendarScreen': { __esModule: true, default: host('Calendar') },
+    './AllStoriesScreen': { StoryMosaicList: function Stories({ active, ranked }: { active: boolean; ranked: boolean }) {
+      const { rows } = useStoryDiscovery(active, { read, ranked });
+      return React.createElement('Stories', { active, ranked, rows });
+    } },
+  } }), 'FeedTabs');
+  const props = { active: true, bottomPadding: 0, feedV5: true };
+  const view = await mount(Tabs, props);
+  const screen = (name: string) => view.root.findByType(name as never);
+  return {
+    screen, stored, links, requests, view, owner, tabs: () => screen('Tabs').props,
+    choose: (tab: string) => act(() => screen('Tabs').props.onChange(tab)),
+    change: (next: { account?: string; route?: Record<string, string>; feedV5?: boolean }) => act(async () => {
+      owner = next.account ?? owner;
+      params = next.route ?? params;
+      props.feedV5 = next.feedV5 ?? props.feedV5;
+      view.update(React.createElement(Tabs, props));
+    }),
+    close: () => act(() => view.unmount()),
+  };
+}
+
+test('V5 keeps native screens mounted, honours warm routes and rolls back to the same account’s original tab', async () => {
+  const f = await storiesTabs();
+  assert.equal(f.tabs().value, 'Stories');
+  assert.equal(f.tabs().connected, true);
+  assert.deepEqual(Array.from(f.tabs().options, (o: any) => o.label), ['Stories', 'Calendar', 'Activity']);
+  assert.equal(f.requests[0]!.ranked, true);
+  const list = f.screen('Stories');
+  await f.change({ route: { tab: 'calendar', day: '2026-12-10' } });
+  const calendar = f.screen('Calendar');
+  assert.equal(calendar.props.day, '2026-12-10');
+  await f.change({ route: { tab: 'activity', activityEventId: 'trade-1' } });
+  const activity = f.screen('Activity');
+  assert.equal(activity.props.eventId, 'trade-1');
+  await f.choose('Calendar');
+  assert.equal(f.screen('Calendar'), calendar);
+  assert.equal(calendar.props.active, true);
+  assert.equal(activity.props.active, false);
+  await f.change({ route: { tab: 'Stories' } });
+  assert.equal(f.screen('Stories'), list);
+  assert.equal(list.props.active, true);
+  assert.equal(f.screen('Activity'), activity);
+  assert.equal(f.stored.get(feedTabKey(f.owner, true)!), 'Calendar');
+  f.stored.set(feedTabKey(f.owner, false)!, 'Latest');
+  await f.change({ route: {}, feedV5: false });
+  assert.equal(f.tabs().value, 'Latest');
+  assert.equal(f.tabs().options.length, 4);
+  await f.choose('Stories');
+  assert.equal(f.requests.at(-1)!.ranked, false);
+  await f.change({ feedV5: true });
+  assert.equal(f.tabs().value, 'Calendar');
+  assert.equal(f.stored.get(feedTabKey(f.owner, false)!), 'Stories');
+  await f.close();
+});
+
+test('sign-out cancels Stories, ignores a late account response and lets an explicit route beat a delayed restore', async () => {
+  const f = await storiesTabs();
+  await f.change({ account: 'feed.visit.v1:live::guest' });
+  assert.equal(f.requests[0]!.signal.aborted, true);
+  await f.change({ account: 'feed.visit.v1:live:other:other' });
+  assert.equal(f.requests[1]!.signal.aborted, true);
+  await act(async () => f.requests[2]!.finish('new'));
+  await act(async () => f.requests[0]!.finish('old'));
+  assert.equal(f.screen('Stories').props.rows[0].entityId, 'new');
+  await f.close();
+
+  let finish!: (tab: string) => void;
+  const pending = await storiesTabs({}, () => new Promise(resolve => { finish = resolve; }));
+  await pending.change({ route: { tab: 'Calendar' } });
+  await act(async () => finish('Activity'));
+  assert.equal(pending.tabs().value, 'Calendar');
+  assert.equal(pending.requests.length, 0);
+  await pending.close();
+});
+
+test('cold and warm old links open only the exact reader above Stories and disappear on sign-out', async () => {
+  const first = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const second = 'b62a4dd9-7934-42d6-bd2c-1ff614a54101';
+  const f = await storiesTabs({ tab: 'Latest', updateId: first });
+  assert.equal(f.tabs().value, 'Stories');
+  assert.equal(f.screen('Reader').props.initialId, first);
+  assert.equal(f.view.root.findAllByType('FlatList' as never).length, 0);
+  await act(() => f.screen('Reader').props.onClose());
+  assert.equal(f.view.root.findAllByType('Reader' as never).length, 0);
+  await f.change({ route: { tab: 'Activity' } });
+  await f.change({ route: { tab: 'Latest', updateId: first } });
+  assert.equal(f.screen('Reader').props.initialId, first);
+  await f.change({ route: { tab: 'latest', updateId: second } });
+  assert.equal(f.screen('Reader').props.initialId, second);
+  await f.change({ account: 'feed.visit.v1:live::guest' });
+  await f.change({ account: f.owner });
+  assert.equal(f.view.root.findAllByType('Reader' as never).length, 0);
+  await f.change({ route: { widget: '1', tab: 'Latest', status: 'offline', updateId: second } });
+  assert.equal(f.tabs().value, 'Stories');
+  assert.deepEqual(f.links, [first, first, second]);
+  await f.close();
 });
 
 test('Calendar keeps the day across tabs, resets on Today and cancels obsolete month reads', async () => {

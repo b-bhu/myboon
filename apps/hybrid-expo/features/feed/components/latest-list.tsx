@@ -27,10 +27,11 @@ export function UpdatesListSkeleton() {
 
 type LatestListProps = {
   updateId?: string; storageKey: string; active: boolean; onScroll?: ScrollViewProps['onScroll']; bottomPadding: number;
+  readerOnly?: boolean;
 };
 
 export function LatestList(props: LatestListProps) {
-  const feed = useTimeline(props.active);
+  const feed = useTimeline(props.active && !props.readerOnly);
   // Public pages survive wallet hydration. Selections and open readers don't.
   const { release } = feed;
   const key = JSON.stringify([props.storageKey, props.updateId]);
@@ -40,7 +41,7 @@ export function LatestList(props: LatestListProps) {
 
 type Article = { items: TimelineUpdate[]; initialId: string; endMs: number };
 
-function ReaderList({ updateId, active, onScroll, bottomPadding, feed }: LatestListProps & {
+function ReaderList({ updateId, active, onScroll, bottomPadding, feed, readerOnly }: LatestListProps & {
   feed: ReturnType<typeof useTimeline>;
 }) {
   const { page, error, load, busy, hold, release } = feed;
@@ -113,7 +114,7 @@ function ReaderList({ updateId, active, onScroll, bottomPadding, feed }: LatestL
     {updateId && !handled.current ? unavailable
       ? <FeedSectionState title="This update is unavailable" onRetry={() => retry(n => n + 1)} />
       : <FeedSectionState loading title="Loading update" /> : null}
-    <FlatList data={groups} keyExtractor={group => group.key}
+    {!readerOnly && <FlatList data={groups} keyExtractor={group => group.key}
       contentContainerStyle={{ paddingHorizontal: narrow ? 12 : 16, paddingBottom: bottomPadding }}
       maintainVisibleContentPosition={maintainPosition}
       viewabilityConfig={viewabilityConfig} onViewableItemsChanged={viewChanged}
@@ -177,7 +178,7 @@ function ReaderList({ updateId, active, onScroll, bottomPadding, feed }: LatestL
           </View>
         </View>;
       }}
-    />
+    />}
     {article ? <LatestReader key={article.initialId} {...article} active={active} onClose={close} /> : null}
   </>;
 }

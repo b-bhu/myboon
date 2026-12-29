@@ -1,7 +1,41 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { carouselIndex, developingStory, slideTag, todaySlideLayout, todaySlides } from './feed-home';
+import { carouselIndex, developingStory, feedTabKey, isFeedHydration, isFeedV5Enabled, restoreFeedTab, slideTag, todaySlideLayout, todaySlides } from './feed-home';
 import type { FeedItem, StorySummary } from './feed.types';
+
+test('a cold route can outlive wallet hydration without crossing users, wallets or a sign-out', () => {
+  const guest = 'feed.visit.v1:live::guest';
+  const signedIn = 'feed.visit.v1:live::did:privy:a';
+  const ready = 'feed.visit.v1:live:wallet:did:privy:a';
+  assert.equal(isFeedHydration(guest, signedIn), true);
+  assert.equal(isFeedHydration(signedIn, ready), true);
+  assert.equal(isFeedHydration(ready, guest), false);
+  assert.equal(isFeedHydration(signedIn, guest), false);
+  assert.equal(isFeedHydration(signedIn, 'feed.visit.v1:live:wallet:did:privy:b'), false);
+  assert.equal(isFeedHydration(ready, 'feed.visit.v1:live:other:did:privy:a'), false);
+});
+
+test('Feed V5 requires an explicit opt-in and preserves the account preference on rollback', async () => {
+  for (const value of ['false', '', '1', 'TRUE', 'malformed']) assert.equal(isFeedV5Enabled(value), false);
+  assert.equal(isFeedV5Enabled('true'), true);
+  const account = 'feed.visit.v1:live:wallet:a';
+  const old = feedTabKey(account, false)!;
+  const current = feedTabKey(account, true)!;
+  const values = new Map([[old, 'Latest']]);
+  const read = async (key: string) => values.get(key) ?? null;
+  assert.equal(await restoreFeedTab(account, true, read), 'Stories');
+  assert.equal(await restoreFeedTab(account, false, read), 'Latest');
+  values.set(old, 'Calendar');
+  assert.equal(await restoreFeedTab(account, true, read), 'Calendar');
+  values.set(current, 'Activity');
+  assert.equal(await restoreFeedTab(account, true, read), 'Activity');
+  assert.equal(await restoreFeedTab(account, false, read), 'Calendar');
+  assert.equal(await restoreFeedTab('feed.visit.v1:live:wallet:b', true, read), 'Stories');
+  assert.equal(feedTabKey('feed.visit.v1:live::guest', true), null);
+  values.set(current, 'invalid');
+  assert.equal(await restoreFeedTab(account, true, read), 'Stories');
+  assert.equal(await restoreFeedTab(account, true, async () => { throw Error('storage'); }), 'Stories');
+});
 
 const row = (id: number, minutesAgo: number): FeedItem => ({
   id: String(id),

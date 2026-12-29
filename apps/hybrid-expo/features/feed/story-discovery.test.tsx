@@ -28,7 +28,7 @@ function fixture() {
     new Promise<Page>((resolve, reject) => requests.push({ resolve, reject, signal: options!.signal!, cursor: options!.cursor ?? null }));
   let state!: ReturnType<typeof useStoryDiscovery>;
   function Discovery({ active }: { active: boolean }) {
-    state = useStoryDiscovery(active, read);
+    state = useStoryDiscovery(active, { read });
     return null;
   }
   let view!: ReactTestRenderer;
@@ -188,21 +188,18 @@ test('only visible primary sparks refetch on refresh, rejecting old windows and 
   await act(() => view.unmount());
 });
 
-test('a reopened, reranked tile restores its group and measured position once', async () => {
-  const initial = Array.from({ length: 20 }, (_, i) => row(String(i)));
-  const fresh = [...initial.slice(1), initial[0]!];
-  const pages = [initial, fresh];
-  const read = async () => ({ stories: pages.shift()!, nextCursor: null });
+function loadMosaic(read: typeof import('./stories.api').fetchStoriesPage) {
   const mocks: Record<string, unknown> = {
     react: React,
-    'react-native': { FlatList: 'List', View: 'View', Text: 'Text' },
+    'react-native': { FlatList: 'List', View: 'View', Text: 'Text', Pressable: 'Pressable' },
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
     './components/TopicMosaic': { TopicMosaic: 'Group', TopicMosaicSkeleton: 'Skeleton' },
     './components/feed-section-state': { FeedSectionState: 'State' },
     './feed-design': { FEED_TOKENS: { colors: {}, type: {} } },
     './feed-mosaic': mosaic,
     './feed-section-cache': { dropStaleMarketPrices: (rows: StorySummary[]) => rows },
-    './use-story-discovery': { storyKey, useStoryDiscovery: (active: boolean) => useStoryDiscovery(active, read) },
+    './use-story-discovery': { storyKey, useStoryDiscovery: (active: boolean, options: { ranked?: boolean }) =>
+      useStoryDiscovery(active, { ...options, read }) },
   };
   const source = readFileSync(new URL('./AllStoriesScreen.tsx', import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: {
@@ -210,6 +207,47 @@ test('a reopened, reranked tile restores its group and measured position once', 
   } });
   const loaded = {} as typeof import('./AllStoriesScreen');
   runInNewContext(outputText, { React, exports: loaded, require: (id: string) => id === '@/components/MarketCredit' ? creditFixture() : mocks[id] });
+  return loaded;
+}
+
+test('ranked Stories retries in place, handles empty data and keeps the cached list after a refresh failure', async () => {
+  const requests: { ranked?: boolean; cursor?: string | null; resolve: (page: Page) => void; reject: (error: Error) => void }[] = [];
+  const loaded = loadMosaic(options => new Promise<Page>((resolve, reject) => requests.push({ ...options, resolve, reject })));
+  let view!: ReactTestRenderer;
+  await act(() => { view = create(<loaded.StoryMosaicList active ranked />); });
+  const list = () => view.root.findByType('List' as never);
+  const original = list();
+  assert.equal(list().props.ListEmptyComponent.type, 'Skeleton');
+  assert.equal(list().props.ListHeaderComponent, null);
+  await act(async () => requests[0]!.reject(new Error('offline')));
+  const [message, button] = list().props.ListEmptyComponent.props.children;
+  assert.equal(message.props.children, 'Stories unavailable');
+  assert.equal(button.props.children.props.children, 'Try again');
+  await act(() => { button.props.onPress(); button.props.onPress(); });
+  assert.equal(requests.length, 2);
+  await act(async () => requests[1]!.resolve({ stories: [], nextCursor: null }));
+  assert.equal(list().props.ListEmptyComponent.props.title, 'No stories yet');
+  await act(() => list().props.onRefresh());
+  await act(async () => requests[2]!.resolve({ stories: [row('cached')], nextCursor: 'cursor' }));
+  await act(() => list().props.onRefresh());
+  await act(async () => requests[3]!.reject(new Error('offline')));
+  assert.equal(list().props.data[0].items[0].entityId, 'cached');
+  const inline = view.root.findByType('State' as never);
+  assert.equal(inline.props.title, 'Stories unavailable');
+  await act(() => inline.props.onRetry());
+  assert.equal(list().props.data[0].items[0].entityId, 'cached');
+  await act(async () => requests[4]!.resolve({ stories: [row('fresh')], nextCursor: null }));
+  assert.equal(list().props.data[0].items[0].entityId, 'fresh');
+  assert.equal(list(), original);
+  assert.ok(requests.every(request => request.ranked && request.cursor === null));
+  await act(() => view.unmount());
+});
+
+test('a reopened, reranked tile restores its group and measured position once', async () => {
+  const initial = Array.from({ length: 20 }, (_, i) => row(String(i)));
+  const fresh = [...initial.slice(1), initial[0]!];
+  const pages = [initial, fresh];
+  const loaded = loadMosaic(async () => ({ stories: pages.shift()!, nextCursor: null }));
   const jumps: { index: number; viewOffset?: number }[] = [];
   let view!: ReactTestRenderer;
   await act(async () => {
