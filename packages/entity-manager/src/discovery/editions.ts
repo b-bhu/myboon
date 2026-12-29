@@ -10,6 +10,11 @@ type Status = 'disabled' | 'busy' | 'failed' | 'superseded' | 'unchanged' | 'pub
 export async function refreshEditions(pool: pg.Pool, options: RefreshOptions): Promise<Status> {
   if (!options.rank && !BOUNDED_PUBLICATION_ENABLED) return 'disabled';
   const client = await pool.connect();
+  // pg only forwards idle client errors to the pool. A disconnect between
+  // queries also releases our advisory lock, so discard the ranking.
+  let sessionLost = false;
+  const onDisconnect = () => { sessionLost = true; };
+  client.on('error', onDisconnect);
   try {
     const lock = await client.query("select pg_try_advisory_lock(hashtextextended('atlas.story_editions', 0)) as held");
     if (!lock.rows[0]?.held) return 'busy';
@@ -20,7 +25,7 @@ export async function refreshEditions(pool: pg.Pool, options: RefreshOptions): P
     await client.query('commit');
 
     const check = await checkEdition(snapshot, previous?.fingerprint, options);
-    if (check.status === 'failed') return 'failed';
+    if (sessionLost || check.status === 'failed') return 'failed';
 
     // Both the input and the head we observed must still match. The recheck
     // and the write share a snapshot, even when selection took several minutes.
@@ -46,6 +51,7 @@ export async function refreshEditions(pool: pg.Pool, options: RefreshOptions): P
     return 'failed';
   } finally {
     client.release(true);
+    client.off('error', onDisconnect);
   }
 }
 

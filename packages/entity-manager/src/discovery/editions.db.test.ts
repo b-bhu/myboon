@@ -68,6 +68,38 @@ const approved: typeof rankDiscoveryCandidates = async input => {
 const tied: Jev = async (_state, _q, choices) =>
   answer(choices.includes('left') ? 'left' : choices.includes('same') ? 'distinct' : 'independent', choices);
 
+dbTest('losing the locked connection during ranking leaves the previous edition intact and retries next tick', async () => {
+  await isolated(async (admin, service) => {
+    let checkedOut!: pg.PoolClient & Pick<pg.Client, 'connection'>;
+    service.on('acquire', client => { checkedOut = client as typeof checkedOut; });
+    const idleError = vi.fn();
+    service.on('error', idleError);
+    const options = { jev: tied, maxAgeMinutes: 120, rank: approved };
+    const current = async () => (await admin.query(
+      'select id, reviewed, validated_at from atlas.story_editions where replaced_at is null')).rows;
+    expect(await refreshEditions(service, options)).toBe('published');
+    const original = await current();
+    await admin.query('update atlas.story_switch set reviewed=true');
+
+    let disconnected = false;
+    const status = await refreshEditions(service, { ...options, rank: async input => {
+      const ended = new Promise<void>(resolve => checkedOut.once('end', resolve));
+      checkedOut.connection.stream.destroy();
+      await ended;
+      disconnected = checkedOut.connection.stream.destroyed;
+      return approved(input);
+    } });
+    expect(disconnected).toBe(true);
+    expect(idleError).not.toHaveBeenCalled();
+    expect(status).toBe('failed');
+    expect(await current()).toEqual(original);
+    expect(await refreshEditions(service, options)).toBe('published');
+    const next = await current();
+    expect(next).toMatchObject([{ reviewed: true }]);
+    expect(next[0].id).not.toBe(original[0].id);
+  });
+}, 60_000);
+
 dbTest('serializes refreshes, rejects stale writes, pages old and new editions, revokes evidence and fails closed', async () => {
   await isolated(async (admin, service) => {
     for (const role of ['anon', 'authenticated', 'entity_worker']) {
