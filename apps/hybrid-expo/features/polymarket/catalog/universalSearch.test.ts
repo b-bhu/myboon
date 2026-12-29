@@ -279,7 +279,7 @@ type Page = { groups: search.SearchGroup[]; cursor?: string };
 type Pending = { input: search.SearchCriteria; cursor?: string; signal: AbortSignal;
   resolve: (page: Page) => void; reject: (error: Error) => void };
 
-async function mounted(t: TestContext) {
+async function mounted(t: TestContext, readFamily = search.searchFamily) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const f = navigationFixture();
   const routes: unknown[] = [];
@@ -289,7 +289,7 @@ async function mounted(t: TestContext) {
     ...finderFixture(f),
     '@/components/ui/ActionTray': { ActionTray: ({ children }: { children: React.ReactNode }) => children },
     './catalog/search': {
-      ...search,
+      ...search, searchFamily: readFamily,
       searchPage: (input: search.SearchCriteria, cursor: string | undefined, signal: AbortSignal) =>
         new Promise<Page>((resolve, reject) => pending.push({ input, cursor, signal, resolve, reject })),
     },
@@ -391,4 +391,31 @@ test('View markets opens the exact second line read-only and Back restores query
   await ui.press('Clear search');
   await ui.press('Clear recent searches');
   assert.doesNotMatch(ui.visible(), /Recent searches/);
+});
+
+test('expanding a fixture removes a line that lost qualifying depth, even on a later page', async t => {
+  setup(t, [fixture]);
+  const first = (await page(criteria('Liverpool', 'Sports'))).groups[0];
+  const stale = { ...first, expandedSource: false, lines: first.lines.slice(0, 1) };
+  const other = { ...stale, id: '99', title: 'Other game' };
+  const ui = await mounted(t, async (id, filters) => {
+    assert.equal(id, first.id);
+    assert.equal(filters.finder?.depth, '20');
+    return { ...first, expandedSource: true, lines: [] };
+  });
+  await ui.change('Liverpool');
+  await ui.press('Filters');
+  await ui.press('Advanced');
+  await ui.press('20+ shares');
+  await ui.press('Show markets');
+  await ui.tick();
+  await act(async () => ui.pending.at(-1)!.resolve({ groups: [stale, other], cursor: 'next' }));
+  await ui.press('View markets for Liverpool vs Everton');
+  assert.doesNotMatch(ui.visible(), /Liverpool vs Everton/);
+  assert.match(ui.visible(), /Other game/);
+  await ui.press('Show more events');
+  await act(async () => ui.pending.at(-1)!.resolve({ groups: [stale] }));
+  assert.doesNotMatch(ui.visible(), /Liverpool vs Everton/);
+  const updated = { ...first, expandedSource: true, lines: first.lines.slice(1) };
+  assert.deepEqual(search.mergeSearchGroups([first], [updated]), [updated]);
 });

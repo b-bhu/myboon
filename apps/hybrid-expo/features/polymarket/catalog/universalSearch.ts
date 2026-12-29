@@ -128,6 +128,14 @@ export function mergeSearchGroups(previous: SearchGroup[], incoming: SearchGroup
   const groups = new Map(previous.map(group => [group.id, group]));
   for (const group of incoming) {
     const old = groups.get(group.id);
+    // A completed fixture read supersedes partial hits, including stale
+    // prices which no longer pass the user's criteria.
+    if (group.expandedSource && !group.failed) {
+      if (group.lines.length) groups.set(group.id, group);
+      else groups.delete(group.id);
+      continue;
+    }
+    if (old?.expandedSource && !old.failed) continue;
     if (!old) groups.set(group.id, group);
     else {
       const lines = new Map(old.lines.map(line => [line.id, line]));
@@ -203,7 +211,7 @@ export async function searchPage(criteria: SearchCriteria, cursor: SearchCursor,
     if (!source.fixture || !terms.lineQuery) return group;
     try {
       const family = await rawFamily(id, criteria, signal, now);
-      return mergeSearchGroups([group], [family])[0];
+      return family;
     } catch (error) {
       if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
       return { ...group, failed: true };

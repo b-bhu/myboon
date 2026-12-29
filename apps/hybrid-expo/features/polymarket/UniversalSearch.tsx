@@ -203,6 +203,7 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
   const [now, setNow] = useState(Date.now);
   const pending = useRef<AbortController | null>(null);
   const family = useRef<AbortController | null>(null);
+  const refreshed = useRef(new Set<string>());
   const cursors = useRef(new Set<string>());
   const invoker = useRef<View | null>(null);
   const list = useRef<FlatList<SearchGroup>>(null);
@@ -220,6 +221,7 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
       family.current = null;
       setBusy(null);
       cursors.current.clear();
+      refreshed.current.clear();
     }
     setPage(prev => ({ ...prev, pending: true }));
     try {
@@ -227,9 +229,10 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
       if (controller.signal.aborted) return;
       if (cursor) cursors.current.add(cursor);
       const next = result.cursor;
+      const incoming = result.groups.filter(g => !refreshed.current.has(g.id));
       setPage(prev => ({
         received: cursor ? prev.received : Date.now(), pending: false, failed: false,
-        groups: cursor ? orderGroups(mergeSearchGroups(prev.groups, result.groups), finder?.sort ?? 'rank') : result.groups,
+        groups: cursor ? orderGroups(mergeSearchGroups(prev.groups, incoming), finder?.sort ?? 'rank') : result.groups,
         cursor: next && !cursors.current.has(next) ? next : undefined,
         limited: result.limited || !!(next && cursors.current.has(next)),
       }));
@@ -273,7 +276,9 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
     setBusy(group.id);
     try {
       const details = await searchFamily(group.id, criteria, controller.signal);
-      if (!controller.signal.aborted) setPage(prev => ({
+      if (controller.signal.aborted) return;
+      refreshed.current.add(group.id);
+      setPage(prev => ({
         ...prev, groups: orderGroups(mergeSearchGroups(prev.groups, [details]), finder?.sort ?? 'rank'),
       }));
     } catch {
