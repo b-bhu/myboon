@@ -7,6 +7,7 @@ import { navigationFixture } from '../navigationSession.fixture';
 import * as nav from '../polymarket.navigation';
 import { client } from './client';
 import * as home from './discoverHome';
+import * as competition from './competition';
 import { previewFor } from './feed';
 import { inspectPreview } from './previewInspection';
 import * as directory from './sportsDirectory';
@@ -117,7 +118,8 @@ test('diverse previews, scoped order, pending settlements, unknown schedules and
     heat, spurs, derby, testMatch, open, outright,
     game(21, epl, 50, ['A', 'B']), game(22, epl, 15, ['C', 'D']), game(23, atp, 90, ['E', 'F']),
     { ...derby, id: '30', ended: true, closedTime: at(-5) },
-    { ...spurs, id: '31', closed: true, closedTime: at(-1) },
+    { ...spurs, id: '31', closed: true, closedTime: at(-1), gameStatus: 'FT' },
+    { ...spurs, id: '34', closed: true, closedTime: at(-1), gameStatus: 'In Progress' },
     { ...heat, id: '32', live: false }, { ...heat, id: '33', live: false, markets: [{ ...heat.markets[0], gameStartTime: undefined }] },
   ]);
   const ids = (section: directory.Section | 'Schedule', diverse = false) =>
@@ -127,7 +129,7 @@ test('diverse previews, scoped order, pending settlements, unknown schedules and
   assert.deepEqual(ids('Starting soon', true), ['22', '23', '21']);
   assert.deepEqual(ids('Starting soon'), ['22', '21', '23']);
   assert.deepEqual(ids('Results'), ['31', '30']);
-  assert.deepEqual(ids('Schedule'), ['32', '33']);
+  assert.deepEqual(ids('Schedule').sort(), ['32', '33', '34']);
   assert.deepEqual(ids('Tournaments'), ['60']);
 });
 
@@ -151,6 +153,17 @@ async function mount(t: TestContext, sportsPage: typeof directory.sportsPage, li
     },
   }, clock);
   let refresh!: () => void;
+  const browse = {
+    BrowseRows: ({ rows, onRefresh }: { rows: { id: string; content: React.ReactNode }[]; onRefresh: () => void }) => {
+      refresh = onRefresh;
+      return rows.map(row => React.createElement(React.Fragment, { key: row.id }, row.content));
+    },
+  };
+  const screen = f.load('CompetitionScreen.tsx', {
+    './catalog/competition': { ...competition, readMatchday: async () => [] },
+    './catalog/sportsDirectory': catalog, './PolymarketBrowseShell': browse,
+    '@/components/ui/ActionTray': { ActionTray: 'Calendar' },
+  }, clock);
   const cards = f.load('DiscoverCards.tsx', { './catalog/discoverHome': home, '@/lib/format': { formatUsdCompact: String } });
   const { SportsHub } = f.load('SportsHub.tsx', {
     'react-native': {
@@ -159,12 +172,7 @@ async function mount(t: TestContext, sportsPage: typeof directory.sportsPage, li
     },
     './catalog/sportsDirectory': catalog, './useSportsDirectory': hook,
     './catalog/discoverHome': home, './catalog/feed': { previewFor }, './DiscoverCards': cards, './polymarket.navigation': nav,
-    './PolymarketBrowseShell': {
-      BrowseRows: ({ rows, onRefresh }: { rows: { id: string; content: React.ReactNode }[]; onRefresh: () => void }) => {
-        refresh = onRefresh;
-        return rows.map(row => React.createElement(React.Fragment, { key: row.id }, row.content));
-      },
-    },
+    './CompetitionScreen': screen, './PolymarketBrowseShell': browse,
   }, clock);
   const { useNavigationSession } = f.load('navigationSession.ts') as typeof import('../navigationSession');
   let session!: ReturnType<typeof useNavigationSession>;
