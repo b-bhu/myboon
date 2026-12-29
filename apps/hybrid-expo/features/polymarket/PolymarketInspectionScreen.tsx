@@ -4,44 +4,70 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppTopBar, AppTopBarTitle } from '@/components/AppTopBar';
+import { AppProfileButton } from '@/components/AppProfileButton';
 import { POLYMARKET_REQUIREMENT } from '@/features/chain/chain.contract';
 import { useChainSigner } from '@/features/chain/useChainSigner';
 import { semantic, tokens } from '@/theme';
+import { BinaryQuestion } from './BinaryQuestion';
+import { fetchBinaryDetail, sameBinaryTargets, type BinaryDetail } from './catalog/details';
 import { inspectMarket, inspectRound, parseRoundLink, type InspectedMarket, type RoundLink } from './inspection';
 import { isPolymarketPreviewEnabled, resetNavigationSession } from './navigationSession';
 import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
 
-function Inspection({ target, slug, retry }: {
+function Inspection({ target, slug, marketSlug }: {
   target: PolymarketInspectionTarget | RoundLink | null;
   slug?: string;
-  retry: () => void;
+  marketSlug?: string;
 }) {
-  const [result, setResult] = useState<InspectedMarket | null>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt(n => n + 1);
+  const [result, setResult] = useState<InspectedMarket | { binary: BinaryDetail } | null>();
+  const verified = useRef<BinaryDetail | null>(null);
+  const [read, setRead] = useState<'loading' | 'failed' | 'ready'>('loading');
 
   useFocusEffect(useCallback(() => {
     let active = true;
-    setResult(undefined);
-    if (target) {
-      const request = 'upId' in target ? inspectRound(target) : inspectMarket(target, slug);
-      void request.catch(() => null).then(market => {
-        if (active) setResult(market);
+    if (attempt > 0) setResult(previous => previous?.binary ? previous : undefined);
+    setRead('loading');
+    if (marketSlug || target) {
+      const request = target
+        ? 'upId' in target ? inspectRound(target) : inspectMarket(target, slug)
+        : fetchBinaryDetail(marketSlug!).then(binary => binary && { binary });
+      void request.then(market => {
+        if (!active) return;
+        if (market?.binary && verified.current && !sameBinaryTargets(verified.current, market.binary)) {
+          setRead('failed');
+          return;
+        }
+        if (market?.binary) verified.current = market.binary;
+        setResult(market);
+        setRead('ready');
+      }).catch(() => {
+        if (active) setRead('failed');
       });
     }
     return () => { active = false; };
-  }, [target, slug]));
+  }, [target, slug, marketSlug, attempt]));
 
-  if (!target || result === null) {
+  if (result?.binary) {
+    return <BinaryQuestion detail={result.binary} read={read} retry={retry} attempt={attempt} />;
+  }
+  if ((!target && !marketSlug) || result === null || read === 'failed') {
     return (
       <View style={styles.section}>
-        <Text accessibilityRole="header" style={styles.title}>Market unavailable</Text>
-        <Text style={styles.secondary}>We couldn’t verify this exact outcome. Check the link or try again.</Text>
+        <Text accessibilityRole="header" style={styles.title}>
+          {read === 'failed' ? 'Couldn’t load market' : 'Market unavailable'}
+        </Text>
+        <Text style={styles.secondary}>We couldn’t verify this exact question or outcome. Check the link or try again.</Text>
         <Pressable accessibilityRole="button" style={styles.retry} onPress={retry}>
           <Text style={styles.outcome}>Try again</Text>
         </Pressable>
       </View>
     );
   }
-  if (!result) return <ActivityIndicator accessibilityLabel="Checking market" color={tokens.colors.accent} />;
+  if (!result || !('status' in result) || read === 'loading') {
+    return <ActivityIndicator accessibilityLabel="Checking market" color={tokens.colors.accent} />;
+  }
   return (
     <View style={styles.section} accessibilityLiveRegion="polite">
       <Text style={styles.secondary}>{result.status}</Text>
@@ -57,10 +83,9 @@ function Inspection({ target, slug, retry }: {
   );
 }
 
-export function PolymarketInspectionScreen({ params }: { params: Record<string, unknown> }) {
+export function PolymarketInspectionScreen({ params, marketSlug }: { params: Record<string, unknown>; marketSlug?: string }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const [attempt, retry] = useState(0);
   const { privyOwner, signer } = useChainSigner(POLYMARKET_REQUIREMENT);
   const owner = privyOwner === undefined ? undefined : signer?.descriptor.address ?? privyOwner;
   const origin = useRef(owner);
@@ -93,15 +118,18 @@ export function PolymarketInspectionScreen({ params }: { params: Record<string, 
           <MaterialIcons name="arrow-back" size={22} color={semantic.text.primary} />
         </Pressable>}
         center={<AppTopBarTitle>Polymarket</AppTopBarTitle>}
-        right={<View style={styles.back} />}
+        right={<AppProfileButton
+          connected={!!owner}
+          onPress={() => router.navigate({ pathname: '/', params: { openApp: 'polymarket' } })}
+        />}
       />
       <ScrollView contentContainerStyle={styles.content}>
         {isPolymarketPreviewEnabled()
           ? <Inspection
-              key={JSON.stringify([target, slug, owner, attempt])}
+              key={JSON.stringify([target, slug, owner, marketSlug])}
               target={target}
               slug={typeof slug === 'string' ? slug : undefined}
-              retry={() => retry(n => n + 1)}
+              marketSlug={marketSlug}
             />
           : <Text style={styles.title}>Market unavailable</Text>}
       </ScrollView>

@@ -18,7 +18,7 @@ const change = (value: number, size: string, assetId = '1') => ({
 });
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
-function setup(t: TestContext, books = true) {
+function setup(t: TestContext, books = true, conditionId?: string) {
   t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: 100_000 });
   const streams: ReadableStreamDefaultController<unknown>[] = [];
   const sub = t.mock.method(client, 'subscribe', async () => {
@@ -28,7 +28,7 @@ function setup(t: TestContext, books = true) {
   const depth = t.mock.method(client, 'fetchOrderBooks', async () => []);
   const quotes = t.mock.method(client, 'fetchMidpoints', async () => ({ '1': '0.5' }));
   const states: MarketState[] = [];
-  const stop = watchMarket(['1', '1'], s => states.push(s), { books });
+  const stop = watchMarket(['1', '1'], s => states.push(s), { books, conditionId });
   t.after(stop);
   return {
     states, stop, streams, sub, depth, quotes, current: () => states[states.length - 1],
@@ -39,6 +39,25 @@ function setup(t: TestContext, books = true) {
     },
   };
 }
+
+test('a condition-bound stream verifies snapshots, tick changes and settlement before exposing them', async t => {
+  const { current, send } = setup(t, true, 'c');
+  await flush();
+  const wrong = book(5);
+  wrong.payload.conditionId = 'different';
+  await send(wrong);
+  assert.deepEqual(current().books, {});
+  await send(book(6));
+  assert.equal(current().books['1'].conditionId, 'c');
+  assert.equal(current().books['1'].tickSize, undefined);
+  await send({ type: 'tick_size_change', payload: { conditionId: 'c', assetId: '1', newTickSize: '0.005' } });
+  assert.equal(current().books['1'].tickSize, 0.005);
+  await send({ type: 'market_resolved', payload: { conditionId: 'different', assetIds: ['1'] } });
+  assert.deepEqual(current().closed, []);
+  await send({ type: 'market_resolved', payload: { conditionId: 'c' } });
+  assert.deepEqual(current().closed, ['1']);
+  assert.deepEqual(current().books, {});
+});
 
 test('stream accepts only selected sequenced books, coalesces bursts and ignores delayed updates', async t => {
   const { send, sub, states, current } = setup(t);

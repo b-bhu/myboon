@@ -1,6 +1,7 @@
 import type { EventContext, EventOutcomeMarket, GeopoliticsMarketDetail } from '../polymarket.types';
+import { parseInspectionTarget } from '../polymarket.navigation';
 import { client } from './client';
-import { assetId, open, type Market, type Match } from './model';
+import { assetId, kickoff, open, type Market, type Match, type Side } from './model';
 import { isCurrentRound, isFastRound } from './rounds';
 
 function number(value: string | null | undefined) {
@@ -9,15 +10,88 @@ function number(value: string | null | undefined) {
 
 // Gamma can return No first. Always pair the label, price and identifier
 // from the same SDK outcome rather than independently sorting token arrays.
-function sides(m: Market) {
+function orderedSides(m: Market): [Side, Side] {
   const { yes, no } = m.outcomes;
   const reversed = /^(no|down|lower)$/i.test(yes.label) && /^(yes|up|higher)$/i.test(no.label);
-  const first = assetId(m, reversed ? 'no' : 'yes');
-  const second = assetId(m, reversed ? 'yes' : 'no');
+  return reversed ? ['no', 'yes'] : ['yes', 'no'];
+}
+
+function sides(m: Market) {
+  const [a, b] = orderedSides(m);
+  const first = assetId(m, a);
+  const second = assetId(m, b);
   if (!m.conditionId || !first || !second || first === second) return null;
   return {
-    outcomes: reversed ? [no, yes] : [yes, no],
+    outcomes: [m.outcomes[a], m.outcomes[b]],
     clobTokenIds: [first, second],
+  };
+}
+
+// Display order is separate from the SDK side carried through inspection and
+// draft handoff. A question with incomplete identifiers remains readable.
+export function binaryDetail(m: Market, event: Match | null, linked?: Side) {
+  if (m.sports.sportsMarketType || (event && (isFastRound(event) || event.parentEventId
+    || event.markets.length !== 1 || event.markets[0].id !== m.id))) return null;
+  const question = m.question?.trim();
+  if (!question || (event?.version && m.version && event.version !== m.version)) return null;
+  const order = orderedSides(m);
+  const duplicate = assetId(m, 'yes') === assetId(m, 'no');
+  const outcomes = order.map(side => {
+    const outcome = m.outcomes[side];
+    const label = outcome.label?.trim();
+    const p = number(outcome.price);
+    const target = !duplicate && label ? parseInspectionTarget({
+      rootEventId: event?.id, eventId: event?.id, marketId: m.id, conditionId: m.conditionId,
+      version: m.version, assetId: assetId(m, side), side,
+    }) : null;
+    return { side, label: label || 'Outcome unavailable', target, probability: p != null && p >= 0 && p <= 1 ? p : null };
+  });
+  if (linked && !outcomes.some(o => o.side === linked && o.target)) return null;
+  const volume = number(m.metrics.volumeNum ?? m.metrics.volume);
+  const deadlines = [kickoff(m.state.endDate), kickoff(event?.schedule.endDate)].filter(Number.isFinite);
+  const { resolutionStatus, umaResolutionStatus } = m.resolution;
+  return {
+    question, outcomes, initial: linked ?? order[0], conditionId: m.conditionId,
+    category: m.category || event?.category, image: m.image || m.icon || event?.image || event?.icon,
+    terms: m.description || event?.description, source: m.resolution.source,
+    volume: volume !== null && volume >= 0 ? volume : null,
+    deadline: deadlines.length ? Math.min(...deadlines) : null,
+    resolved: resolutionStatus === 'resolved' || umaResolutionStatus === 'resolved' || umaResolutionStatus === 'settled',
+    closed: !!(m.state.closed || m.state.closedTime || event?.state.closed || event?.state.ended),
+    active: !!event && eventAvailable(event) && open(m) && !umaResolutionStatus,
+  };
+}
+
+export type BinaryDetail = NonNullable<ReturnType<typeof binaryDetail>>;
+
+/** Once a plain question is verified, a refresh must not retarget either side. */
+export function sameBinaryTargets(previous: BinaryDetail, next: BinaryDetail) {
+  return previous.outcomes.every(({ side, target, label }) => {
+    if (!target) return true;
+    const current = next.outcomes.find(o => o.side === side);
+    return current?.label === label && current.target?.assetId === target.assetId &&
+      current.target.version === target.version && current.target.conditionId === target.conditionId &&
+      current.target.marketId === target.marketId && current.target.eventId === target.eventId;
+  });
+}
+
+export async function fetchBinaryDetail(slug: string, sdk: Pick<typeof client, 'fetchMarket' | 'fetchEvent'> = client) {
+  const market = await sdk.fetchMarket({ slug });
+  if (market.slug !== slug) return null;
+  const id = market.events[0]?.id;
+  if (!id) return binaryDetail(market, null);
+  const event = await sdk.fetchEvent({ id });
+  const line = event.markets.find(m => m.id === market.id);
+  if (event.id !== id || !line || line.conditionId !== market.conditionId || line.version !== market.version ||
+    orderedSides(market).some(side => assetId(line, side) !== assetId(market, side)
+      || line.outcomes[side].label !== market.outcomes[side].label)) return null;
+  // Respect a more restrictive state from either SDK read.
+  const detail = binaryDetail(market, event);
+  const latest = binaryDetail(line, event);
+  if (!detail || !latest) return null;
+  return {
+    ...detail, active: detail.active && latest.active, closed: detail.closed || latest.closed,
+    resolved: detail.resolved || latest.resolved,
   };
 }
 
