@@ -57,6 +57,8 @@ type Props = {
   verify: Parameters<typeof operations.check>[3];
   onResolved?: (row: OperationAttempt) => void;
   onRefused?: (row: OperationAttempt) => void;
+  /** The enclosing draft can outlive this exact quote. Never an authorization callback. */
+  onDetachedReceipt?: (row: OperationAttempt) => void;
 };
 
 export function OperationConfirm(props: Props) {
@@ -64,7 +66,8 @@ export function OperationConfirm(props: Props) {
   return <Control {...props} key={key} />;
 }
 
-function Control({ intent, reviewKey, eligible, label, secondaryText, dispatch, verify, onResolved, onRefused }: Props) {
+function Control({ intent, reviewKey, eligible, label, secondaryText, dispatch, verify, onResolved, onRefused,
+  onDetachedReceipt }: Props) {
   const { rows, error, retry } = useOperations(intent.owner);
   const row = rows && latestAttempt(rows, intent);
   const pending = row?.state === 'pending' || row?.state === 'prepared';
@@ -113,7 +116,15 @@ function Control({ intent, reviewKey, eligible, label, secondaryText, dispatch, 
     try {
       const result = check ? await operations.check(intent, row!.id, current, verify)
         : await operations.start(intent, row?.id ?? null, current, dispatch!);
-      if (!current()) return;
+      if (!current()) {
+        // A stream invalidation can replace the control after dispatch but
+        // before the ACK. Hand off only this submit's own durable receipt.
+        if (!check && AppState.currentState === 'active' && operationsEnabled() &&
+            ((result?.state === 'accepted' && result.orderId) || (result?.state === 'failed' && result.refusal))) {
+          onDetachedReceipt?.(result);
+        }
+        return;
+      }
       if (!result) setNotice('Another check is in progress.');
       else if (result.state === 'accepted' || result.state === 'completed') {
         setDone(true);
@@ -133,7 +144,7 @@ function Control({ intent, reviewKey, eligible, label, secondaryText, dispatch, 
         setBusy(false);
       }
     }
-  }, [rows, row, error, pending, valid, dispatch, done, intent, verify, onResolved, onRefused, retry]);
+  }, [rows, row, error, pending, valid, dispatch, done, intent, verify, onResolved, onRefused, onDetachedReceipt, retry]);
 
   // One read on recovery or after timeout. A late ID permits a new lookup,
   // never another submission. Leave an explicit status action for ambiguity.

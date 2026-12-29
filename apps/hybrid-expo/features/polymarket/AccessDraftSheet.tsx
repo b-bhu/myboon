@@ -83,8 +83,9 @@ type Read = NonNullable<Awaited<ReturnType<typeof readDraft>>>;
 
 export function AccessDraftSheet({ request, close: dismiss }: { request: Request; close: () => void }) {
   const dismissRef = useRef(dismiss);
+  const receiptHost = useRef<object | null>(null);
   useLayoutEffect(() => { dismissRef.current = dismiss; }, [dismiss]);
-  const close = useCallback(() => dismissRef.current(), []);
+  const close = useCallback(() => { receiptHost.current = null; dismissRef.current(); }, []);
   const router = useRouter();
   const poly = usePolymarketWallet();
   const privy = usePrivyWallet();
@@ -152,6 +153,14 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   );
   const refresh = () => setRevision(r => r + 1);
   const subscribed = visible && !wrongOwner && !restoring ? poly.client : null;
+  // A new book or balance read invalidates the old review, not the receipt
+  // for an already dispatched order. Closing or changing accounts ends both.
+  const host = useMemo(() => ({ user, signer, wallet, subscribed, identity }),
+    [user, signer, wallet, subscribed, identity]);
+  useLayoutEffect(() => {
+    receiptHost.current = host;
+    return () => { receiptHost.current = null; };
+  }, [host]);
   const activeSubscription = useRef<typeof subscribed>(null);
   useEffect(() => () => { activeSubscription.current = null; }, [subscribed]);
   usePolymarketUserStream(subscribed, event => {
@@ -345,7 +354,7 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
                 target={result.target} refresh={refresh} /> : undefined,
           confirm: ready && buy?.eligible ? quote =>
             <BuyConfirmation {...ready} quote={quote} context={buy} amount={input.amount}
-              limitInput={input.limitInput} close={close} /> : undefined,
+              limitInput={input.limitInput} close={close} ownsDraft={() => receiptHost.current === host} /> : undefined,
           edit: patch => setInput(prev => ({ ...prev, ...patch })),
           onPress: actionable && !busy && !pending ? advance : undefined,
         }}

@@ -9,7 +9,7 @@ import { assetId } from './catalog/model';
 import { OrderReceiptDetail } from './components/PolymarketActivityDetailModal';
 import { operationKey, type OperationAttempt, type OperationOwner } from './operationGuard';
 import { matchesOwner } from './operationRecovery';
-import { orderReceipt, type OrderEvidence, type OrderReceipt } from './orderReceipt';
+import { orderReceipt, receiptProgress, type OrderEvidence, type OrderReceipt } from './orderReceipt';
 import { fetchOrderEvidence } from './polymarket.api';
 import { getPolymarketInspectionHref } from './polymarket.navigation';
 import { receiptAttempts } from './polymarketActivityState';
@@ -103,7 +103,7 @@ function ReadReceipt({ owner, client, attempt, close, onOpenOrder }: Props) {
   const [active, focus] = useState(false);
   const [revision, retry] = useState(0);
   const refresh = useCallback(() => retry(n => n + 1), []);
-  const hints = useRef({ canceled: false, matched: 0, ids: new Set<string>() });
+  const [progress] = useState(receiptProgress);
   useFocusEffect(useCallback(() => {
     const update = () => focus(AppState.currentState === 'active');
     const listener = AppState.addEventListener('change', update);
@@ -114,16 +114,8 @@ function ReadReceipt({ owner, client, attempt, close, onOpenOrder }: Props) {
   // Private events invalidate, they do not book a fill. REST may still lag
   // behind a cancellation, a cumulative update or a new trade on reconnect.
   usePolymarketUserStream(active && id ? client : null, raw => {
-    const event = raw as { type?: string; payload?: Record<string, unknown> };
-    const p = event?.payload;
-    if (!id || !p) return;
-    if (event.type === 'order' && p.id === id) {
-      if (p.orderEventType === 'CANCELLATION' || /^(?:CANCEL|EXPIRED$)/i.test(String(p.status))) hints.current.canceled = true;
-      if (Number(p.sizeMatched) > hints.current.matched) hints.current.matched = Number(p.sizeMatched);
-    } else if (event.type === 'trade' && (p.takerOrderId === id ||
-        (Array.isArray(p.makerOrders) && p.makerOrders.some(m => m?.orderId === id)))) {
-      if (typeof p.id === 'string') hints.current.ids.add(p.id);
-    } else return;
+    if (!progress.observe(raw, attempt, owner)) return;
+    show({ status: 'pending', orderType: attempt.orderType, fills: [] });
     refresh();
   }, refresh);
 
@@ -138,23 +130,11 @@ function ReadReceipt({ owner, client, attempt, close, onOpenOrder }: Props) {
     void marketFor(attempt, signal).then(value => { if (valid() && value) describe(value); }).catch(() => {});
     void fetchOrderEvidence(client, account, attempt, signal).then(evidence => {
       if (!valid()) return;
-      const hint = hints.current;
-      const next = orderReceipt(attempt, account, evidence);
-      const verified = new Set(next.fills.map(fill => fill.id));
-      const stopped = next.remainder === 'canceled' || next.remainder === 'expired' || next.status === 'not_filled';
-      if ((hint.canceled && !stopped) ||
-          (hint.matched > (next.filled ?? 0)) || [...hint.ids].some(trade => !verified.has(trade))) {
-        show({ status: 'pending', fills: [] });
-      } else {
-        if (stopped) hint.canceled = true;
-        hint.matched = Math.max(hint.matched, next.filled ?? 0);
-        for (const trade of verified) hint.ids.add(trade);
-        show(next);
-      }
+      show(progress.reconcile(attempt, account, evidence));
       state('ready');
     }).catch(() => { if (valid()) state('failed'); });
     return () => controller.abort();
-  }, [client, signer, wallet, active, revision, attempt]);
+  }, [client, signer, wallet, active, revision, attempt, progress]);
 
   useEffect(() => {
     if (active && id && read === 'ready' && ['submitted', 'pending'].includes(receipt.status)) {

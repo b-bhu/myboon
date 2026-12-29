@@ -165,3 +165,80 @@ export function orderReceipt(attempt: OperationAttempt, owner: OperationOwner, e
   return { ...entry, status: quantity ? 'partial' : remainder, remainder, filled: numberOf(quantity),
     unfilled: numberOf(rest), reserved: live ? value : 0, released: live ? undefined : value };
 }
+
+/** One open receipt. A private update can invalidate a slow read, never
+ * establish an execution on its own. Terminal signals survive reconnects. */
+export function receiptProgress() {
+  type Leg = Partial<Pick<OrderReceipt['fills'][number], 'shares' | 'price' | 'hash'>>;
+  const legs = new Map<string, Leg>();
+  let matched = 0;
+  let canceled = false;
+  let rejected = false;
+  let conflict = false;
+  let needsFill = false;
+  function disagrees(id: string, leg: Leg) {
+    const prior = legs.get(id);
+    return (prior?.shares != null && leg.shares != null && prior.shares !== leg.shares) ||
+      (prior?.price != null && leg.price != null && prior.price !== leg.price) ||
+      (prior?.hash && leg.hash && prior.hash !== leg.hash);
+  }
+  function remember(id: string, leg: Leg) {
+    const prior = legs.get(id);
+    if (disagrees(id, leg)) conflict = true;
+    legs.set(id, { price: leg.price ?? prior?.price, shares: leg.shares ?? prior?.shares, hash: leg.hash ?? prior?.hash });
+  }
+  function observe(raw: unknown, attempt: OperationAttempt, owner: OperationOwner) {
+    const event = raw as { type?: string; payload?: Record<string, unknown> };
+    const p = event?.payload;
+    const id = attempt.orderId;
+    if (!id || !p) return false;
+    const status = String(p.status).toUpperCase();
+    let leg = p;
+    if (event.type === 'order' && p.id === id) {
+      if (status === 'INVALID' || status === 'REJECTED') rejected = true;
+      else if (p.orderEventType === 'CANCELLATION' || isCanceledOrder(status) || status === 'EXPIRED') canceled = true;
+      if (status === 'MATCHED') needsFill = true;
+      if (Number(p.sizeMatched) > matched) matched = Number(p.sizeMatched);
+      if (Array.isArray(p.associateTrades)) {
+        for (const trade of p.associateTrades) if (typeof trade === 'string') remember(trade, {});
+      }
+    } else if (event.type === 'trade') {
+      const makers = Array.isArray(p.makerOrders) ? p.makerOrders.filter(m => m?.orderId === id) : [];
+      const taker = p.takerOrderId === id;
+      if (!taker && !makers.length) return false;
+      if (!p.id || typeof p.id !== 'string' || (taker ? makers.length !== 0 : makers.length !== 1) ||
+          status === 'TRADE_STATUS_FAILED' || status === 'FAILED') {
+        conflict = true;
+        return true;
+      }
+      if (!taker) leg = makers[0];
+      const size = taker ? p.size : leg.matchedAmount;
+      remember(p.id, { shares: size == null ? undefined : Number(size),
+        price: leg.price == null ? undefined : Number(leg.price),
+        hash: typeof p.transactionHash === 'string' ? p.transactionHash : undefined });
+    } else return false;
+    if ((leg.assetId != null && leg.assetId !== attempt.target?.assetId) ||
+        (leg.makerAddress && String(leg.makerAddress).toLowerCase() !== owner.wallet.toLowerCase()) ||
+        (leg.side != null && leg.side !== attempt.kind.toUpperCase()) ||
+        (p.conditionId != null && String(p.conditionId).toLowerCase() !== attempt.target?.conditionId.toLowerCase())) {
+      conflict = true;
+    }
+    return true;
+  }
+  function reconcile(attempt: OperationAttempt, owner: OperationOwner, evidence: OrderEvidence): OrderReceipt {
+    const next = orderReceipt(attempt, owner, evidence);
+    const verified = new Set(next.fills.map(fill => fill.id));
+    const stopped = next.remainder === 'canceled' || next.remainder === 'expired' || next.status === 'not_filled';
+    if (conflict || (rejected && next.status !== 'rejected') || (canceled && !stopped) ||
+        (needsFill && !next.filled) || (matched > (next.filled ?? 0)) || [...legs.keys()].some(id => !verified.has(id)) ||
+        next.fills.some(fill => disagrees(fill.id, fill))) {
+      return { status: 'pending', orderType: attempt.orderType, fills: [] };
+    }
+    for (const fill of next.fills) remember(fill.id, fill);
+    if (stopped) canceled = true;
+    if (next.status === 'rejected') rejected = true;
+    matched = Math.max(matched, next.filled ?? 0);
+    return next;
+  }
+  return { observe, reconcile };
+}

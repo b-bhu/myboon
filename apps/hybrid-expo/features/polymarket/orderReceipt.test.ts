@@ -3,6 +3,7 @@ import test, { type TestContext } from 'node:test';
 import { OrderResponseErrorCode, SignatureType, WalletType, type SecureClient } from '@polymarket/client';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import * as access from './accessReturn';
 import * as model from './catalog/model';
 import { navigationFixture } from './navigationSession.fixture';
 import * as operations from './operationGuard';
@@ -384,6 +385,54 @@ test('receipt loading, empty, failed and stale reads retry in place. Stream hint
   assert.equal(h.text(), 'null');
 });
 
+test('an exact invalid order suppresses a stale live reserve until an authoritative invalid read', async t => {
+  const h = mountedReceipt(t);
+  await h.mount();
+  await h.press('Open receipt original');
+  assert.match(h.text(), /Order resting/);
+  const invalid = (id: string) => h.onEvent({ type: 'order', payload: {
+    id, orderEventType: 'UPDATE', status: 'INVALID', sizeMatched: '0',
+  } });
+  await act(async () => invalid('unrelated'));
+  assert.match(h.text(), /Order resting/);
+  await act(async () => invalid('original'));
+  assert.match(h.text(), /Pending confirmation/);
+  assert.doesNotMatch(h.text(), /Reserved|Released from order/);
+  h.read = async () => snapshot({ status: 'INVALID' });
+  await act(async () => h.resync());
+  assert.match(h.text(), /Order rejected/);
+  h.read = async () => snapshot();
+  await act(async () => h.resync());
+  assert.match(h.text(), /Pending confirmation/);
+});
+
+test('failed settlement contradicts the same trade ID even after the order looked fully filled', async t => {
+  const h = mountedReceipt(t);
+  const execution = { ...taker, size: '10' };
+  h.read = async () => snapshot({ status: 'MATCHED', sizeMatched: '10' }, [execution]);
+  await h.mount();
+  await h.press('Open receipt original');
+  assert.match(h.text(), /Order filled/);
+  await act(async () => h.onEvent({ type: 'trade', payload: { ...execution, status: 'TRADE_STATUS_FAILED' } }));
+  await act(async () => h.resync());
+  assert.match(h.text(), /Pending confirmation/);
+  assert.doesNotMatch(h.text(), /Order filled|4 pUSD|View total position/);
+});
+
+test('private matched allocations require the same maker amount and asset, not just a matching ID', () => {
+  for (const leg of [{ price: '0.54' }, { matchedAmount: '3' }, { assetId: '111' }]) {
+    const progress = receipts.receiptProgress();
+    progress.observe({ type: 'trade', payload: { ...maker,
+      makerOrders: [maker.makerOrders[0], { ...maker.makerOrders[1], ...leg }] } }, attempt, owner);
+    assert.equal(progress.reconcile(attempt, owner, snapshot({ sizeMatched: '2' }, [maker])).status, 'pending');
+  }
+  const progress = receipts.receiptProgress();
+  progress.observe({ type: 'trade', payload: maker }, attempt, owner);
+  const stale = { ...maker, makerOrders: [{ ...maker.makerOrders[1], matchedAmount: '1' }] };
+  assert.equal(progress.reconcile(attempt, owner, snapshot({ sizeMatched: '1' }, [stale])).status, 'pending');
+  assert.equal(progress.reconcile(attempt, owner, snapshot({ sizeMatched: '2' }, [maker])).status, 'partial');
+});
+
 test('a cancellation signal waits for the FOK rejection read and never displays a resting reserve', async t => {
   const h = mountedReceipt(t);
   h.rows = [{ ...attempt, orderType: 'FOK' }];
@@ -426,3 +475,118 @@ test('real BuyConfirmation closes the review and opens the scoped receipt only f
   await h.update(host());
   assert.doesNotMatch(h.text(), /Not filled/);
 });
+
+function gate() {
+  let open!: () => void;
+  const wait = new Promise<void>(resolve => { open = resolve; });
+  return { wait, open };
+}
+
+for (const scenario of ['accepted', 'refused', 'pending', 'pre-dispatch', 'dismiss', 'back', 'switch'] as const) {
+  test('mounted draft survives only its own post-dispatch feedback during a private refresh: ' + scenario, async t => {
+    const h = mountedReceipt(t);
+    const { f, client } = h;
+    let raw: string | null = null;
+    const storage = { getItem: async () => raw, setItem: async (_: string, value: string) => { raw = value; } };
+    const confirm = f.load('OperationConfirm.tsx', {
+      './navigationSession': { isPolymarketPreviewEnabled: () => true },
+      './operationGuard': operations, '@react-native-async-storage/async-storage': storage,
+      '@/components/ui/HoldToConfirm': 'Hold',
+      'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+        Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: (s: unknown) => s } },
+    }, { process: { env: { EXPO_PUBLIC_POLYMARKET_OPERATIONS: '1' } } });
+    const ack = gate();
+    const quote = gate();
+    let posts = 0;
+    const trading = f.load('TradingConfirmation.tsx', {
+      './accessReads': {}, './accessReturn': access, './limitBuy': {}, './marketBuy': {},
+      './OperationConfirm': confirm, './operationGuard': operations,
+      './operationRecovery': recovery, './tradePermissions': {}, './orderUnits': { units: () => 1n },
+      './polymarket.api': {
+        postReviewedOrder: async (_c: unknown, _o: unknown, _p: unknown, _e: unknown, ctx: operations.DispatchContext) => {
+          if (scenario === 'pre-dispatch') await ack.wait;
+          await ctx.beforeDispatch({ orderType: 'GTD' });
+          posts++;
+          await ack.wait;
+          if (scenario === 'pending') return 'pending';
+          if (scenario === 'refused') {
+            await ctx.recordIds({ refusal: 'rejected' });
+            return 'failed';
+          }
+          await ctx.recordIds({ orderId: 'original' });
+          return 'accepted';
+        },
+      }, './OrderReceiptSheet': h.sheets,
+    });
+    let reads = 0;
+    let notify!: (event: unknown) => void;
+    const review = { target, expires: Date.now() + 60_000, order: { amount: 3 }, signature: 'original' };
+    const { AccessDraftSheet } = f.load('AccessDraftSheet.tsx', {
+      '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({
+        client, signer: { descriptor: { address: client.account.signer } }, tradingAddress: client.account.wallet,
+        isLoading: false, isReady: true, canSignLocally: true,
+      }) },
+      '@/hooks/usePrivyWallet': { usePrivyWallet: () => ({ isReady: true, userId: 'owner' }) },
+      '@/hooks/useFocusedAppStateInterval': {
+        useFocusedAppStateInterval(callback: (valid: () => boolean) => void, _delay: number,
+          { enabled, resetKey }: { enabled: boolean; resetKey: unknown }) {
+          const latest = React.useRef(callback);
+          latest.current = callback;
+          React.useEffect(() => {
+            if (!enabled) return;
+            let current = true;
+            latest.current(() => current);
+            return () => { current = false; };
+          }, [enabled, resetKey]);
+        },
+      },
+      '@/features/wallet/components/ConnectionSheet': { ConnectionSheet: 'Connect' },
+      '@/features/wallet/components/useConnectionSheet': { useConnectionSheet: () => ({ visible: false }) },
+      './components/OrderComposerSheet': {
+        OrderComposerSheet: ({ access, onClose }: { access: { confirm?: (input: unknown) => React.ReactNode }; onClose(): void }) =>
+          React.createElement('Composer', { onClose }, access.confirm?.({ mode: 'market', review })),
+      },
+      './components/orderComposerMath': { initialLimitInput: () => '55' }, './accessReturn': access,
+      './accessReads': { readDraft: async () => {
+        if (++reads > 1) await quote.wait;
+        return { target, rules: { question: 'Goals' }, access: { venue: 'open', approved: true, availableCash: 5 } };
+      } },
+      './polymarket.errors': {}, './orderbookQuote': { getBestAsk: () => .55, depthLevels: () => ({}) },
+      './usePolymarketMarketStream': { usePolymarketMarketStream: () => ({ books: {}, closed: [] }) },
+      './usePolymarketUserStream': { isPolymarketTradeEvent: () => false,
+        usePolymarketUserStream(_: unknown, event: typeof notify) { notify = event; } },
+      './TradingConfirmation': trading, './OrderReceiptSheet': h.sheets,
+    });
+    function Host() {
+      const [visible, set] = React.useState(true);
+      return React.createElement(h.sheets.OrderReceiptScope, null,
+        visible && React.createElement(AccessDraftSheet, { close: () => set(false),
+          request: { target, side: target.side, label: 'Under', price: .55, question: 'Goals' } }));
+    }
+    const host = () => React.createElement(Host);
+    await h.mount(host());
+    await act(async () => h.find('Hold').props.onConfirm());
+    const latest = async (): Promise<operations.OperationAttempt> => (await confirm.operations.list(owner))[0];
+    assert.equal((await latest()).state, scenario === 'pre-dispatch' ? 'prepared' : 'pending');
+    await act(async () => notify({ type: 'order' }));
+    assert.doesNotMatch(h.text(), /Hold to buy/);
+    await act(async () => quote.open());
+    assert.equal(reads, 2);
+    assert.doesNotMatch(h.text(), /Hold to buy/);
+    if (scenario === 'switch') client.account.wallet = 'different';
+    if (scenario === 'back') f.screenFocused = false;
+    if (scenario === 'dismiss') await act(async () => h.find('Composer').props.onClose());
+    await h.update(host());
+    await act(async () => ack.open());
+    assert.equal(posts, scenario === 'pre-dispatch' ? 0 : 1);
+    assert.equal((await latest()).state, scenario === 'pre-dispatch' || scenario === 'refused' ? 'failed' :
+      scenario === 'pending' ? 'pending' : 'accepted');
+    if (scenario === 'accepted' || scenario === 'refused') {
+      assert.match(h.text(), scenario === 'accepted' ? /Order resting/ : /Order rejected/);
+      assert.doesNotMatch(h.text(), /Hold to buy|Composer/);
+    } else {
+      assert.doesNotMatch(h.text(), /Order resting|Order rejected|Order receipts/);
+      if (scenario === 'pending') assert.doesNotMatch(h.text(), /Hold to buy/);
+    }
+  });
+}

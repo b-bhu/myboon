@@ -63,11 +63,13 @@ export function submitBuy({ client, owner, quote, context, amount, limitInput }:
   }, attempt, verify);
 }
 
-export function BuyConfirmation(props: Buy & { close: () => void }) {
+export function BuyConfirmation(props: Buy & { close: () => void; ownsDraft?: () => boolean }) {
   const { quote, owner, context, client, amount, limitInput, close } = props;
   const { review } = quote;
   const showReceipt = useOrderReceipt();
   const done = (attempt: OperationAttempt) => {
+    if (props.ownsDraft && (!props.ownsDraft() || !matchesOwner(client, owner) ||
+        !attempt.target || !sameTarget(attempt.target, review.target))) return;
     close();
     showReceipt?.({ client, owner, attempt });
   };
@@ -75,7 +77,8 @@ export function BuyConfirmation(props: Buy & { close: () => void }) {
     reviewKey={JSON.stringify([review.signature, review.expires, amount, limitInput])}
     label="Hold to buy" secondaryText={'Up to ' + amount + ' pUSD'}
     eligible={context.eligible && matchesOwner(client, owner) && Date.now() < review.expires}
-    dispatch={attempt => submitBuy(props, attempt)} verify={status(props)} onResolved={done} onRefused={done} />;
+    dispatch={attempt => submitBuy(props, attempt)} verify={status(props)} onResolved={done} onRefused={done}
+    onDetachedReceipt={props.ownsDraft && done} />;
 }
 
 type Setup = Account & { scope: PermissionScope; target: PolymarketInspectionTarget; refresh: () => void };
