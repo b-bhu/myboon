@@ -41,6 +41,7 @@ const api = load('polymarket.api', {
   './catalog/reads': { fetchSportMarketDetail: async (sport, slug) => ({ slug, sport }) },
   './polymarket.signing': { POLYMARKET_BUILDER_CODE: '0x' + '0'.repeat(64) },
   './polymarket.errors': load('polymarket.errors'),
+  './datedOrder': load('datedOrder'),
   './withdraw-impact': {},
   '@myboon/shared/wallet-summary': summary,
 });
