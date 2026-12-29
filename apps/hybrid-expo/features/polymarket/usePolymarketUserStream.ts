@@ -117,11 +117,17 @@ export function terminalOrderIds(rawEvent: unknown, known: OpenOrder[]) {
   const { type, payload } = rawEvent as UserStreamEvent;
   if (type === 'order' && payload && typeof payload.id === 'string') {
     const current = known.find(row => row.id === payload.id);
+    if (current && !sameStreamOrder(payload, current)) return [];
     return terminalOrder(payload, current) ? [payload.id] : [];
   }
   if (type !== 'trade' || !known.length) return [];
   const remaining = new Set(applyPolymarketUserEvent(known, rawEvent).map(row => row.id));
   return known.filter(row => !remaining.has(row.id)).map(row => row.id);
+}
+
+function sameStreamOrder(payload: Record<string, unknown>, current: OpenOrder) {
+  return (!payload.assetId || payload.assetId === current.asset_id) &&
+    (!payload.side || payload.side === current.side);
 }
 
 /** Apply user-stream order/trade events immediately; REST remains the resync authority. */
@@ -136,12 +142,11 @@ export function applyPolymarketUserEvent(openOrders: OpenOrder[], rawEvent: unkn
     if (!id) return openOrders;
     const status = typeof payload.status === 'string' ? payload.status : 'live';
     const current = openOrders.find((order) => order.id === id);
+    if (current && !sameStreamOrder(payload, current)) return openOrders;
     if (terminalOrder(payload, current)) {
       return openOrders.filter((order) => order.id !== id);
     }
     if (!current && status === 'MATCHED' && payload.orderType !== 'GTD' && payload.orderType !== 'GTC') return openOrders;
-    if (current && ((payload.assetId && payload.assetId !== current.asset_id) ||
-        (payload.side && payload.side !== current.side))) return openOrders;
     // Delayed updates must not recreate a completed order. Placement events
     // and the authoritative REST refresh introduce new open rows.
     if (!current && payload.orderEventType === 'UPDATE') return openOrders;

@@ -163,11 +163,9 @@ export function useMoveRun({
       current: ticket.current, reviewedId: transfer.previous, expires: ticket.expires, opened: ticket.opened,
       verify: async () => {
         if (!prediction?.current() || !quote.polymarket) return false;
-        const [fresh, allowed] = await Promise.all([
-          quoteMove(plan, amountUi, { tokens: ticket.tokens, reviewPolymarket: true,
-            recipients: { solana: context.solanaAddress, polymarket: prediction.owner.wallet } }),
-          transfer.verify(protectedMove, quote.polymarket.amount),
-        ]);
+        const fresh = await quoteMove(plan, amountUi, { tokens: ticket.tokens, reviewPolymarket: true,
+          recipients: { solana: context.solanaAddress, polymarket: prediction.owner.wallet } });
+        const allowed = prediction.current() && await transfer.verify(protectedMove, quote.polymarket.amount);
         return prediction.current() && allowed && reviewedQuote(quote, fresh, ticket.expires);
       },
     } : undefined;

@@ -80,7 +80,8 @@ test('a GTD clock or an incomplete MATCHED never unlocks. A reconnect requires a
   const late = await life.reconcileOrders([], [order], [], async () => ({ ...order, status: 'MATCHED' }));
   assert.equal(late.incomplete, true);
   assert.equal(life.executable(late[0]), false);
-  assert.equal(sharesAvailable(sell.asset_id, '12', late)?.locked, 8);
+  assert.equal(funded(late).lockedShares.get(sell.asset_id), 8);
+  assert.equal(sharesAvailable(sell.asset_id, '12', late), null);
   const client = {} as SecureClient;
   life.noteOrderChange(client, { type: 'order', payload: { id: sell.id, orderEventType: 'CANCELLATION', sizeMatched: '5' } });
   const stale = await life.reconcileOrders([sell], [sell], [], async () => sell, life.orderSignals(client));
@@ -225,6 +226,34 @@ test('unlisted stream placement survives repeat reads and a restarted session un
   }
   state.unreadable = false;
   assert.equal((await api.fetchOpenOrders({ ...client }))[0].id, buy.id);
+});
+
+test('unknown FOK debit or sale blocks sizing, prepared holds and resolved FOKs never reserve', async () => {
+  for (const kind of ['buy', 'sell'] as const) {
+    const ref: guard.OperationAttempt = { ...guard.orderIntent(owner, kind, target),
+      state: 'pending', orderType: 'FOK', id: 'operation', createdAt: 1 };
+    for (const state of ['prepared', 'pending', 'accepted', 'completed', 'failed'] as const) {
+      const rows = await life.reconcileOrders([], [], [{ ...ref, state }], never);
+      assert.equal(rows.incomplete, state === 'pending');
+      assert.equal(funded(rows).reservedCash, 0);
+      assert.equal(sharesAvailable(sell.asset_id, '12', rows)?.free, state === 'pending' ? undefined : 12);
+    }
+  }
+});
+
+test('a returned order snapshot is retired on send or stream event, never by preparing a hold', async () => {
+  const { api, client, operations } = harness();
+  const read = await api.fetchOpenOrders(client);
+  await operations.start(guard.orderIntent(owner, 'buy', target), null, enabled, async attempt => {
+    assert.equal(read.current(), true);
+    await attempt.beforeDispatch({ orderType: 'GTC' });
+    assert.equal(read.current(), false);
+    return 'failed';
+  });
+  const newer = await api.fetchOpenOrders(client);
+  assert.equal(newer.current(), true);
+  life.noteOrderChange(client as unknown as SecureClient, { type: 'trade', payload: { id: 'fill' } });
+  assert.equal(newer.current(), false);
 });
 
 test('a new operation invalidates an earlier page before the ticket can size against it', async () => {

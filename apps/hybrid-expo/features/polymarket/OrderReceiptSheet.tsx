@@ -95,7 +95,7 @@ export function OrderReceiptSheet(props: Props) {
   if (orderId && orderId === attempt.orderId) return <OrderManager {...{ client, owner, orderId }}
     close={() => manage(undefined)} />;
   return <ReadReceipt key={JSON.stringify([operationKey(owner), attempt.id, attempt.orderId])} {...props}
-    onOpenOrder={props.onOpenOrder ?? manage} />;
+    onOpenOrder={props.onOpenOrder ? id => { props.close(); props.onOpenOrder?.(id); } : manage} />;
 }
 
 function ReadReceipt({ owner, client, attempt, close, onOpenOrder }: Props) {

@@ -1,7 +1,7 @@
 import type { SecureClient } from '@polymarket/client';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, findNodeHandle, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ActionTray } from '@/components/ui/ActionTray';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { semantic, tokens } from '@/theme';
@@ -60,7 +60,13 @@ export function OrderLink({ label = 'Open orders', ...scope }: Scope & { label?:
     <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label} style={s.link} onPress={() => show(true)}>
       <Text style={s.gold}>{label}</Text>
     </Pressable>
-    {open && <OrderManager {...scope} restoreFocusRef={ref} close={() => show(false)} />}
+    {open && <OrderManager {...scope} restoreFocusRef={ref} close={() => {
+      show(false);
+      requestAnimationFrame(() => {
+        const handle = findNodeHandle(ref.current);
+        if (handle != null) AccessibilityInfo.setAccessibilityFocus(handle);
+      });
+    }} />}
   </>;
 }
 
@@ -122,7 +128,7 @@ function Orders({ orderId, conditionId, conditions, assetId, client, owner, clos
   const labels = useOrderLabels(visible);
   const back = id && !orderId ? () => select(undefined) : close;
   const pending = !!rows?.incomplete;
-  const stale = read !== 'ready' || pending;
+  const stale = read !== 'ready' || pending || (rows?.current && !rows.current());
   const update = () => { refresh(); changed?.(); };
   if (!active || !matchesOwner(client, owner)) return null;
   return <ActionTray visible title={!id ? 'Orders' : row && executable(row) ? 'Cancel order?' : 'Order details'}
@@ -184,7 +190,8 @@ function Review({ row, owner, client, label, eligible, revision, update }: Accou
     {!closed && row.side === 'SELL' && <Text style={s.note}>Remaining shares stay locked until verified.</Text>}
     {!closed && row.side === 'BUY' && <Text style={s.note}>Reserved cash is released only after verification.</Text>}
     {row.order_type === 'GTD' && <Text style={s.note}>{expires
-      ? 'Expires ' + new Date(expires * 1000).toUTCString() : 'Expiry unavailable'}</Text>}
+      ? 'Expires ' + new Date(expires * 1000).toUTCString() + '\nTrading ends ' +
+        new Date((expires - 60) * 1000).toUTCString() : 'Expiry unavailable'}</Text>}
     <Text selectable style={s.note}>Order {row.id}</Text>
     {Number(row.size_matched) > 0 && <>
       {receipt?.fills.map(fill => <Text key={fill.id} style={s.text}>

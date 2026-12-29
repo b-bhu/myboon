@@ -61,8 +61,7 @@ function combine(previous: OpenOrder | undefined, row: OpenOrder): OpenOrder {
 // A stream event retires reads started before the event. Only a private
 // order event (not a counterparty allocation) may introduce an unknown ID.
 export type OrderHint = { matched: number; closed: boolean };
-type Hint = OrderHint;
-const changes = new WeakMap<SecureClient, Map<string, Hint>>();
+const changes = new WeakMap<SecureClient, Map<string, OrderHint>>();
 export function noteOrderChange(client: SecureClient, event: unknown) {
   const e = event as { type?: string; payload?: Record<string, unknown> } | null;
   const p = e?.payload;
@@ -89,7 +88,7 @@ export function orderSignals(client: SecureClient) {
 // exact read, including orders accepted before the first list refresh.
 export async function reconcileOrders(
   previous: OpenOrder[], listed: OpenOrder[], attempts: OperationAttempt[], exact: Lookup,
-  hints = new Map<string, Hint>(), now = Date.now(),
+  hints = new Map<string, OrderHint>(), now = Date.now(),
 ): Promise<OrderSnapshot> {
   const rows = new Map<string, OpenOrder>();
   const lookup = new Set<string>();
@@ -194,9 +193,11 @@ export async function dispatchCancel(attempt: DispatchContext, context: CancelCo
   const { reviewed, exact, current, cancel } = context;
   const valid = () => attempt.current() && current() && executable(reviewed);
   if (!valid()) return 'failed';
-  const fresh = await exact(reviewed.id);
-  if (!valid() || !sameOrder(reviewed, fresh) || !executable(fresh) ||
-      Number(fresh.size_matched) < Number(reviewed.size_matched)) return 'failed';
+  const exactRow = await exact(reviewed.id);
+  if (!valid() || !sameOrder(reviewed, exactRow) ||
+      Number(exactRow.size_matched) < Number(reviewed.size_matched)) return 'failed';
+  const fresh = combine(reviewed, exactRow);
+  if (!executable(fresh)) return 'failed';
   await attempt.beforeDispatch({ orderId: reviewed.id });
   if (!valid() || !executable(fresh)) return 'failed';
   const result = await cancel(fresh.id);
