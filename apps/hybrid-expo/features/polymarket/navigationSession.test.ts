@@ -185,6 +185,20 @@ test('More opens All markets and Back discards the draft before closing the find
   assert.equal(ui.focused.at(-1), 'All markets');
 });
 
+test('More opens Calendar with UTC shortcuts, nested filter Back then focus return', async t => {
+  const ui = await mount(t);
+  await ui.press('More');
+  await ui.press('Calendar');
+  assert.equal(ui.buttons('Upcoming releases').length, 1);
+  await ui.press('Filters');
+  await ui.press('Expected result');
+  await ui.androidBack();
+  assert.equal(ui.buttons('Remove Expected result').length, 0);
+  await ui.androidBack();
+  assert.equal(ui.activeTab(), 'More');
+  assert.equal(ui.focused.at(-1), 'Calendar');
+});
+
 test('visitor returns to the same league, then dismisses sheet, league, Sports and caller in order', async t => {
   const ui = await mount(t);
   assert.equal(ui.activeTab(), 'Discover');
