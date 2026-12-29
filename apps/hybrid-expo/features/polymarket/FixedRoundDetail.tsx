@@ -103,7 +103,8 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
   const [rules, setRules] = useState(false);
   const [historyAttempt, retryHistory] = useState(0);
   const [amount, setAmount] = useState('0');
-  const [draft, setDraft] = useState<{ id: string; session: number; target: number | null }>();
+  const [bookAttempt, refreshBook] = useState(0);
+  const [draft, setDraft] = useState<{ id: string; session: number; target: number | null; price: number }>();
   const trigger = useRef<View>(null);
   const { now, active, session } = useRoundClock(initial.row);
   const { start, end, link } = initial.row;
@@ -121,7 +122,7 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
     ended ? undefined : 60_000);
   const next = useRoundRead(ended ? scope : null, (signal, at) => findLiveRound(initial, signal, at), 15_000);
   const stream = usePolymarketMarketStream([link.upId, link.downId], {
-    conditionId: link.conditionId, enabled: active && phase === 'during' && round.row.active,
+    conditionId: link.conditionId, enabled: active && phase === 'during' && round.row.active, refreshKey: bookAttempt,
   });
   const side = asset === link.upId ? 'Up' : 'Down';
   const quoteFor = (id: string, at: number) => roundQuote(round, stream, id, at, reference.checked,
@@ -228,8 +229,9 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
             <Text style={s.meta}>{odds.failed ? 'Couldn’t load odds.' : 'No odds history for this window.'}</Text>
             <Link label="Retry odds" press={() => retryHistory(n => n + 1)} />
           </>}
-      </> : quote.book ? <OrderbookView book={quote.book} loading={false} />
-        : <Text style={s.meta}>No verified book for {side}.</Text>}
+      </> : <OrderbookView book={quote.book} loading={stream.status === 'connecting'} stale={stream.status === 'degraded'}
+        selected={{ assetId: asset, conditionId: link.conditionId }}
+        retry={phase === 'during' ? () => refreshBook(value => value + 1) : undefined} />}
       {phase === 'during' && !quote.book && <Text style={s.meta}>
         {stream.status === 'degraded' ? 'Order book is stale. Reconnecting…' : 'No verified price for this side.'}
       </Text>}
@@ -255,15 +257,17 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
       accessibilityState={{ disabled: quote.price == null }} disabled={quote.price == null}
       style={[s.button, quote.price != null && { backgroundColor: side === 'Up' ? semantic.sentiment.positive : semantic.sentiment.negative }]}
       onPress={() => {
-        if (quoteFor(asset, Math.max(now, Date.now())).price == null) return;
+        const price = quoteFor(asset, Math.max(now, Date.now())).price;
+        if (price == null) return;
         setAmount('0');
-        setDraft({ id: asset, session, target: round.target });
+        setDraft({ id: asset, session, target: round.target, price });
       }}>
       <Text style={[s.label, quote.price != null && s.dark]}>
         {quote.price == null ? 'Entry paused' : 'Buy ' + side + '   ' + percent(quote.price) + '¢'}
       </Text>
     </Pressable>}
     {!!execution && <OrderComposerSheet visible side={side === 'Up' ? 'yes' : 'no'} pickLabel={side}
+      selectedDepth={{ assetId: asset, conditionId: link.conditionId, expectedPrice: draft?.price, book: quote.book }}
       question={round.question} currentPrice={quote.price} amount={amount} onAmountChange={setAmount}
       executableAvgPrice={execution.executable ? execution.averagePrice : null} minimumOrderSize={quote.book?.minOrderSize}
       availableCash={null} guardrail={preview} onClose={close} onConfirm={() => {}} />}

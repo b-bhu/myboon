@@ -1,5 +1,6 @@
 import { OrderSide } from '@polymarket/client';
 import type { Orderbook, PriceHistory } from '../polymarket.types';
+import { depthLevels } from '../orderbookQuote';
 import { client } from './client';
 import { collect } from './model';
 
@@ -57,25 +58,30 @@ type Book = {
 };
 
 export function mapOrderbook(book: Book): Orderbook {
-  const levels = (rows: Book['bids']) => rows.flatMap(row => {
-    const p = price(row.price);
-    const size = Number(row.size);
-    return p && Number.isFinite(size) && size > 0 ? [{ price: p, size }] : [];
-  });
+  const levels = (rows: Book['bids']) => rows.map(row => ({
+    price: Number(row.price), size: row.size != null && String(row.size).trim() ? Number(row.size) : NaN,
+  }));
   const bids = levels(book.bids);
   const asks = levels(book.asks);
-  const bestBid = bids.length ? Math.max(...bids.map(b => b.price)) : null;
-  const bestAsk = asks.length ? Math.min(...asks.map(a => a.price)) : null;
   const minimum = Number(book.minOrderSize);
   const tick = Number(book.tickSize);
-  return {
+  const snapshot: Orderbook = {
     ...(book.assetId && { assetId: book.assetId }),
     ...(book.conditionId && { conditionId: book.conditionId }),
     ...(tick > 0 && tick < 1 && { tickSize: tick }),
+    ...(book.tickSize != null && !(tick > 0 && tick < 1) && { invalid: true }),
     bids, asks,
-    spread: bestBid != null && bestAsk != null ? Math.abs(bestAsk - bestBid) : null,
+    spread: null,
     minOrderSize: minimum > 0 && Number.isFinite(minimum) ? minimum : null,
     lastPrice: price(book.lastTradePrice),
+  };
+  const depth = depthLevels(snapshot);
+  return {
+    ...snapshot, spread: depth.spread,
+    ...(depth.issue === 'invalid' && { invalid: true }),
+    // Preserve the SDK's best-last ordering for legacy callers.
+    asks: depth.asks.reverse().map(({ price, size }) => ({ price, size })),
+    bids: depth.bids.reverse().map(({ price, size }) => ({ price, size })),
   };
 }
 

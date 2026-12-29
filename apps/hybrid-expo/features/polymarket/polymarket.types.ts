@@ -184,6 +184,9 @@ export interface Orderbook {
   assetId?: string;
   conditionId?: string;
   tickSize?: number;
+  /** Never price a partial snapshot after discarding malformed levels. */
+  invalid?: boolean;
+  stale?: boolean;
   bids: OrderbookLevel[];
   asks: OrderbookLevel[];
   /** Polymarket's minimum outcome-share quantity for this market. */

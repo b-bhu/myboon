@@ -4,6 +4,8 @@ import { fetchLivePrices, fetchOrderbooks, mapOrderbook } from './reads';
 
 export type MarketState = {
   prices: Record<string, number | null>;
+  /** Venue timestamp in milliseconds. A local receive time is not a trade. */
+  priceTimes?: Record<string, number>;
   books: Record<string, Orderbook>;
   status: 'idle' | 'connecting' | 'live' | 'degraded';
   closed: string[];
@@ -23,13 +25,14 @@ type Event = Handle extends AsyncIterable<infer E> ? E : never;
 type Sequence = { epoch: string; value: number };
 
 function midpoint(bid: number, ask: number) {
-  return bid > 0 && ask < 1 && bid <= ask ? (bid + ask) / 2 : null;
+  return bid > 0 && ask < 1 && bid < ask ? (bid + ask) / 2 : null;
 }
 
 function top(book: Orderbook) {
   const bid = Math.max(0, ...book.bids.map(level => level.price));
   const ask = Math.min(1, ...book.asks.map(level => level.price));
-  return { spread: bid && ask < 1 ? ask - bid : null, price: midpoint(bid, ask) };
+  return { spread: bid && ask < 1 && ask > bid ? Number((ask - bid).toFixed(6)) : null,
+    price: book.invalid ? null : midpoint(bid, ask) };
 }
 
 /** Live changes contain the new total size at a price, not a quantity to add. */
@@ -68,6 +71,8 @@ export function watchMarket(
   }
   const sequences = new Map<string, Sequence>();
   const conditions = new Map<string, string>();
+  const priceTimes: Record<string, number> = {};
+  const metadata = new Map<string, number>();
   const confirmed = new Map<string, number>();
   const updated = new Map<string, number>();
   const lastTrade = new Map<string, number>();
@@ -75,6 +80,7 @@ export function watchMarket(
   let stopped = false;
   let generation = 0;
   let failures = 0;
+  let connectingAt = Date.now();
   let handle: Handle | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let render: ReturnType<typeof setTimeout> | undefined;
@@ -82,7 +88,8 @@ export function watchMarket(
   function publish() {
     clearTimeout(render);
     render = undefined;
-    if (!stopped) onState({ ...state, prices: { ...state.prices }, books: { ...state.books }, closed: [...state.closed] });
+    if (!stopped) onState({ ...state, prices: { ...state.prices }, priceTimes: { ...priceTimes },
+      books: { ...state.books }, closed: [...state.closed] });
   }
   function schedule() {
     render ??= setTimeout(publish, 120);
@@ -90,6 +97,8 @@ export function watchMarket(
   function forget(id: string) {
     delete state.books[id];
     delete state.prices[id];
+    delete priceTimes[id];
+    metadata.delete(id);
     confirmed.delete(id);
     sequences.delete(id);
     conditions.delete(id);
@@ -100,7 +109,8 @@ export function watchMarket(
   async function refresh() {
     const now = Date.now();
     const version = generation;
-    const ids = [...active].filter(id => !pending.has(id) && now - (confirmed.get(id) ?? 0) >= QUIET_MS);
+    const ids = [...active].filter(id => !pending.has(id) && (now - (confirmed.get(id) ?? 0) >= QUIET_MS ||
+      (books && now - (metadata.get(id) ?? 0) >= QUIET_MS)));
     if (!ids.length) return;
     ids.forEach(id => pending.add(id));
     try {
@@ -112,19 +122,24 @@ export function watchMarket(
         const book = depth[id];
         // The subscription can deliver a newer book while REST is in flight.
         // WS snapshots sometimes omit the minimum, which REST can still fill.
-        if ((updated.get(id) ?? -1) >= now) {
+        if ((updated.get(id) ?? -1) >= now || (book && now - (confirmed.get(id) ?? 0) < QUIET_MS)) {
           const current = state.books[id];
-          if (current && book && current.conditionId === book.conditionId) {
+          if (current && book && current.conditionId === book.conditionId && !book.invalid && now >= (metadata.get(id) ?? 0)) {
             state.books[id] = {
-              ...current, minOrderSize: current.minOrderSize ?? book.minOrderSize,
+              ...current, minOrderSize: book.minOrderSize,
               ...(!current.tickSize && book.tickSize && { tickSize: book.tickSize }),
             };
+            metadata.set(id, now);
           }
           continue;
         }
         const price = book ? top(book).price : prices[id];
         if (!book && price == null) continue;
-        if (book) state.books[id] = book;
+        if (book) {
+          state.books[id] = book;
+          metadata.set(id, now);
+        }
+        delete priceTimes[id];
         state.prices[id] = price;
         confirmed.set(id, Date.now());
       }
@@ -179,14 +194,22 @@ export function watchMarket(
         return;
       }
       const previous = sequences.get(id);
+      const timestamp = event.payload.timestamp;
+      if (timestamp != null && priceTimes[id] > timestamp) return;
       if (sequence && previous?.epoch === sequence.epoch && sequence.value < previous.value) return;
       if (sequence) sequences.set(id, sequence);
       else sequences.delete(id);
+      const same = conditions.get(id) === conditionId;
       conditions.set(id, conditionId);
+      if (timestamp != null) priceTimes[id] = timestamp;
+      else delete priceTimes[id];
       const book = mapOrderbook(event.payload);
       if (books) {
-        book.minOrderSize ??= state.books[id]?.minOrderSize ?? null;
-        if (!book.tickSize && state.books[id]?.tickSize) book.tickSize = state.books[id].tickSize;
+        const prior = state.books[id];
+        const compatible = prior?.conditionId === conditionId && (same || !previous);
+        if (book.minOrderSize != null) metadata.set(id, now);
+        else if (compatible && now - (metadata.get(id) ?? 0) < STALE_MS) book.minOrderSize = prior.minOrderSize;
+        if (compatible && !book.tickSize && prior.tickSize) book.tickSize = prior.tickSize;
         if (event.payload.timestamp != null) lastTrade.set(id, event.payload.timestamp);
         state.books[id] = book;
       }
@@ -221,6 +244,13 @@ export function watchMarket(
     for (const change of event.payload.priceChanges) {
       const { assetId: id, sequence } = change;
       if (!active.has(id) || conditions.get(id) !== event.payload.conditionId) continue;
+      const time = event.payload.timestamp;
+      if (time != null && time < priceTimes[id]) continue;
+      if (!(Number(change.price) > 0 && Number(change.price) < 1 && Number(change.size) >= 0 &&
+        Number.isFinite(Number(change.size)))) {
+        retryConnection();
+        return;
+      }
       const previous = sequences.get(id);
       if (previous && sequence) {
         if (previous.epoch === sequence.epoch && sequence.value <= previous.value) continue;
@@ -232,6 +262,8 @@ export function watchMarket(
       }
       if (sequence) sequences.set(id, sequence);
       else sequences.delete(id);
+      if (time != null) priceTimes[id] = time;
+      else delete priceTimes[id];
       if (books) {
         const current = state.books[id];
         if (!current) continue;
@@ -252,6 +284,7 @@ export function watchMarket(
     if (stopped || !active.size) return;
     const version = generation;
     state.status = 'connecting';
+    connectingAt = Date.now();
     publish();
     try {
       const socket = await subscribe([...active]);
@@ -272,7 +305,16 @@ export function watchMarket(
 
   const watchdog = setInterval(() => {
     const now = Date.now();
+    if (state.status === 'connecting' && now - connectingAt >= STALE_MS) {
+      retryConnection();
+      return;
+    }
     for (const [id, at] of confirmed) {
+      const book = state.books[id];
+      if (book?.minOrderSize != null && now - (metadata.get(id) ?? 0) >= STALE_MS) {
+        state.books[id] = { ...book, minOrderSize: null };
+        schedule();
+      }
       if (now - at >= STALE_MS) {
         forget(id);
         state.status = 'degraded';

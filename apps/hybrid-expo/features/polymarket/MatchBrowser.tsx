@@ -26,7 +26,9 @@ function Action({ label, active, onPress }: { label: string; active?: boolean; o
   </Pressable>;
 }
 
-function Ticket({ line, pick, close }: { line: FixtureLine; pick: Target; close: () => void }) {
+type Picked = Target & { expectedPrice: number };
+
+function Ticket({ line, pick, close }: { line: FixtureLine; pick: Picked; close: () => void }) {
   const [amount, setAmount] = useState('0');
   const stream = usePolymarketMarketStream([pick.assetId], { conditionId: pick.conditionId });
   const { outcomes } = binarySelection(line.detail, stream, Date.now());
@@ -42,6 +44,7 @@ function Ticket({ line, pick, close }: { line: FixtureLine; pick: Target; close:
   }
   const quote = buildExecutableBuyQuote(outcome.book, Number(amount));
   return <OrderComposerSheet visible disabled question={line.detail.question} side={pick.side} pickLabel={outcome.label}
+    selectedDepth={{ assetId: pick.assetId, conditionId: pick.conditionId, expectedPrice: pick.expectedPrice, book: outcome.book }}
     currentPrice={outcome.price} executableAvgPrice={quote.executable ? quote.averagePrice : null}
     minimumOrderSize={outcome.book?.minOrderSize} availableCash={null} guardrail={preview}
     amount={amount} onAmountChange={setAmount} onClose={close} onConfirm={() => {}} />;
@@ -59,7 +62,7 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
   const [filter, setFilter] = useState('All');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
-  const [pick, setPick] = useState<Target>();
+  const [pick, setPick] = useState<Picked>();
   const [checking, setChecking] = useState(false);
   const [lost, setLost] = useState(false);
   const scroll = useRef(0);
@@ -73,7 +76,7 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
     setChecking(false);
   }, []);
   const key = JSON.stringify(request);
-  const load = useCallback((verify?: Target) => {
+  const load = useCallback((verify?: Picked) => {
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
@@ -149,8 +152,8 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
     <BinaryQuestion key={line.id + ':' + line.detail.outcomes.map(o => o.target?.assetId).join(',')} detail={line.detail}
       attempt={attempt} retry={retry} read={failed ? 'failed' : checking || pick ? 'loading' : 'ready'}
       row={{ label: line.label, selected: !inList && current === line, onInspect: () => inspect(line),
-        onPreview: target => {
-          if (!failed && !checking && !pick && matchLine(data, target) === line) load(target);
+        onPreview: (target, expectedPrice) => {
+          if (!failed && !checking && !pick && matchLine(data, target) === line) load({ ...target, expectedPrice });
         }, onReconnect: retry }} />
   );
   const pageRows = (items: FixtureLine[], from: number, move: (n: number) => void, list: boolean) => {
