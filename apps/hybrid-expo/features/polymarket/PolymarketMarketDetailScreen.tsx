@@ -53,7 +53,8 @@ import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { buildExecutableBuyQuote, getBestAsk } from '@/features/polymarket/orderbookQuote';
 import { getMinimumOrderGuardrail, limitBuyShares } from '@/features/polymarket/minimumOrderSize';
 import { usePositionSellQuotes } from '@/features/polymarket/positionSellQuotes';
-import { makePendingOpenOrder, mergeOpenOrders, prunePendingOpenOrders } from '@/features/polymarket/pendingOpenOrders';
+import { makePendingOpenOrder, mergeOpenOrders, pendingLimit, prunePendingOpenOrders } from '@/features/polymarket/pendingOpenOrders';
+import { legacyDeadline, validGtd } from '@/features/polymarket/datedOrder';
 import {
   applyPolymarketUserEvent,
   isPolymarketTradeEvent,
@@ -335,6 +336,8 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
     poly.client,
     (event) => {
       setOpenOrders((orders) => applyPolymarketUserEvent(orders, event));
+      setPendingOpenOrders(rows => rows.flatMap(row => row.order_type !== 'GTD' ? [row] :
+        applyPolymarketUserEvent([row], event).filter(next => next.id === row.id)));
       if (isPolymarketTradeEvent(event)) void loadPicks();
     },
     loadPicks,
@@ -629,7 +632,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
       // executing at the book average. Size = spend / chosen price.
       const resolvedComposerParams = paramsOverride ?? composerParams;
       const effectiveLimitCents =
-        resolvedComposerParams?.mode === 'limit' && resolvedComposerParams.limitPriceCents > 0
+        resolvedComposerParams?.mode === 'limit'
           ? resolvedComposerParams.limitPriceCents
           : null;
       if (effectiveLimitCents === null && (!quote.executable || quote.limitPrice === null || quote.shares <= 0)) {
@@ -654,12 +657,9 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
       if (effectiveLimitCents !== null) {
         const limitPrice = effectiveLimitCents / 100;
         const limitShares = effectiveShares;
-        const deadline = selectedEventOutcome
-          ? selectedEventOutcome.endDate ?? event?.endDate
-          : detail.endDate;
-        const expirationMs = Date.parse(deadline ?? '');
-        if (!Number.isFinite(expirationMs) || expirationMs <= Date.now() + 60_000) {
-          throw new Error('This market has no future deadline for a limit order. Use a market order instead.');
+        const expiration = selectedEventOutcome ? legacyDeadline(selectedEventOutcome.endDate, event?.endDate) : legacyDeadline(detail.endDate);
+        if (!validGtd(expiration, Date.now())) {
+          throw new Error('Limit orders need a verified expiry at least 3 minutes ahead.');
         }
         const resultLimit = await placeBet(poly.client, {
           tokenID,
@@ -667,25 +667,28 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
           size: limitShares,
           side: 'BUY',
           orderType: 'GTD',
-          expiration: Math.floor(expirationMs / 1_000),
+          expiration,
         });
+        if (walletScopedKeyRef.current !== walletScopedKey) return;
         if (!resultLimit.success) throw new Error(resultLimit.error || 'Order failed');
-        const pendingLimit = makePendingOpenOrder({
-          id: resultLimit.orderID ?? resultLimit.operationId,
+        const pending = pendingLimit(resultLimit, {
+          expiration,
           slug,
           tokenID,
           price: limitPrice,
           size: limitShares,
           outcome: outcomeLabel,
         });
-        setPendingOpenOrders((prev) => [pendingLimit, ...prev.filter((o) => o.id !== pendingLimit.id)]);
+        if (pending) setPendingOpenOrders(prev => [pending, ...prev.filter(o => o.id !== pending.id)]);
         setCashBalance((prev) => (prev === null ? prev : Math.max(prev - amount, 0)));
         collapseNumpad();
         setActiveView('picks');
         setPickScope('market');
         await Promise.allSettled([
           loadPicks(),
-          fetchClobBalance(poly.client).then((b) => setCashBalance(b?.balance ?? null)),
+          fetchClobBalance(poly.client).then(b => {
+            if (walletScopedKeyRef.current === walletScopedKey) setCashBalance(b?.balance ?? null);
+          }),
         ]);
         scheduleFollowUpReconcile();
         return;
@@ -706,6 +709,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
 
       setSubmitStatus('syncing');
       const pendingOrder = makePendingOpenOrder({
+        orderType: 'FOK',
         id: result.orderID ?? result.operationId,
         slug,
         tokenID,
@@ -1192,7 +1196,8 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
           submitting={submitting}
           submittingLabel={submitLabel}
           disabled={marketClosed}
-          limitOrderNote="Cancels automatically at the market deadline."
+          legacyExpiration={selectedEventOutcome ? legacyDeadline(selectedEventOutcome.endDate, event?.endDate) : legacyDeadline(detail.endDate)}
+          limitOrderNote="Any unfilled shares can stay open. Check Open orders for updates."
           onClose={() => {
             setComposerParams(null);
             collapseNumpad();

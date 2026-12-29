@@ -28,7 +28,7 @@ type Props = {
   attempt: number;
   row?: { label: string; selected: boolean; onInspect: () => void;
     winners?: OddsAsset[];
-    onPreview?: (target: PolymarketInspectionTarget, price: number) => void; onReconnect?: () => void };
+    onPreview?: (target: PolymarketInspectionTarget, price: number | null) => void; onReconnect?: () => void };
 };
 
 function percent(value: number) {
@@ -200,8 +200,9 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
       </Pressable>}
       {status === 'Open' && <View style={styles.row}>
         {outcomes.map((o, i) => {
-          const eligible = read === 'ready' && evidence.allow(now) && o.price != null && !!o.target;
-          const price = eligible ? percent(o.price!) + '¢' : 'Unavailable';
+          const limitOnly = o.resting && !!(row?.onPreview || openDraft);
+          const eligible = read === 'ready' && evidence.allow(now) && (o.price != null || limitOnly) && !!o.target;
+          const price = !eligible ? 'Unavailable' : limitOnly ? 'Limit' : percent(o.price!) + '¢';
           const label = 'Buy ' + o.label;
           return (
             <Pressable key={o.side} accessibilityRole="button"
@@ -211,7 +212,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
               onPress={() => {
                 if (!eligible || !o.target || !evidence.allow(Date.now()) || (deadline != null && Date.now() >= deadline)) return;
                 if (row?.onPreview) {
-                  row.onPreview(o.target, o.price!);
+                  row.onPreview(o.target, o.price);
                   return;
                 }
                 if (openDraft) {

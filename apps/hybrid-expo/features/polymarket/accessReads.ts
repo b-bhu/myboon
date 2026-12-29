@@ -86,7 +86,8 @@ export async function readDraft(
   if (!resolutionAllowsEntry(selected.rules, resolution, Date.now()) ||
       market.tokens.filter(t => t.assetId === selected.target.assetId).length !== 1) return null;
   const fees = market.feeInfo && builder?.taker != null ? {
-    ...market.feeInfo, builder: builder.taker, builderCode: POLYMARKET_BUILDER_CODE, tickSize: market.tickSize,
+    ...market.feeInfo, builder: builder.taker, maker: builder.maker,
+    builderCode: POLYMARKET_BUILDER_CODE, tickSize: market.tickSize,
   } : null;
   const exposure = secure && wallet && access.venue === 'open' && access.approved
     ? await readBuyExposure(secure, wallet, event, selected.target).catch(() => null) : null;

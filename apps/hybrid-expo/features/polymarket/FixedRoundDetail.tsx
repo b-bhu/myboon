@@ -101,7 +101,7 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
   const [asset, setAsset] = useState(selected);
   const [rules, setRules] = useState(false);
   const [bookAttempt, refreshBook] = useState(0);
-  const [draft, setDraft] = useState<{ id: string; session: number; target: number | null; price: number }>();
+  const [draft, setDraft] = useState<{ id: string; session: number; target: number | null; price: number | null }>();
   const trigger = useRef<View>(null);
   const { now, active, session } = useRoundClock(initial.row);
   const { start, end, link } = initial.row;
@@ -126,12 +126,13 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
   const quoteFor = (id: string, at: number) => roundQuote(round, stream, id, at, reference.checked,
     spot.checked == null ? null : spot.value ?? null, allowedAt(at));
   const selectedQuote = quoteFor(asset, now);
-  const quote = evidence.allow(now) ? selectedQuote : { ...selectedQuote, price: null };
+  const quote = evidence.allow(now) ? selectedQuote : { ...selectedQuote, price: null, resting: false };
+  const available = quote.price != null || quote.resting;
   const points = chart.value ?? [];
   const current = quote.current;
   const ticks = current && current.t > (points.at(-1)?.t ?? 0) ? [...points, current] : points;
   const approved = draft && draft.session === session && draft.target === round.target && draft.id === asset &&
-    quote.price != null && quote.book;
+    available && quote.book;
   const close = () => {
     setDraft(undefined);
     requestAnimationFrame(() => {
@@ -258,16 +259,16 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
       <Holdings initial={initial} scope={scope} />
     </ScrollView>
     {phase === 'during' && <Pressable accessibilityRole="button" ref={trigger}
-      accessibilityLabel={'Buy ' + side + (quote.price == null ? ' unavailable' : ' ' + percent(quote.price) + '¢')}
-      accessibilityState={{ disabled: quote.price == null }} disabled={quote.price == null}
-      style={[s.button, quote.price != null && { backgroundColor: side === 'Up' ? semantic.sentiment.positive : semantic.sentiment.negative }]}
+      accessibilityLabel={'Buy ' + side + (quote.resting ? ' Limit' : quote.price == null ? ' unavailable' : ' ' + percent(quote.price) + '¢')}
+      accessibilityState={{ disabled: !available }} disabled={!available}
+      style={[s.button, available && { backgroundColor: side === 'Up' ? semantic.sentiment.positive : semantic.sentiment.negative }]}
       onPress={() => {
-        const price = quoteFor(asset, Math.max(now, Date.now())).price;
-        if (!evidence.allow(Date.now()) || price == null) return;
+        const { price, resting } = quoteFor(asset, Math.max(now, Date.now()));
+        if (!evidence.allow(Date.now()) || (price == null && !resting)) return;
         setDraft({ id: asset, session, target: round.target, price });
       }}>
-      <Text style={[s.label, quote.price != null && s.dark]}>
-        {quote.price == null ? 'Entry paused' : 'Buy ' + side + '   ' + percent(quote.price) + '¢'}
+      <Text style={[s.label, available && s.dark]}>
+        {quote.resting ? 'Limit buy ' + side : quote.price == null ? 'Entry paused' : 'Buy ' + side + '   ' + percent(quote.price) + '¢'}
       </Text>
     </Pressable>}
     {!!approved && draft && round.version && <AccessDraftSheet close={close} request={{

@@ -47,7 +47,8 @@ import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { buildExecutableBuyQuote, getBestAsk } from '@/features/polymarket/orderbookQuote';
 import { getMinimumOrderGuardrail, limitBuyShares } from '@/features/polymarket/minimumOrderSize';
 import { usePositionSellQuotes } from '@/features/polymarket/positionSellQuotes';
-import { makePendingOpenOrder, mergeOpenOrders, prunePendingOpenOrders } from '@/features/polymarket/pendingOpenOrders';
+import { makePendingOpenOrder, mergeOpenOrders, pendingLimit, prunePendingOpenOrders } from '@/features/polymarket/pendingOpenOrders';
+import { legacyDeadline, validGtd } from '@/features/polymarket/datedOrder';
 import {
   applyPolymarketUserEvent,
   isPolymarketTradeEvent,
@@ -351,6 +352,8 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
     poly.client,
     (event) => {
       setOpenOrders((orders) => applyPolymarketUserEvent(orders, event));
+      setPendingOpenOrders(rows => rows.flatMap(row => row.order_type !== 'GTD' ? [row] :
+        applyPolymarketUserEvent([row], event).filter(next => next.id === row.id)));
       if (isPolymarketTradeEvent(event)) void loadPicks();
     },
     loadPicks,
@@ -589,12 +592,9 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
       if (activeSelection.current !== tokenID || walletScopedKey !== walletScopedKeyRef.current) return;
       if (!freshBook) throw new Error('Could not verify the order book. Refresh the market and try again.');
       const quote = buildExecutableBuyQuote(freshBook, amount);
-      // Limit mode: rest a GTC order at the user's chosen price instead of
-      // executing at the book average. Size = spend / chosen price. Client-side
-      // GTD (auto-cancel at kickoff) is a flagged follow-up in the PRD.
       const resolvedComposerParams = paramsOverride ?? composerParams;
       const effectiveLimitCents =
-        resolvedComposerParams?.mode === 'limit' && resolvedComposerParams.limitPriceCents > 0
+        resolvedComposerParams?.mode === 'limit'
           ? resolvedComposerParams.limitPriceCents
           : null;
       if (effectiveLimitCents === null && (!quote.executable || quote.limitPrice === null || quote.shares <= 0)) {
@@ -619,9 +619,9 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
       if (effectiveLimitCents !== null) {
         const limitPrice = effectiveLimitCents / 100;
         const limitShares = effectiveShares;
-        const expirationMs = Date.parse(detail.gameStartTime ?? detail.endDate ?? '');
-        if (!Number.isFinite(expirationMs) || expirationMs <= Date.now() + 60_000) {
-          throw new Error('Limit orders are unavailable after kickoff. Use a market order instead.');
+        const expiration = legacyDeadline(detail.gameStartTime, detail.endDate);
+        if (!validGtd(expiration, Date.now())) {
+          throw new Error('Limit orders need a verified expiry at least 3 minutes ahead.');
         }
         const resultLimit = await placeBet(poly.client, {
           tokenID,
@@ -629,25 +629,28 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
           size: limitShares,
           side: 'BUY',
           orderType: 'GTD',
-          expiration: Math.floor(expirationMs / 1_000),
+          expiration,
         });
+        if (walletScopedKeyRef.current !== walletScopedKey) return;
         if (!resultLimit.success) throw new Error(resultLimit.error || 'Order failed');
-        const pendingLimit = makePendingOpenOrder({
-          id: resultLimit.orderID ?? resultLimit.operationId,
+        const pending = pendingLimit(resultLimit, {
+          expiration,
           slug,
           tokenID,
           price: limitPrice,
           size: limitShares,
           outcome: sportOutcomeLabel(outcome),
         });
-        setPendingOpenOrders((prev) => [pendingLimit, ...prev.filter((o) => o.id !== pendingLimit.id)]);
+        if (pending) setPendingOpenOrders(prev => [pending, ...prev.filter(o => o.id !== pending.id)]);
         setCashBalance((prev) => (prev === null ? prev : Math.max(prev - amount, 0)));
         collapseNumpad();
         setActiveView('picks');
         setPickScope('market');
         await Promise.allSettled([
           loadPicks(),
-          fetchClobBalance(poly.client).then((b) => setCashBalance(b?.balance ?? null)),
+          fetchClobBalance(poly.client).then(b => {
+            if (walletScopedKeyRef.current === walletScopedKey) setCashBalance(b?.balance ?? null);
+          }),
         ]);
         scheduleFollowUpReconcile();
         return;
@@ -668,6 +671,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
 
       setSubmitStatus('syncing');
       const pendingOrder = makePendingOpenOrder({
+        orderType: 'FOK',
         id: result.orderID ?? result.operationId,
         slug,
         tokenID,
@@ -1008,7 +1012,8 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
           submitting={submitting}
           submittingLabel={submitLabel}
           disabled={marketClosed}
-          limitOrderNote="Cancels automatically at kickoff."
+          legacyExpiration={legacyDeadline(detail.gameStartTime, detail.endDate)}
+          limitOrderNote="Any unfilled shares can stay open. Check Open orders for updates."
           onClose={collapseNumpad}
           onConfirm={confirmComposer}
         />

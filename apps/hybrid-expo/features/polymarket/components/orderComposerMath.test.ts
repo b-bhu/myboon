@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { buildComposerReview, clampLimitPrice, limitPriceToDollars } from './orderComposerMath';
+import { buildComposerReview, clampLimitPrice, initialLimitInput, limitPriceToDollars } from './orderComposerMath';
+import { parseLimitInput } from '../limitBuy';
 
 // --- buildComposerReview: happy path (57¢ execution, $20 spend) ---
 
@@ -50,6 +51,16 @@ assert.equal(clampLimitPrice(120), 99);
 assert.equal(clampLimitPrice(NaN), 50);
 assert.equal(clampLimitPrice(57.4), 57);
 assert.equal(limitPriceToDollars(57), 0.57);
+
+// Preview drafts preserve fractional ticks. No clamp or silent default.
+assert.equal(initialLimitInput(.0025), '0.25');
+assert.equal(initialLimitInput(.9999), '99.99');
+assert.equal(initialLimitInput(null), '');
+assert.equal(parseLimitInput('28.50'), .285);
+assert.equal(parseLimitInput('0.01'), .0001);
+for (const invalid of ['', '0', '100', '.0001', '22.001', '2e1', '-1', ' 42']) {
+  assert.equal(parseLimitInput(invalid), null);
+}
 assert.equal(limitPriceToDollars(-3), 0.01);
 
 for (const [amount, executionPrice] of [[1.40, 0.28], [2.30, 0.46], [2.80, 0.56]]) {

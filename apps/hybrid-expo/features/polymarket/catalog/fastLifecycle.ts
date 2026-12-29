@@ -1,6 +1,7 @@
 import { PositionFilterType, type SecureClient } from '@polymarket/client';
 import type { RoundLink } from '../inspection';
-import { getBestAsk, getBestBid } from '../orderbookQuote';
+import { depthLevels, getBestAsk, getBestBid } from '../orderbookQuote';
+import { deadlineSeconds, validGtd } from '../datedOrder';
 import { client } from './client';
 import { binance, fetchRoundPage, verifiedWindow } from './crypto';
 import { assetId, type Match } from './model';
@@ -124,8 +125,10 @@ export function roundQuote(round: FixedRound, stream: MarketState, id: string,
   const verified = checked != null && checked >= row.start && checked <= now && now - checked <= 30_000;
   const reference = verified && round.target != null && current != null;
   const price = (!round.restricted || venueAllowed) && reference && ask && (bid == null || bid < ask) ? ask : null;
+  const resting = (!round.restricted || venueAllowed) && reference && !ask && !!book?.tickSize &&
+    !!book.minOrderSize && !depthLevels(book).issue && validGtd(deadlineSeconds(row.end, round.evidence.cutoff), now);
   const difference = verified && current && round.comparable && round.target != null ? current.p - round.target : null;
-  return { book, probability, price, current, difference, verified };
+  return { book, probability, price, resting, current, difference, verified };
 }
 
 function belongs(link: RoundLink, condition: string, asset: string) {

@@ -1,4 +1,4 @@
-import type { OpenOrder, PortfolioPosition, RecentAccountTrade } from '@/features/polymarket/polymarket.api';
+import type { OpenOrder, PlaceBetResult, PortfolioPosition, RecentAccountTrade } from '@/features/polymarket/polymarket.api';
 import type { PolymarketActivityItem } from '@/features/polymarket/polymarketActivityState';
 
 interface PendingOpenOrderParams {
@@ -8,6 +8,10 @@ interface PendingOpenOrderParams {
   outcome: string;
   price: number;
   size: number;
+  side?: 'BUY' | 'SELL';
+  orderType: 'FOK' | 'GTC' | 'GTD';
+  expiration?: number;
+  matched?: number;
 }
 
 export function makePendingOpenOrder(params: PendingOpenOrderParams): OpenOrder {
@@ -16,14 +20,40 @@ export function makePendingOpenOrder(params: PendingOpenOrderParams): OpenOrder 
     status: 'local-pending',
     market: params.slug,
     asset_id: params.tokenID,
-    side: 'BUY',
+    side: params.side ?? 'BUY',
     original_size: String(params.size),
-    size_matched: '0',
+    size_matched: String(params.matched ?? 0),
     price: String(params.price),
     outcome: params.outcome,
     created_at: Date.now(),
-    order_type: 'GTC',
+    order_type: params.orderType,
+    ...(params.orderType === 'GTD' ? { expiration: params.expiration } : {}),
   };
+}
+
+export function isOutstanding(order: OpenOrder) {
+  return !/^(?:CANCEL(?:L)?ED(?:_|$)|MATCHED$|INVALID$|EXPIRED$)/i.test(order.status) &&
+    Number(order.original_size) > Number(order.size_matched);
+}
+
+function keepDatedRemainder(order: OpenOrder, fetched: OpenOrder | undefined) {
+  if (!isOutstanding(order)) return false;
+  if (!fetched || order.asset_id !== fetched.asset_id || order.side !== fetched.side) return true;
+  // A slow REST snapshot may predate an already observed partial fill.
+  return isOutstanding(fetched) && Number(fetched.size_matched) < Number(order.size_matched);
+}
+
+export function pendingLimit(result: PlaceBetResult,
+  params: Omit<PendingOpenOrderParams, 'orderType' | 'expiration' | 'matched'> & { expiration: number }) {
+  if (!result.success || result.status === 'filled') return null;
+  const row = result.datedOrder;
+  const confirmed = row && row.id === result.orderID && row.asset_id === params.tokenID &&
+    row.side === (params.side ?? 'BUY') ? row : null;
+  if (confirmed && !isOutstanding(confirmed)) return null;
+  const matched = Math.max(Number(confirmed?.size_matched ?? 0), result.shares ?? 0);
+  if (matched >= params.size) return null;
+  return makePendingOpenOrder({ ...params, id: result.orderID ?? result.operationId,
+    orderType: 'GTD', matched: Number.isFinite(matched) ? matched : 0 });
 }
 
 export function prunePendingOpenOrders(
@@ -33,7 +63,7 @@ export function prunePendingOpenOrders(
   recentTrades: RecentAccountTrade[] = [],
 ): OpenOrder[] {
   const pendingIds = new Set(pending.map((order) => order.id).filter(Boolean));
-  const fetchedOrderIds = new Set(fetchedOrders.map((order) => order.id).filter(Boolean));
+  const fetchedById = new Map(fetchedOrders.map(order => [order.id, order]));
   const tradedOrderIds = new Set(recentTrades.flatMap((trade) => [trade.takerOrderId, ...trade.makerOrderIds]));
   const remoteAssetCounts = new Map<string, number>();
 
@@ -50,7 +80,10 @@ export function prunePendingOpenOrders(
   return pending.filter((order) => {
     const assetId = order.asset_id?.toLowerCase();
     if (!assetId) return false;
-    if (fetchedOrderIds.has(order.id)) return false;
+    // A partial trade, another order for this asset or an existing holding
+    // does not prove a dated remainder was filled or cancelled.
+    if (order.order_type === 'GTD') return keepDatedRemainder(order, fetchedById.get(order.id));
+    if (fetchedById.has(order.id)) return false;
     if (tradedOrderIds.has(order.id)) return false;
 
     const remoteCount = remoteAssetCounts.get(assetId) ?? 0;
@@ -65,7 +98,7 @@ export function prunePendingOpenOrders(
 
 export function mergeOpenOrders(pending: OpenOrder[], fetched: OpenOrder[]): OpenOrder[] {
   const pendingIds = new Set(pending.map((order) => order.id).filter(Boolean));
-  const fetchedIds = new Set(fetched.map((order) => order.id));
+  const fetchedById = new Map(fetched.map(order => [order.id, order]));
   const fetchedAssetCounts = new Map<string, number>();
   for (const order of fetched) {
     if (pendingIds.has(order.id)) continue;
@@ -74,7 +107,8 @@ export function mergeOpenOrders(pending: OpenOrder[], fetched: OpenOrder[]): Ope
   }
 
   const visiblePending = pending.filter((order) => {
-    if (fetchedIds.has(order.id)) return false;
+    if (order.order_type === 'GTD') return keepDatedRemainder(order, fetchedById.get(order.id));
+    if (fetchedById.has(order.id)) return false;
     const assetId = order.asset_id?.toLowerCase();
     const remoteCount = assetId ? fetchedAssetCounts.get(assetId) ?? 0 : 0;
     if (assetId && remoteCount > 0) {
@@ -84,7 +118,9 @@ export function mergeOpenOrders(pending: OpenOrder[], fetched: OpenOrder[]): Ope
     return true;
   });
 
-  return [...visiblePending, ...fetched];
+  const retained = new Set(visiblePending.map(row => row.id));
+  return [...visiblePending, ...fetched.filter(row =>
+    !retained.has(row.id) && (row.order_type !== 'GTD' || isOutstanding(row)))];
 }
 
 export interface PendingPolymarketAction {

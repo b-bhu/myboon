@@ -90,6 +90,12 @@ test('an opposite tick, missing ask, stale book or different condition never sup
   assert.equal(selected().price, 0.651);
   assert.equal(selected().book?.tickSize, 0.001);
   assert.equal(selected().probability, 0.62);
+  live.books['201'] = { ...book('201', '0.651'), asks: [] };
+  assert.equal(selected().resting, true);
+  live.status = 'degraded';
+  assert.equal(selected().resting, false);
+  live.status = 'live';
+  live.books['201'] = book('201', '0.651');
   live.prices['202'] = 0.75;
   live.books['202'] = book('202', '0.81');
   assert.equal(selected().price, 0.651);

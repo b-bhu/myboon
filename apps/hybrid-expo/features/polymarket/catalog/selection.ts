@@ -1,5 +1,6 @@
 import type { EventContext, PricePoint } from '../polymarket.types';
-import { getBestAsk, getBestBid } from '../orderbookQuote';
+import { depthLevels, getBestAsk, getBestBid } from '../orderbookQuote';
+import { deadlineSeconds, validGtd } from '../datedOrder';
 import type { BinaryDetail } from './details';
 import type { MarketState } from './stream';
 
@@ -18,9 +19,12 @@ export function binarySelection(detail: BinaryDetail, stream: MarketState, now: 
     const ask = getBestAsk(book);
     const bid = getBestBid(book);
     const price = verified && live && ask && ask < 1 && (bid == null || bid < ask) ? ask : null;
+    const expiration = deadlineSeconds(detail.rules.sports ? detail.rules.start : detail.deadline, detail.deadline);
+    const resting = verified && live && !!book?.tickSize && !!book.minOrderSize && !ask &&
+      !depthLevels(book).issue && validGtd(expiration, now);
     const mid = live && id ? stream.prices[id] : null;
     return {
-      ...outcome, book: live ? book : null, price,
+      ...outcome, book: live ? book : null, price, resting,
       probability: mid != null && mid >= 0 && mid <= 1 ? mid : outcome.probability,
     };
   });
