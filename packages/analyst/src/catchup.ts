@@ -174,7 +174,7 @@ export async function catchupMain(o: CatchupMainOptions): Promise<CatchupSummary
       lookup: pgCandidateLookup(pool),
       missLog: (e) => { log(JSON.stringify(e)); },
       // No run creates entities (#567); the sink drops any kind-new target.
-      sink: new PgHandoffSink(pool),
+      sink: new PgHandoffSink(pool, c.entityProposals),
       dropLog: (e) => { log(JSON.stringify(e)); },
       log: (e: JevLogEntry) => { log(JSON.stringify({ event: 'jev_call', ...e })); },
       leaseMs: c.leaseMs,
