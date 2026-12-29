@@ -102,6 +102,7 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
     },
     './SportsHub': { SportsHub: ({ fallback }: { fallback: React.ReactNode }) => fallback },
     './PoliticsHub': { PoliticsHub: 'PoliticsHub' },
+    './WorldHub': { WorldHub: 'WorldHub' },
     './CryptoHub': { CryptoHub: 'CryptoHub' },
     './usePolymarketMarketStream': { usePolymarketMarketStream: () => ({ prices: {}, closed: [], status: options?.status ?? 'live' }) },
     '@/hooks/useFocusedAppStateInterval': polling,
