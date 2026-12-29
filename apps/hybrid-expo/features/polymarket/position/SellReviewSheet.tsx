@@ -1,5 +1,5 @@
 import type { SecureClient } from '@polymarket/client';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,6 +13,7 @@ import { OperationConfirm, operationsEnabled } from '../OperationConfirm';
 import { operationKey, orderIntent, type OperationAttempt, type OperationOwner } from '../operationGuard';
 import { matchesOwner, recoverOrder } from '../operationRecovery';
 import { OrderReceiptSheet } from '../OrderReceiptSheet';
+import { OrderManager } from '../OrderManager';
 import type { PolymarketInspectionTarget } from '../polymarket.navigation';
 import { SetupConfirmation } from '../TradingConfirmation';
 import { isPolymarketTradeEvent, usePolymarketUserStream } from '../usePolymarketUserStream';
@@ -39,14 +40,6 @@ function Stat({ label, value }: { label: string; value: string }) {
   </View>;
 }
 
-export function LockedOrders({ close }: Account & { conditionId: string; assetId: string; close(): void }) {
-  const router = useRouter();
-  return <Action label="View open orders" press={() => {
-    close();
-    router.push({ pathname: '/', params: { openApp: 'polymarket' } });
-  }} />;
-}
-
 export function SellReviewSheet({ wallet, target, close }: Props) {
   const poly = usePolymarketWallet();
   const { client, tradingAddress, polygonAddress } = poly;
@@ -65,6 +58,7 @@ function Sale({ client, owner, poly, target, close }: Account & {
   const [input, edit] = useState<SaleInput>({ shares: '', mode: 'market', cents: '' });
   const [dragging, setDragging] = useState(false);
   const [receipt, showReceipt] = useState<OperationAttempt>();
+  const [orders, showOrders] = useState(false);
   const [enabling, setEnabling] = useState(false);
   const [enableError, setEnableError] = useState(false);
   const [, tick] = useState(0);
@@ -100,8 +94,8 @@ function Sale({ client, owner, poly, target, close }: Account & {
       if (!next.signal.aborted) setStatus('failed');
     }
   }, [client, owner, target]);
-  useFocusedAppStateInterval(load, 15_000, { enabled: !receipt, resetKey: load, runImmediately: true });
-  usePolymarketUserStream(receipt ? null : client, event => {
+  useFocusedAppStateInterval(load, 15_000, { enabled: !receipt && !orders, resetKey: load, runImmediately: true });
+  usePolymarketUserStream(receipt || orders ? null : client, event => {
     if (isPolymarketTradeEvent(event) || (event && typeof event === 'object' && 'type' in event && event.type === 'order')) {
       void load();
     }
@@ -120,6 +114,8 @@ function Sale({ client, owner, poly, target, close }: Account & {
     showReceipt(row);
   };
   if (receipt) return <OrderReceiptSheet attempt={receipt} client={client} owner={owner} close={dismiss} />;
+  if (orders) return <OrderManager client={client} owner={owner} conditionId={target.conditionId}
+    assetId={target.assetId} close={dismiss} />;
 
   const free = data?.inventory?.free ?? 0;
   const result = data && status === 'ready' ? reviewSale(data, input, Date.now()) : null;
@@ -159,8 +155,11 @@ function Sale({ client, owner, poly, target, close }: Account & {
               <Stat label={status === 'ready' ? 'Free shares' : 'Last verified free shares'}
                 value={data.inventory ? String(free) : 'Unavailable'} />
               {!!data.inventory?.locked && <Stat label="Locked by open orders" value={String(data.inventory.locked)} />}
-              {(!data.inventory || !!data.inventory.locked) && <LockedOrders client={client} owner={owner}
-                conditionId={target.conditionId} assetId={target.assetId} close={dismiss} />}
+              {(!data.inventory || !!data.inventory.locked) && <Action label="View open orders" press={() => {
+                if (!active.current || !matchesOwner(client, owner)) return;
+                stop();
+                showOrders(true);
+              }} />}
               <View style={s.modes}>{(['market', 'limit'] as const).map(mode =>
                 <Action key={mode} label={mode === 'market' ? 'Market' : 'Limit'} selected={input.mode === mode}
                   press={() => edit(old => ({ ...old, mode }))} />)}</View>
@@ -212,7 +211,8 @@ function Sale({ client, owner, poly, target, close }: Account & {
                 <SetupConfirmation client={client} owner={owner} target={target} scope={data.scope} refresh={load}
                   verifySale={async () => {
                     const fresh = await readSale(client, owner, target, new AbortController().signal);
-                    return active.current && !!fresh && !!fresh.inventory?.free && sameTarget(fresh.target, target) &&
+                    return active.current && !!fresh && fresh.ordersCurrent?.() !== false &&
+                      !!fresh.inventory?.free && sameTarget(fresh.target, target) &&
                       fresh.scope === data.scope && fresh.venue === data.venue && !fresh.approved;
                   }} /> : null}
             {enabled && <OperationConfirm intent={orderIntent(owner, 'sell', target)}

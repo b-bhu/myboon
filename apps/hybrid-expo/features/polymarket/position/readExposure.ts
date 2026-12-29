@@ -47,6 +47,7 @@ export async function readExposure(secure: SecureClient, owner: string, target: 
   if (!sameOwner() || !selected) return null;
   const eventId = [selected.event.id];
   const orders = await fetchOpenOrders(secure).catch(() => null);
+  if (!sameOwner() || orders?.current?.() === false) return null;
   const [held, closed, activity] = await Promise.all([
     secure.listPositions({
       eventId, status: PositionStatus.Open, filterType: PositionFilterType.Tokens, filterAmount: 0,

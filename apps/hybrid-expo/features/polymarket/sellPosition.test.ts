@@ -12,6 +12,7 @@ import * as quotes from './orderbookQuote';
 import { navigationFixture } from './navigationSession.fixture';
 import * as operations from './operationGuard';
 import * as recovery from './operationRecovery';
+import * as life from './orderLifecycle';
 import { orderReceipt, type OrderEvidence } from './orderReceipt';
 import * as amounts from './orderUnits';
 import type { PortfolioData, PortfolioPosition } from './polymarket.api';
@@ -134,7 +135,7 @@ function simulated(t: TestContext) {
   const state = {
     held: [held], balance: '8000000', locked: '3', limited: false, approved: true, failed: false, ordersCurrent: true,
     created: [] as Record<string, unknown>[], posts: 0, closedOnly: true, ack: true, book,
-    beforeReturn: () => {}, afterPost: async () => {},
+    beforeReturn: () => {}, afterPost: async () => {}, atPermission: () => {}, reads: [] as string[],
   };
   const createOrder = (o: Record<string, unknown>, type: 'FOK' | 'GTC') => {
     state.created.push(o);
@@ -150,6 +151,7 @@ function simulated(t: TestContext) {
     account: { ...owner, walletType: sdk.WalletType.DEPOSIT_WALLET },
     fetchClosedOnlyMode: async () => state.closedOnly,
     async *listPositions({ eventId }: { eventId: string[] }) {
+      state.reads.push('position');
       assert.equal(eventId.join(','), target.eventId);
       if (state.failed) throw Error('offline');
       yield { items: [{ ...held, assetId: '111', outcomeIndex: 0, outcome: 'Over' }], hasMore: true };
@@ -195,6 +197,7 @@ function simulated(t: TestContext) {
   const reads = f.load('position/readSale.ts', {
     '@polymarket/client': sdk,
     '@polymarket/client/actions': { fetchBalanceAllowance: async (_: unknown, params: { assetType: string; assetId: string }) => {
+      state.reads.push('balance');
       assert.equal(params.assetType, sdk.AssetType.CONDITIONAL_V2);
       assert.equal(params.assetId, target.assetId);
       return { balance: state.balance };
@@ -207,13 +210,20 @@ function simulated(t: TestContext) {
     '../operationRecovery': recovery, '../orderUnits': amounts, './sellReview': sale,
     '../catalog/reads': { fetchOrderbook: async () => state.book },
     './exposure': exposure,
-    '../tradePermissions': { missingSalePermissions: async () => state.approved ? [] : [{ standard: 'erc1155' }] },
+    '../tradePermissions': { missingSalePermissions: async () => {
+      state.atPermission();
+      return state.approved ? [] : [{ standard: 'erc1155' }];
+    } },
     './readExposure': exposureReads,
     '../polymarket.api': {
       postReviewedOrder: api(t).postReviewedOrder,
-      fetchOpenOrders: async () => Object.assign(state.locked === '0' ? [] : [
-        { id: 'prior', asset_id: '222', side: 'SELL', original_size: state.locked, size_matched: '1' },
-      ], { current: () => state.ordersCurrent }),
+      fetchOpenOrders: async () => {
+        await Promise.resolve();
+        state.reads.push('orders');
+        return Object.assign(state.locked === '0' ? [] : [
+          { id: 'prior', asset_id: '222', side: 'SELL', original_size: state.locked, size_matched: '1' },
+        ], { current: () => state.ordersCurrent });
+      },
     },
   });
   const read = () => reads.readSale(client, owner, target, new AbortController().signal) as Promise<SaleSnapshot | null>;
@@ -282,6 +292,21 @@ test('the guarded SDK sends exactly the free shares chosen, and a resting GTC ke
   }
 });
 
+test('reservation coverage precedes holdings and remains required through operator review and sizing', async t => {
+  const h = simulated(t);
+  const quote = await h.read();
+  assert.ok(quote);
+  assert.equal(h.state.reads[0], 'orders');
+  assert.deepEqual(h.state.reads.slice(1).sort(), ['balance', 'position']);
+  assert.ok(reviewSale(quote, market, Date.now()).ok);
+  h.state.ordersCurrent = false;
+  assert.equal(reviewSale(quote, market, Date.now()).ok, false);
+  h.state.ordersCurrent = true;
+  h.state.atPermission = () => { h.state.ordersCurrent = false; };
+  await assert.rejects(h.read());
+  assert.equal(h.state.posts, 0);
+});
+
 test('the original sale becomes invalid when holdings, permissions, reservations, owner or consumed depth change', async t => {
   for (const variant of ['fill', 'lock', 'operator', 'owner', 'book', 'watermark']) {
     const h = simulated(t);
@@ -309,7 +334,7 @@ test('an absent or partial SDK position cannot substitute the opposite side or i
   assert.equal(await h.read(), null);
 });
 
-async function mounted(t: TestContext, options: { enabled?: boolean; ready?: boolean; fail?: boolean } = {}) {
+async function mounted(t: TestContext, options: { enabled?: boolean; ready?: boolean; fail?: boolean; orders?: boolean } = {}) {
   const h = simulated(t);
   const { f, disk, client, state } = h;
   state.failed = !!options.fail;
@@ -327,7 +352,22 @@ async function mounted(t: TestContext, options: { enabled?: boolean; ready?: boo
     'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
       Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: (s: unknown) => s } },
   }, { process: { env: { EXPO_PUBLIC_POLYMARKET_OPERATIONS: options.enabled === false ? undefined : '1' } } });
+  const scopedOrder = { id: 'wanted', side: 'SELL', status: 'LIVE', market: target.conditionId, asset_id: target.assetId,
+    order_type: 'GTC', size_matched: '1', original_size: '3', price: '0.4', created_at: 123, outcome: 'Under' };
   const hosts = {
+    ...(options.orders ? { '../OrderManager': f.load('OrderManager.tsx', {
+      'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+        findNodeHandle: () => null, Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: (s: unknown) => s } },
+      '@/components/ui/ActionTray': { ActionTray: 'Tray' }, '@/hooks/usePolymarketWallet': {},
+      './catalog/personalActivity': { readActivityEvents: async () => ({}), personalRows: () => ({ rows: [] }) },
+      './operationGuard': operations, './OperationConfirm': confirmation, './orderLifecycle': life, './operationRecovery': recovery,
+      './orderReceipt': { orderReceipt }, './polymarket.navigation': nav, './usePolymarketUserStream': { usePolymarketUserStream() {} },
+      './polymarket.api': { fetchOpenOrders: async (who: unknown) => {
+        assert.equal(who, client);
+        return [scopedOrder, { ...scopedOrder, id: 'opposite', asset_id: '111', outcome: 'Over' },
+          { ...scopedOrder, id: 'other', market: 'other', outcome: 'Other event' }];
+      } },
+    }) } : {}),
     '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => wallet },
     '@/hooks/useFocusedAppStateInterval': {
       useFocusedAppStateInterval: (load: () => Promise<void>) => React.useEffect(() => { void load(); }, [load]),
@@ -456,8 +496,22 @@ for (const action of ['exit', 'dismiss', 'switch'] as const) {
   });
 }
 
+test('locked sale dismisses the sell modal before opening only this wallet, question and side in Orders', async t => {
+  const h = await mounted(t, { orders: true });
+  assert.equal(h.all('Modal').length, 1);
+  await h.press('View open orders');
+  assert.equal(h.all('Modal').length, 0);
+  assert.equal(h.all('Hold').length, 0);
+  assert.equal(h.all('Tray').length, 1);
+  assert.match(h.text(), /Sell Under at 40¢/);
+  assert.doesNotMatch(h.text(), /Sell Over|Other event/);
+  await act(async () => h.all('Tray')[0].props.onDismiss());
+  assert.equal(h.dismissals(), 1);
+  assert.equal(h.state.posts, 0);
+});
+
 test('expanded sport and generic questions route the exact held side to the same review as Position', async t => {
-  const h = await mounted(t);
+  const h = await mounted(t, { orders: true });
   const routes: unknown[] = [];
   h.f.router.push = to => routes.push(to);
   const { OwnedPicks } = h.f.load('position/OwnedPicks.tsx', { ...h.hosts, './positionLink': links });
@@ -474,6 +528,21 @@ test('expanded sport and generic questions route the exact held side to the same
     './readExposure': { readExposure: async () => ({ selected, position: held, history: [] }) },
   });
   await act(async () => h.tree.update(React.createElement(PositionOverview, { target: links.parsePositionLink(href.params) })));
+  for (const inventory of [null, { locked: 8, free: 0 }]) {
+    held.inventory = inventory;
+    await h.refresh();
+    assert.doesNotMatch(h.text(), /Sell shares/);
+    await h.press('View open orders');
+    assert.match(h.text(), /Sell Under at 40¢/);
+    assert.doesNotMatch(h.text(), /Sell Over|Other event/);
+    held.inventory = { locked: 0, free: 8 };
+    await h.refresh();
+    assert.equal(h.all('Tray').length, 1);
+    held.inventory = snapshot.inventory;
+    await act(async () => h.all('Tray')[0].props.onDismiss());
+    assert.equal(h.all('Tray').length, 0);
+    assert.match(h.text(), /View open orders/);
+  }
   await h.press('Sell shares');
   assert.equal(access.sameTarget(h.all('SellReviewSheet')[0].props.target, target), true);
   assert.equal(h.all('SellReviewSheet')[0].props.wallet, owner.wallet);

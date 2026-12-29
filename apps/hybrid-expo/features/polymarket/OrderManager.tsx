@@ -1,7 +1,7 @@
 import type { SecureClient } from '@polymarket/client';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { AccessibilityInfo, AppState, findNodeHandle, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, findNodeHandle, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { ActionTray } from '@/components/ui/ActionTray';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { semantic, tokens } from '@/theme';
@@ -53,15 +53,18 @@ export function useOrderLabels(rows: OpenOrder[]) {
   return labels?.key === key ? labels.value : undefined;
 }
 
-export function OrderLink({ label = 'Open orders', ...scope }: Scope & { label?: string }) {
+export function OrderLink({ label = 'Open orders', hidden, style, onClose, ...scope }: Scope & {
+  label?: string; hidden?: boolean; style?: StyleProp<ViewStyle>; onClose?(): void;
+}) {
   const [open, show] = useState(false);
   const ref = useRef<View>(null);
   return <>
-    <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label} style={s.link} onPress={() => show(true)}>
+    {!hidden && <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label} style={[s.link, style]} onPress={() => show(true)}>
       <Text style={s.gold}>{label}</Text>
-    </Pressable>
+    </Pressable>}
     {open && <OrderManager {...scope} restoreFocusRef={ref} close={() => {
       show(false);
+      onClose?.();
       requestAnimationFrame(() => {
         const handle = findNodeHandle(ref.current);
         if (handle != null) AccessibilityInfo.setAccessibilityFocus(handle);

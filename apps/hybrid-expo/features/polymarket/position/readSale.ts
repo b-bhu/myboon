@@ -44,7 +44,8 @@ export async function readSale(client: SecureClient, owner: OperationOwner,
   // Establish the reservation watermark first. Never combine earlier position
   // reads with a subsequent release of a sell lock.
   const orders = await fetchOpenOrders(client).catch(() => null);
-  if (!current()) unavailable();
+  const verified = () => current() && orders?.current?.() !== false;
+  if (!verified()) unavailable();
   const [selected, draft, held, closeOnly, balance, book] = await Promise.all([
     verifyMarket({ heldAsset: assetId, conditionId }, signal),
     // Reuse the same public rules, geographic eligibility and CLOB metadata as
@@ -57,7 +58,7 @@ export async function readSale(client: SecureClient, owner: OperationOwner,
     }, { signal }),
     fetchOrderbook(assetId).catch(() => null),
   ]);
-  if (!current() || !selected || !sameTarget(selected.link, target) ||
+  if (!verified() || !selected || !sameTarget(selected.link, target) ||
       typeof balance.balance !== 'string' || !/^\d+$/.test(balance.balance)) unavailable();
   const matches = held.filter(row => row.assetId === assetId);
   // A stale indexer must not permit a repeat sale, or imply a final exit.
@@ -72,13 +73,14 @@ export async function readSale(client: SecureClient, owner: OperationOwner,
     closeOnly === false ? 'open' : closeOnly === true ? 'close-only' : 'unknown';
   const scope = draft.permissionScope;
   const approved = (venue === 'open' || venue === 'close-only') && !(await missingSalePermissions(owner.wallet, scope)).length;
-  if (!current() || (orders && 'current' in orders && typeof orders.current === 'function' && !orders.current())) unavailable();
+  if (!verified()) unavailable();
   const ends = [draft.cutoff, selected.cutoff].filter((ts): ts is number => ts != null);
   return {
     account: operationKey(owner), checked, target, label: selected.label, question: draft.rules.question,
     terms: JSON.stringify([draft.rules.key, draft.rules.terms, draft.rules.source, draft.rules.start]),
     cutoff: ends.length ? Math.min(...ends) : null, reference: draft.rules.target,
-    inventory: sharesAvailable(assetId, row.currentSize, orders), fees: draft.fees, scope, venue, approved, book,
+    inventory: sharesAvailable(assetId, row.currentSize, orders), ordersCurrent: orders?.current,
+    fees: draft.fees, scope, venue, approved, book,
   };
 }
 

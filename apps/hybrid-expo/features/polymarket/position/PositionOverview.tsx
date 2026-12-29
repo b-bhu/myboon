@@ -7,6 +7,7 @@ import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { semantic, tokens } from '@/theme';
 import { useAccessDraft } from '../AccessDraftSheet';
+import { OrderLink } from '../OrderManager';
 import { getPolymarketInspectionHref, type PolymarketInspectionTarget } from '../polymarket.navigation';
 import { useDetailBack } from '../useDetailBack';
 import { isPolymarketTradeEvent, usePolymarketUserStream } from '../usePolymarketUserStream';
@@ -90,9 +91,7 @@ function Pick({ data, fresh, current, sell }: {
           <Text style={s.action}>Add to pick</Text>
         </Pressable> : <Text style={s.note}>No verified offer to add shares. Refresh to check again.</Text>}
       </>}
-      {fresh && (position.inventory?.locked || position.status === 'Ready to collect') ?
-        <Link label={position.status === 'Ready to collect' ? 'Review collection in Profile' : 'Review orders in Profile'}
-          onPress={account} /> : null}
+      {fresh && position.status === 'Ready to collect' && <Link label="Review collection in Profile" onPress={account} />}
     </>}
     <Link label="View market" onPress={viewMarket} />
     {open && position && <View style={s.section}>
@@ -128,7 +127,7 @@ function Pick({ data, fresh, current, sell }: {
 /** Keyed by account and route in PositionDetailScreen. Keep the sale mounted
  * through inventory refreshes, including the exit of the last share. */
 export function PositionOverview({ target }: { target: PositionLink | null }) {
-  const { client, tradingAddress, isLoading } = usePolymarketWallet();
+  const { client, tradingAddress, polygonAddress, isLoading } = usePolymarketWallet();
   const back = useDetailBack();
   const insets = useSafeAreaInsets();
   const [data, setData] = useState<PositionSnapshot | null>();
@@ -169,6 +168,7 @@ export function PositionOverview({ target }: { target: PositionLink | null }) {
   const allowed = !!target && !!client && !!tradingAddress &&
     client.account.wallet.toLowerCase() === tradingAddress.toLowerCase() &&
     (!target.owner || tradingAddress.toLowerCase() === target.owner.toLowerCase());
+  const assetId = data?.selected.link.assetId ?? target?.heldAsset;
   return <View style={[s.screen, { paddingTop: insets.top }]}>
     <AppTopBar left={<AppTopBarIconButton icon="arrow-back" onPress={back} accessibilityLabel="Go back" />}
       center={<AppTopBarTitle>Your pick</AppTopBarTitle>} />
@@ -184,6 +184,14 @@ export function PositionOverview({ target }: { target: PositionLink | null }) {
         {data && <Pick data={data} fresh={status === 'ready'} current={() => focused.current && reviewed.current === data} sell={sell} />}
       </>}
     </ScrollView>
+    {/* The tray is positioned against the screen. Keep its review mounted if
+        a private update releases the lock before the cancel reply arrives. */}
+    {allowed && assetId && polygonAddress && client.account.signer?.toLowerCase() === polygonAddress.toLowerCase() &&
+      <OrderLink key={JSON.stringify([polygonAddress, target.conditionId, assetId])}
+        client={client} owner={{ signer: polygonAddress, wallet: tradingAddress }}
+        style={{ marginHorizontal: tokens.spacing.lg, marginBottom: insets.bottom }}
+        label="View open orders" conditionId={target.conditionId} assetId={assetId}
+        hidden={!data?.position || (!!data.position.inventory && !data.position.inventory.locked)} onClose={load} />}
     {allowed && sale && <SellReviewSheet wallet={tradingAddress} target={sale}
       close={() => { sell(undefined); void load(); }} />}
   </View>;

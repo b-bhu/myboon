@@ -16,6 +16,7 @@ export type SaleSnapshot = {
   scope: PermissionScope; venue: VenueAccess; approved: boolean;
   fees: BuyRates | null;
   inventory: { free: number; locked: number } | null;
+  ordersCurrent?(): boolean;
   book: Orderbook | null;
 };
 
@@ -50,7 +51,7 @@ export function saleExpiry(row: SaleSnapshot) {
 export function reviewSale(row: SaleSnapshot, input: SaleInput, now: number) {
   const { target, inventory, book, fees } = row;
   const expires = saleExpiry(row);
-  if (!Number.isFinite(now) || !Number.isFinite(expires) || now < row.checked || now >= expires ||
+  if (!Number.isFinite(now) || !Number.isFinite(expires) || now < row.checked || now >= expires || row.ordersCurrent?.() === false ||
       (target.roundSlug && (!row.cutoff || !row.reference || !(row.reference > 0)))) {
     return blocked('Quote expired. Refresh the market and account.');
   }
