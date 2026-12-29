@@ -246,6 +246,107 @@ test('MC1520-04/09/10 Expo Liquidity drawing, pan, history, resize, interval, la
   await fresh.close();
 });
 
+test('MC1520-05/06/10 chart reset cancels only its own interval restoration on either side of the venue read', async () => {
+  for (const [market, venueId] of [['Price', 'phoenix-test'], ['Liquidity', 'venue-02'], ['Prediction', 'venue-03']]) {
+    for (const resetFirst of [true, false]) {
+      const disk = new Disk();
+      const venueKey = key('venue', 'A', venueId);
+      const saved = record({ interval: '30m', layouts: { panel: 166 } });
+      disk.bytes.set(venueKey, saved);
+      const read = disk.delay('get', venueKey);
+      const app = await mountPreview(timers, null, disk);
+      await app.press(market);
+      await app.press('Save preferences');
+      await app.press('Two charts');
+      await app.layout(390);
+      await app.press('Zoom in');
+      if (!resetFirst) await act(async () => read.release());
+      await app.press('Reset chart');
+      if (resetFirst) await act(async () => read.release());
+      assert.equal(disk.count('get', venueKey), 1);
+      assert.deepEqual(plots(app).map(p => p.props.pendingInterval?.targetId), [undefined, '30m']);
+      await drainTimers();
+      const intervals = () => plots(app).map(p => p.props.activeIntervalId);
+      assert.deepEqual(intervals(), ['5m', '30m']);
+      assert.deepEqual(sizes(app), [166, 166]);
+      assert.equal(disk.count('set'), 0);
+      assert.equal(disk.bytes.get(venueKey), saved);
+
+      // A later explicit choice on the peer must still reach the reset chart.
+      await change(app, '30m', '15m');
+      await drainTimers();
+      await drainTimers();
+      assert.deepEqual(intervals(), ['15m', '15m']);
+      assert.equal(disk.count('set', venueKey), 1);
+      assert.equal(clock.size, 0);
+      await app.close();
+    }
+  }
+});
+
+test('MC1520-05/10 offscreen venue reads wait for both focus and foreground without reviving reset work', async () => {
+  for (const [market, venueId] of [['Price', 'phoenix-test'], ['Liquidity', 'venue-02'], ['Prediction', 'venue-03']]) {
+    for (const order of ['blur', 'background', 'reset', 'read first']) {
+      const disk = new Disk();
+      const venueKey = key('venue', 'A', venueId);
+      const saved = record({ interval: '30m', layouts: { panel: 166 } });
+      disk.bytes.set(venueKey, saved);
+      const read = disk.delay('get', venueKey);
+      const listeners = new Map<string, Set<() => void>>();
+      let focused = true;
+      const app = await mountPreview(timers, {
+        isFocused: () => focused,
+        addListener(name, fn) {
+          const handlers = listeners.get(name) ?? new Set();
+          listeners.set(name, handlers);
+          handlers.add(fn);
+          return () => handlers.delete(fn);
+        },
+      }, disk);
+      const focus = (value: boolean) => act(async () => {
+        focused = value;
+        listeners.get(value ? 'focus' : 'blur')!.forEach(fn => fn());
+      });
+      const foreground = (value: boolean) => act(async () => {
+        lifecycle.forEach(fn => fn(value ? 'active' : 'background'));
+      });
+      await app.press(market);
+      await app.press('Save preferences');
+      await app.layout(390);
+      if (order === 'reset') {
+        await app.press('Zoom in');
+        await app.press('Reset chart');
+      }
+      if (order === 'read first') {
+        await act(async () => read.release());
+        assert.equal(app.plot().pendingInterval?.targetId, '30m');
+      }
+      const [first, second] = order === 'background' ? [foreground, focus] : [focus, foreground];
+      await first(false);
+      if (order !== 'read first') await act(async () => read.release());
+      assert.equal(app.plot().pendingInterval, null);
+      assert.equal(clock.size, 0);
+      assert.deepEqual(sizes(app), [166]);
+      await second(false);
+      await first(true);
+      assert.equal(clock.size, 0);
+      assert.equal(app.plot().activeIntervalId, '5m');
+      await second(true);
+      await drainTimers();
+      const expected = order === 'reset' || order === 'read first' ? '5m' : '30m';
+      assert.equal(app.plot().activeIntervalId, expected);
+      assert.equal(disk.bytes.get(venueKey), saved);
+      assert.equal(disk.count('set'), 0);
+      await change(app, expected, '15m');
+      await drainTimers();
+      assert.equal(app.plot().activeIntervalId, '15m');
+      assert.equal(disk.count('set', venueKey), 1);
+      await app.close();
+      assert.equal(listeners.get('focus')!.size + listeners.get('blur')!.size, 0);
+    }
+  }
+});
+
 test('MC1520-05/06 paired split restoration preserves viewport, children and newer study and height', async () => {
   for (const edit of [false, true]) {
     const disk = new Disk();

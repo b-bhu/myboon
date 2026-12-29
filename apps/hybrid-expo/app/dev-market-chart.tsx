@@ -91,7 +91,8 @@ function correct(series: MarketSeries): MarketSeries {
 type Snapshot = MarketSnapshot & { transition?: IntervalIntent };
 type Failure = 'Wrong series' | 'Fail' | 'Refuse' | 'Missing anchor';
 
-function useFixture(market: Market, marketKey: string, preferred: string | undefined, accept: (id: string) => void) {
+function useFixture(market: Market, marketKey: string, preferred: string | undefined,
+  hydratingVenue: boolean, accept: (id: string) => void) {
   const navigation = useContext(NavigationContext);
   const [source, setSource] = useState<Snapshot>(() => fixture(market, marketKey, '5m'));
   // Quote ticks are independent of accepted history, including interval and page replies.
@@ -105,12 +106,15 @@ function useFixture(market: Market, marketKey: string, preferred: string | undef
   const [failed, setFailed] = useState<{ intent: IntervalIntent; reason: string; restoring: boolean }>();
   const [history, setHistory] = useState<HistoryState>({});
   const historyRef = useRef<HistoryState>({});
+  const resetDuringRead = useRef(false);
+  const lastPreference = useRef<string | undefined>(undefined);
   const restoration = useRef<IntervalIntent | undefined>(undefined);
   const pendingRef = useRef<IntervalIntent | undefined>(undefined);
   const sourceRef = useRef(source);
   const sequence = useRef(0);
   const [requests, setRequests] = useState({ intervals: 0, pages: 0 });
-  const alive = useRef(false);
+  const canRun = useRef(false);
+  const [visible, setVisible] = useState(false);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const pageTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const intervalTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -118,7 +122,7 @@ function useFixture(market: Market, marketKey: string, preferred: string | undef
 
   function enqueue(action: () => void) {
     const timer = setTimeout(() => {
-      if (timers.current.delete(timer) && alive.current) action();
+      if (timers.current.delete(timer) && canRun.current) action();
     }, slow ? 5000 : 450);
     timers.current.add(timer);
     return timer;
@@ -151,6 +155,8 @@ function useFixture(market: Market, marketKey: string, preferred: string | undef
     pageTimer.current = intervalTimer.current = undefined;
   }
   function invalidate() {
+    resetDuringRead.current = hydratingVenue;
+    lastPreference.current = preferred;
     stopTimers();
     cancel();
     page({});
@@ -162,12 +168,21 @@ function useFixture(market: Market, marketKey: string, preferred: string | undef
     if (historyRef.current.pending) page({ failed: historyRef.current.pending });
   }
   useLayoutEffect(() => {
-    alive.current = true;
-    const blur = navigation?.addListener('blur', suspend);
-    const sub = AppState.addEventListener('change', state => { if (state !== 'active') suspend(); });
+    let focused = navigation?.isFocused() ?? true;
+    let foreground = !AppState.currentState || AppState.currentState === 'active';
+    function sync() {
+      canRun.current = focused && foreground;
+      setVisible(canRun.current);
+      if (!canRun.current) suspend();
+    }
+    sync();
+    const blur = navigation?.addListener('blur', () => { focused = false; sync(); });
+    const focus = navigation?.addListener('focus', () => { focused = true; sync(); });
+    const sub = AppState.addEventListener('change', state => { foreground = state === 'active'; sync(); });
     return () => {
-      alive.current = false;
+      canRun.current = false;
       blur?.();
+      focus?.();
       sub.remove();
       stopTimers();
     };
@@ -183,7 +198,7 @@ function useFixture(market: Market, marketKey: string, preferred: string | undef
 
   function change(intent: IntervalIntent, restoring = false) {
     const from = sourceRef.current;
-    if (!alive.current || intent.marketKey !== from.marketKey || intent.seriesKey !== from.seriesKey ||
+    if (!canRun.current || intent.marketKey !== from.marketKey || intent.seriesKey !== from.seriesKey ||
       !intervals.some(i => i.id === intent.targetId) ||
       (!restoration.current && equivalentInterval(pendingRef.current, intent))) return;
     if (restoration.current || pendingRef.current?.reason === 'pinch') cancel();
@@ -228,6 +243,16 @@ function useFixture(market: Market, marketKey: string, preferred: string | undef
   // A new preference supersedes automatic work. Local selections and chart
   // resets retain ownership of their pending replies.
   useLayoutEffect(() => {
+    // Reset also cancels restoration that has not yet issued an interval request.
+    // Consume the read even if it returned no interval, so later choices still apply.
+    const skipRestore = resetDuringRead.current && !hydratingVenue;
+    if (!hydratingVenue) resetDuringRead.current = false;
+    // Leave an unseen preference for resume, unless reset already superseded it.
+    if (!visible && !skipRestore) return;
+    const changed = preferred !== lastPreference.current;
+    lastPreference.current = preferred;
+    if (!changed || skipRestore) return;
+
     const active = pendingRef.current;
     if (active && (restoration.current === active || active.reason === 'pinch')) cancel(active.requestId);
     if (failed?.restoring || failed?.intent.reason === 'pinch') setFailed(undefined);
@@ -235,10 +260,10 @@ function useFixture(market: Market, marketKey: string, preferred: string | undef
     change({ marketKey, seriesKey: source.seriesKey, requestId: 'restore-' + ++sequence.current,
       targetId: preferred, reason: 'select', focalTimeMs: latest.timeMs, relativeX: 1,
       atLiveEdge: true, visibleDurationMs: 34 * duration(preferred) }, true);
-  }, [preferred]);
+  }, [preferred, hydratingVenue, visible]);
 
   function load(retry = false) {
-    if (!alive.current || sourceRef.current.seriesKey !== source.seriesKey) return;
+    if (!canRun.current || sourceRef.current.seriesKey !== source.seriesKey) return;
     const current = sourceRef.current;
     const cursor = current.series.data[0].timeMs;
     const task = { seriesKey: current.seriesKey, cursor, requestId: ++sequence.current };
@@ -273,7 +298,7 @@ function useFixture(market: Market, marketKey: string, preferred: string | undef
   useEffect(() => {
     if (!running) return;
     let active = true;
-    const timer = setInterval(() => { if (active && alive.current) update(1); }, 500);
+    const timer = setInterval(() => { if (active && canRun.current) update(1); }, 500);
     return () => { active = false; clearInterval(timer); };
   }, [running]);
 
@@ -394,7 +419,7 @@ function Demo({ market, marketKey, user, venue, instrument, enabled, signOut, cl
   });
   const { values, commit } = preferences;
   const { mode = 'candles', auto, visibility } = values;
-  const feed = useFixture(market, marketKey, values.interval, preferences.commitInterval);
+  const feed = useFixture(market, marketKey, values.interval, preferences.status.venue === 'hydrating', preferences.commitInterval);
   const { source, latest } = feed;
   const [selected, select] = useState<MarketCandle | MarketPoint | null>(null);
   const [report, reportViewport] = useState<{ seriesKey: string; viewport: MarketChartViewport }>();
