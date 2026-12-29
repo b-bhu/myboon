@@ -85,9 +85,9 @@ test('confirmed zero is distinct from unverified cash and no positions is a vali
   assert.equal(account.complete, true);
 });
 
-async function mount() {
+async function mount(orders = [buy, sell]) {
   const h = polymarketView(true, false, true);
-  h.data.orders = [buy, sell];
+  h.data.orders = orders;
   h.data.readPositions = async () => portfolio;
   const moves: unknown[] = [];
   let tree!: ReactTestRenderer;
@@ -185,5 +185,66 @@ test('a partial or mismatched snapshot disables financial actions without invent
   assert.match(h.text(), /Account unavailable/);
   assert.doesNotMatch(h.text(), /Liverpool|No positions yet|\$/);
   assert.equal(h.button('Withdraw').disabled, true);
+  h.close();
+});
+
+const fullyReserved = { ...buy, original_size: '6', size_matched: '0', price: '0.5' };
+for (const source of ['order poll', 'MATCHED without a trade'] as const) {
+  test(source + ' cannot release $3 against the pre-fill cash balance', async () => {
+    const h = await mount([fullyReserved]);
+    assert.equal(h.button('Withdraw').disabled, true);
+    assert.match(h.text(), /Available\|\$0\.00/);
+    let finish!: (value: null) => void;
+    h.data.readCash = () => new Promise(resolve => { finish = resolve; });
+    h.data.orders = [];
+    if (source === 'order poll') await h.refresh(7000);
+    else await act(async () => h.data.emit({ type: 'order', payload: { id: buy.id, status: 'MATCHED' } }));
+    assert.match(h.text(), /Available\|\$0\.00/);
+    assert.equal(h.button('Withdraw').disabled, true);
+    assert.equal(h.button('Deposit').disabled, true);
+    await act(async () => finish(null));
+    assert.match(h.text(), /Available\|\$0\.00/);
+    assert.match(h.text(), /out of date/);
+    assert.equal(h.button('Withdraw').disabled, true);
+    h.data.readCash = async () => ({ balance: 0 });
+    await act(async () => h.button('Retry').onPress());
+    assert.equal(h.button('Withdraw').disabled, true);
+    assert.equal(h.button('Deposit').disabled, false);
+    assert.match(h.text(), /Reserved\|\$0\.00/);
+    assert.deepEqual(h.operations, []);
+    h.close();
+  });
+}
+
+test('a delayed order poll cannot overwrite a later stream placement', async () => {
+  const h = await mount([]);
+  assert.equal(h.button('Withdraw').disabled, false);
+  let finish!: (rows: OpenOrder[]) => void;
+  h.data.readOrders = () => new Promise(resolve => { finish = resolve; });
+  await h.refresh(7000);
+  h.data.readOrders = undefined;
+  h.data.orders = [fullyReserved];
+  await act(async () => h.data.emit({ type: 'order', payload: {
+    id: buy.id, orderEventType: 'PLACEMENT', assetId: buy.asset_id, side: 'BUY', originalSize: '6', price: '0.5',
+  } }));
+  assert.equal(h.button('Withdraw').disabled, true);
+  await act(async () => finish([]));
+  assert.equal(h.button('Withdraw').disabled, true);
+  assert.match(h.text(), /Reserved\|\$3\.00/);
+  h.close();
+});
+
+test('a disappearing sell order does not free shares against stale holdings', async () => {
+  const h = await mount([sell]);
+  let finish!: (data: PortfolioData) => void;
+  h.data.readPositions = () => new Promise(resolve => { finish = resolve; });
+  h.data.orders = [];
+  await h.refresh(7000);
+  const cashOut = () => h.tree.root.findAllByType('Pressable' as never)
+    .find(node => /Cash out Liverpool/.test(node.props.accessibilityLabel))!.props;
+  assert.equal(cashOut().disabled, true);
+  await act(async () => finish({ ...portfolio, positions: [winner], openOutcomes: [] }));
+  assert.doesNotMatch(h.text(), /Liverpool/);
+  assert.deepEqual(h.operations, []);
   h.close();
 });

@@ -33,6 +33,8 @@ export function polymarketView(realPositions = false, realCards = false, preview
     client: { account: { wallet: 'deposit' } },
     readPositions: async (): Promise<PortfolioData> => { throw new Error('No fixture'); },
     readCash: async (): Promise<{balance: number} | null> => ({ balance: 3 }),
+    readOrders: undefined as (() => Promise<OpenOrder[]>) | undefined,
+    emit: (_event: unknown) => {},
     ordersFailed: false,
     quoted: [] as string[],
     account: 'ready', orders: [waiting], loading: false, error: null as string | null, reads: 0,
@@ -144,7 +146,7 @@ export function polymarketView(realPositions = false, realCards = false, preview
       fetchPortfolio: () => data.readPositions(),
       fetchOpenOrders: async () => {
         if (data.ordersFailed) throw new Error('Orders unavailable');
-        return data.orders;
+        return data.readOrders ? data.readOrders() : data.orders;
       },
       fetchClobBalance: () => data.readCash(),
       redeemPosition: async () => { operations.push('collect'); return data.collect(); },
@@ -180,7 +182,10 @@ export function polymarketView(realPositions = false, realCards = false, preview
     mocks['@/hooks/useFocusedAppStateInterval'] = {
       useFocusedAppStateInterval: (cb: () => void, ms: number) => intervals.set(ms, cb),
     };
-    mocks['@/features/polymarket/usePolymarketUserStream'] = { usePolymarketUserStream: empty };
+    mocks['@/features/polymarket/usePolymarketUserStream'] = {
+      ...require('../../polymarket/usePolymarketUserStream'),
+      usePolymarketUserStream: (_client: unknown, event: (payload: unknown) => void) => { data.emit = event; },
+    };
     mocks['@/features/polymarket/portfolio/profile-store'] = compile('../../polymarket/portfolio/profile-store.ts');
     for (const hook of ['usePolymarketPortfolioData', 'usePolymarketCashOut']) {
       mocks['@/features/portfolio/polymarket/' + hook] = compile('../../portfolio/polymarket/' + hook + '.ts');
