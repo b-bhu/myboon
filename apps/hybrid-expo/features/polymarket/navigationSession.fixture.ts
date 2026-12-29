@@ -35,8 +35,13 @@ export function navigationFixture() {
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
     './WatchSave': { WatchSaveScope: ({ children }: { children: React.ReactNode }) => children, SaveButton: () => null },
     './Watchlist': { Watchlist: () => null },
-    './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
+    './AccessDraftSheet': {
+      AccessDraftScope: ({ owner, children }: { owner?: string; children: React.ReactNode }) =>
+        React.createElement(React.Fragment, { key: owner }, children),
+      useAccessDraft: () => null,
+    },
     './TradingConfirmation': { operationsEnabled: () => false },
+    './OrderReceiptSheet': { OrderReceiptScope: React.Fragment, useOrderReceipt: () => null, OrderReceipts: 'OrderReceipts' },
     './MarketRules': {
       useRuleEvidence: (rules: { final: boolean }) => ({
         rules, status: rules.final ? 'Resolved' : 'Open', read: 'ready', allow: () => !rules.final,
@@ -78,6 +83,7 @@ export function navigationFixture() {
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 15, bottom: 12 }) },
     'react-native-svg': { __esModule: true, default: 'Svg', Line: 'Line', Path: 'Path' },
     'expo-router': {
+      useLocalSearchParams: () => ({}),
       useRouter: () => router,
       useFocusEffect: (effect: React.EffectCallback) => {
         const active = fixture.screenFocused;

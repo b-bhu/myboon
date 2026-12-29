@@ -2,6 +2,7 @@ import { CancelledSigningError, TransactionFailedError, type SecureClient } from
 import { fetchTransaction } from '@polymarket/client/actions';
 import { hasPermission, permission } from './tradePermissions';
 import type { DispatchContext, OperationAttempt, OperationOwner, OperationResult } from './operationGuard';
+import { orderMatches } from './orderReceipt';
 
 export function matchesOwner(client: SecureClient, owner: OperationOwner) {
   try {
@@ -17,10 +18,9 @@ export async function recoverOrder(
 ): Promise<OperationResult> {
   const { target, orderId, kind } = attempt;
   const valid = () => current() && matchesOwner(client, owner);
+  if (valid() && (kind === 'buy' || kind === 'sell') && attempt.refusal && !orderId) return 'failed';
   if (!valid() || !target || !orderId || (kind !== 'buy' && kind !== 'sell')) return 'pending';
-  const exact = (row: { assetId: string; side: string; makerAddress: string }) =>
-    row.makerAddress.toLowerCase() === owner.wallet.toLowerCase() && row.assetId === target.assetId &&
-    row.side === kind.toUpperCase();
+  const exact = (row: { assetId: string; side: string; makerAddress: string }) => orderMatches(row, owner, attempt);
   const condition = (id: string) => id.toLowerCase() === target.conditionId.toLowerCase();
   try {
     const row = await client.fetchOrder({ orderId: orderId as Parameters<SecureClient['fetchOrder']>[0]['orderId'] });

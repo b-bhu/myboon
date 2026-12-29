@@ -31,8 +31,12 @@ export function makePendingOpenOrder(params: PendingOpenOrderParams): OpenOrder 
   };
 }
 
+export function isCanceledOrder(status: string) {
+  return /^CANCEL(?:L)?ED(?:_|$)/i.test(status);
+}
+
 export function isOutstanding(order: OpenOrder) {
-  return !/^(?:CANCEL(?:L)?ED(?:_|$)|INVALID$|EXPIRED$)/i.test(order.status) &&
+  return !isCanceledOrder(order.status) && !/^(?:INVALID|EXPIRED)$/i.test(order.status) &&
     (order.order_type === 'GTD' || order.status.toUpperCase() !== 'MATCHED') &&
     Number(order.original_size) > Number(order.size_matched);
 }

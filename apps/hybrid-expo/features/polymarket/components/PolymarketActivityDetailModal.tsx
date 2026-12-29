@@ -1,7 +1,10 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { OperationAttempt } from '../operationGuard';
+import type { OrderEvidence, OrderReceipt } from '../orderReceipt';
 import type { PolymarketActivityItem, PolymarketDataFreshness } from '@/features/polymarket/polymarketActivityState';
-import { formatPolymarketFreshness, getPolymarketActivityStatusLabel } from '@/features/polymarket/polymarketActivityState';
+import { formatPolymarketFreshness, getPolymarketActivityStatusLabel, receiptTitles } from '@/features/polymarket/polymarketActivityState';
 import { makeSignedMoneyFormatter, truncateUsd, type MoneyFormatter } from '@/features/polymarket/formatPolymarketMoney';
 import { semantic, tokens } from '@/theme';
 
@@ -210,6 +213,103 @@ export function PolymarketActivityDetailModal({
   );
 }
 
+function decimal(n: number) {
+  return n.toLocaleString('en-US', { maximumFractionDigits: 12 });
+}
+
+function Line({ label, value }: { label: string; value?: string }) {
+  return <View style={styles.line}>
+    <Text style={styles.label}>{label}</Text>
+    <Text selectable style={styles.value}>{value ?? 'Unavailable'}</Text>
+  </View>;
+}
+
+type ReceiptDetailProps = {
+  attempt: OperationAttempt;
+  receipt: OrderReceipt;
+  market?: OrderEvidence['market'];
+  read: 'loading' | 'ready' | 'failed';
+  close(): void;
+  refresh(): void;
+  marketLink(): void;
+  positionLink?: () => void;
+  orderLink?: () => void;
+};
+
+export function OrderReceiptDetail({
+  attempt, receipt, market, read, close, refresh, marketLink, positionLink, orderLink,
+}: ReceiptDetailProps) {
+  const [expanded, expand] = useState(false);
+  const buying = attempt.kind === 'buy';
+  const amount = (n?: number) => n === undefined ? undefined : decimal(n) + ' pUSD';
+  const reserve = (n: number) => buying ? amount(n) : decimal(n) + ' shares';
+  const r = receipt;
+  const type = r.orderType === 'FOK' ? 'Market' : r.orderType ? 'Limit' : '';
+  const remaining = r.remainder === 'resting' ? 'Still open' : r.remainder === 'expired' ? 'Expired' :
+    r.remainder === 'canceled' ? 'Canceled' : 'Unfilled';
+  const link = (label: string, onPress: () => void) => <Pressable accessibilityRole="button"
+    style={styles.receiptLink} onPress={onPress}><Text style={styles.linkLabel}>{label}</Text>
+    <MaterialIcons name="chevron-right" size={18} color={semantic.text.dim} /></Pressable>;
+  return <Modal transparent visible animationType="slide" onRequestClose={close}>
+    <View style={styles.backdrop}>
+      <Pressable style={{ flex: 1 }} accessible={false} onPress={close} />
+      <View style={[styles.sheet, { maxHeight: '92%' }]} accessibilityViewIsModal>
+        <View style={styles.header}>
+          <Text accessibilityRole="header" accessibilityLiveRegion="polite"
+            style={[styles.headerCopy, styles.title]}>{receiptTitles[r.status]}</Text>
+          <Pressable style={styles.receiptClose} accessibilityRole="button" accessibilityLabel="Close receipt" onPress={close}>
+            <MaterialIcons name="close" size={22} color={semantic.text.primary} />
+          </Pressable>
+        </View>
+        <ScrollView>
+          <Text style={styles.question}>{market?.title ?? 'Market ' + attempt.target!.marketId}</Text>
+          <Text style={styles.question}>{buying ? 'Buy' : 'Sell'}   {market?.outcome || r.outcome ||
+            'Token ' + attempt.target!.assetId}</Text>
+          <Text style={styles.market}>{new Date(r.placedAt ?? attempt.createdAt).toLocaleString()}</Text>
+          {read === 'loading' && <Text style={styles.copy}>Checking the latest order and fills…</Text>}
+          {read === 'failed' && <Text accessibilityRole="alert" style={styles.copy}>
+            Could not refresh. Previous details may be out of date.</Text>}
+          {read === 'ready' && (r.status === 'pending' || r.status === 'submitted') &&
+            <Text style={styles.copy}>{r.fills.length ? 'Still checking the rest of this order.' :
+              'No verified execution details yet.'} Check again before placing another order.</Text>}
+          <View style={styles.receipt}>
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.line}
+              onPress={() => expand(!expanded)}>
+              <View style={styles.headerCopy}>
+                <Text style={styles.label}>{r.gross != null ? 'Before fees' : 'Filled shares'}</Text>
+                <Text style={styles.title}>{amount(r.gross) ?? (r.filled == null ? 'Unconfirmed' : decimal(r.filled))}</Text>
+              </View>
+              <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={24} color={semantic.text.primary} />
+            </Pressable>
+            {r.unfilled != null && r.unfilled > 0 && <Line label={remaining} value={decimal(r.unfilled) + ' shares'} />}
+            {r.reserved != null && <Line label="Reserved" value={reserve(r.reserved)} />}
+            {r.released != null && <Line label="Released from order" value={reserve(r.released)} />}
+            {expanded && <>
+              <Line label="Filled shares" value={r.filled == null ? undefined : decimal(r.filled)} />
+              <Line label="Order" value={r.orderType && type + ' ' + r.orderType} />
+              {type === 'Limit' && r.price != null && <Line label="Limit price" value={decimal(r.price * 100) + '¢'} />}
+              {r.expiresAt != null && <Line label="Expiry" value={new Date(r.expiresAt).toLocaleString()} />}
+              <Line label="Average execution" value={r.average == null ? undefined : decimal(r.average * 100) + '¢'} />
+              <Line label="Fee" value={amount(r.fees)} />
+              <Line label={buying ? 'You paid' : 'You received'} value={amount(r.net)} />
+              {r.fills.map(fill => <View key={fill.id}>
+                <Line label={fill.at == null ? 'Fill' : new Date(fill.at).toLocaleString()}
+                  value={decimal(fill.shares) + ' at ' + decimal(fill.price * 100) + '¢'} />
+                <Text selectable style={styles.market}>Trade {fill.id}</Text>
+              </View>)}
+            </>}
+            <Text selectable style={styles.market}>{attempt.orderId ? 'Order ' + attempt.orderId : 'Attempt ' + attempt.id}</Text>
+          </View>
+          {read === 'ready' && orderLink && link('View open order', orderLink)}
+          {read === 'ready' && positionLink && link('View total position', positionLink)}
+          {link('View market', marketLink)}
+          {read !== 'loading' && link(read === 'failed' ? 'Retry' : 'Refresh receipt', refresh)}
+        </ScrollView>
+      </View>
+    </View>
+  </Modal>;
+}
+
 function Metric({
   label,
   value,
@@ -239,6 +339,14 @@ function Metric({
 }
 
 const styles = StyleSheet.create({
+  receiptClose: { alignItems: 'flex-end', justifyContent: 'center', width: 44, height: 44 },
+  receipt: { backgroundColor: semantic.background.surface, marginVertical: 14, padding: 14, borderRadius: 14 },
+  question: { color: semantic.text.primary, fontWeight: '700', fontSize: 15, marginTop: 5 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 7 },
+  label: { flex: 1, color: semantic.text.dim, fontSize: 13 },
+  value: { flex: 1, textAlign: 'right', color: semantic.text.primary, fontWeight: '700', fontSize: 13 },
+  receiptLink: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 8 },
+  linkLabel: { flex: 1, color: semantic.text.primary, fontSize: 15, fontWeight: '700' },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.62)',

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { inertDraft } from '../marketBuy.fixture';
+import { inertDraft, setupDraft } from '../marketBuy.fixture';
 import test from 'node:test';
 import { URL } from 'node:url';
 import { readFileSync } from 'node:fs';
@@ -167,6 +167,104 @@ test('filtering, exact side identity and restriction checks apply across the who
   assert.equal((await browser.readFixture({ target }, undefined, sdk(restricted)))?.selected?.detail.active, false);
   await assert.rejects(browser.readFixture({ target }, undefined, sdk(root, [totals, extras], true)));
   assert.equal((await browser.readFixture({ id: root.id }, undefined, sdk({ ...root, markets: [] }, [])))?.lines.length, 0);
+});
+
+test('Liverpool Under survives deliberate sign-in and credited return through the sport route, never a wallet switch or abandoned screen', async t => {
+  const f = navigationFixture();
+  const data = (await browser.readFixture({ slug: totals.slug }, undefined, sdk()))!;
+  const detail = data.lines.find(l => l.id === '21')!.detail;
+  const target = detail.outcomes[1].target!;
+  const { state, api } = setupDraft(f, 'Sheet', detail.rules);
+  let price = '0.44';
+  let connected = true;
+  const { MatchBrowser } = f.load('MatchBrowser.tsx', {
+    './AccessDraftSheet': api, './accessReads': {}, './BinaryQuestion': { BinaryQuestion: 'Line' },
+    './catalog/discoverHome': status, './catalog/selection': { binarySelection },
+    '@/components/ui/ActionTray': { ActionTray: () => null },
+    './catalog/matchBrowser': { ...browser, readFixture: async () => data },
+    './usePolymarketMarketStream': { usePolymarketMarketStream: () => f.screenFocused && connected ? {
+      ...emptyMarketState(), status: 'live', books: { [target.assetId]: mapOrderbook({
+        conditionId: target.conditionId, assetId: target.assetId, minOrderSize: '1', tickSize: '0.01',
+        asks: [{ price, size: '30' }], bids: [],
+      }) },
+    } : emptyMarketState() },
+  });
+  const shared = { './AccessDraftSheet': api, './navigationSession': { isPolymarketPreviewEnabled: () => true } };
+  const { PolymarketInspectionScreen } = f.load('PolymarketInspectionScreen.tsx', {
+    ...shared, './MatchBrowser': { MatchBrowser }, './BinaryQuestion': {}, './catalog/details': {},
+    './inspection': {}, './polymarket.navigation': { parseInspectionTarget: () => null },
+    './components/EventOutcomeLadder': {}, '@/components/AppProfileButton': { AppProfileButton: 'Profile' },
+  });
+  const { DetailSession } = f.load('DetailSession.tsx', {
+    ...shared, '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({
+      signer: f.wallet && { descriptor: { address: f.wallet } }, tradingAddress: state.wallet,
+    }) },
+  });
+  const route = () => React.createElement(DetailSession, null,
+    React.createElement(PolymarketInspectionScreen, { fixtureSlug: totals.slug, params: {} }));
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(route()); });
+  t.after(async () => { await act(async () => tree.unmount()); });
+  const update = (focused = true) => act(async () => { f.screenFocused = focused; tree.update(route()); });
+  const open = () => act(async () => tree.root.findByProps({ detail }).props.row.onPreview(target, Number(price)));
+  const sheets = () => tree.root.findAllByType('Sheet' as never);
+  const sheet = () => sheets()[0].props;
+  const advance = () => act(async () => sheet().access.onPress());
+  await open();
+  await act(async () => {
+    sheet().onAmountChange('3');
+    sheet().access.edit({ mode: 'limit', limitPriceCents: 32, limitInput: '32' });
+  });
+  assert.equal(sheet().access.label, 'Sign in');
+  await advance();
+  const connection = tree.root.findByType('Connection' as never).props;
+  await act(async () => {
+    connection.onConnected();
+    state.user = 'owner';
+    f.wallet = '0x' + '1'.repeat(40);
+    connection.onClose();
+    tree.update(route());
+  });
+  assert.equal(sheet().access.label, 'Enable trading');
+  await advance();
+  await update();
+  assert.equal(sheet().access.label, 'Add funds');
+  assert.equal(state.setup, 1);
+  await advance();
+  await update(false);
+  assert.equal(sheet().visible, false);
+  const reads = state.reads;
+  state.funds = 5;
+  price = '0.47';
+  connected = false;
+  await update();
+  assert.equal(sheet().selectedDepth.book, null);
+  assert.equal(sheet().access.confirm, undefined);
+  connected = true;
+  await update();
+  assert.ok(state.reads > reads);
+  assert.equal(sheet().amount, '3');
+  assert.equal(sheet().access.mode, 'limit');
+  assert.equal(sheet().access.limitInput, '32');
+  assert.equal(sheet().currentPrice, .47);
+  assert.equal(sheet().selectedDepth.expectedPrice, .44);
+  assert.equal(sheet().buy.target.assetId, '212');
+  assert.equal(sheet().pickLabel, 'Under 2.5');
+  assert.equal(typeof sheet().access.confirm, 'function');
+  f.wallet = '0x' + '2'.repeat(40);
+  await update();
+  assert.equal(sheets().length, 0);
+  await open();
+  await update(false);
+  await update();
+  assert.equal(sheets().length, 0);
+  connected = false;
+  await open();
+  assert.equal(sheets().length, 0);
+  await update(false);
+  connected = true;
+  await update();
+  assert.equal(sheets().length, 0, 'an abandoned price check cannot open a later ticket');
 });
 
 test('direct price preview preserves the inspected book, list and search, and never invokes setup or execution', async t => {
