@@ -45,6 +45,7 @@ import {
   type UpDownRound,
 } from '@/features/polymarket/polymarket.api';
 import { getPolymarketMarketHref, sportForMarketSlug } from '@/features/polymarket/polymarket.navigation';
+import { CryptoHub } from './CryptoHub';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 import type {
   FeedItem,
@@ -854,11 +855,12 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
     return b.volume - a.volume;
   }).slice(0, 3), [allItems, preview]);
   // Subscribe to the cards mounted in each rail, not the entire catalog.
-  const showRound = !preview || destination === 'Discover' || destination === 'Crypto';
+  const showRound = !preview || destination === 'Discover';
   const current = showRound && hourly?.endDate && !hourly.closed && Date.parse(hourly.endDate) > now ? hourly : null;
   const previewItems = previews.filter(item => (!selectedLeague || (item.type === 'match' && item.sport === selectedLeague))
     && (destination === 'Discover' || destination === item.category));
-  const subscribed = trending ? trending.items.slice(pageStart, pageStart + 24) : previewItems;
+  const subscribed = trending ? trending.items.slice(pageStart, pageStart + 24)
+    : destination === 'Crypto' ? [] : previewItems;
   const tokenIds = preview ? subscribed.flatMap(item => item.outcomes.map(o => o.asset)).slice(0, 78)
     : collectTokenIds([
       ...featuredItems,
@@ -1163,6 +1165,8 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
                   </Pressable>
                 ) : !trending.items.some(available) ? <Text style={styles.priceStatus}>No trending predictions</Text> : null}
             />
+          ) : destination === 'Crypto' ? (
+            <CryptoHub session={session} bottom={insets.bottom} remember={remember} />
           ) : <BrowseRows
             key={`${destination}:${selectedLeague ?? ''}`}
             rows={rows}
