@@ -1,5 +1,5 @@
 import { listCatalogEvents, sports } from './catalog';
-import { fixtureStart, verifiedSportsStatus } from './discoverHome';
+import { confirmedFinish, fixtureStart, verifiedSportsStatus } from './discoverHome';
 import { assetId, kickoff, type League, type Match, type Market } from './model';
 import { parseInspectionTarget } from '../polymarket.navigation';
 
@@ -186,7 +186,7 @@ export function sectionFor(event: Match, now: number): Section | 'Schedule' {
     return 'Tournaments';
   }
   const state = verifiedSportsStatus(event, now);
-  if (state === 'closed') return 'Results';
+  if (confirmedFinish(event, now)) return 'Results';
   if (state === 'live') return 'Live now';
   if (state === 'upcoming') return 'Starting soon';
   return 'Schedule';

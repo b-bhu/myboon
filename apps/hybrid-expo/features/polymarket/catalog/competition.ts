@@ -1,5 +1,5 @@
 import { listCatalogEvents } from './catalog';
-import { fixtureStart, verifiedSportsStatus } from './discoverHome';
+import { confirmedFinish, fixtureStart, verifiedSportsStatus } from './discoverHome';
 import { collect, kickoff, type Match } from './model';
 import { eligibleFor, type Competition } from './sportsDirectory';
 
@@ -51,7 +51,7 @@ export function fixture(event: Match, now: number): Fixture | null {
   const verified = verifiedSportsStatus(event, now);
   // A closed or archived contract says nothing about the final whistle.
   const phase: Fixture['status'] = /postpon|cancel|abandon|suspend|delay/.test(status) ? 'Postponed'
-    : event.state.ended || finish <= now || ['final', 'finished', 'ended', 'ft'].includes(status) ? 'Finished'
+    : confirmedFinish(event, now) ? 'Finished'
     : !Number.isFinite(start) ? 'Unconfirmed'
     : verified === 'live' ? 'Live'
     : event.state.active && verified !== 'closed' && start > now ? 'Scheduled' : 'Unconfirmed';

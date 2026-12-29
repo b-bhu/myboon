@@ -5,7 +5,7 @@ import { semantic, tokens } from '@/theme';
 import { BrowseRows, type BrowseRow } from './PolymarketBrowseShell';
 import { DiscoverCard } from './DiscoverCards';
 import { CompetitionScreen } from './CompetitionScreen';
-import { fixtureStart } from './catalog/discoverHome';
+import { confirmedFinish, fixtureStart } from './catalog/discoverHome';
 import { previewFor } from './catalog/feed';
 import type { Match } from './catalog/model';
 import { directorySports, eventSport, sectionEvents, sections, tournamentTarget } from './catalog/sportsDirectory';
@@ -42,12 +42,12 @@ function EventRow({ event, now, observed, remember, fresh }: {
       ? getPolymarketMarketHref(event.slug)
       : { pathname: '/markets/polymarket/inspect', params: { previewEventId: event.id, fixtureSlug: event.slug } });
   };
-  if (item?.type === 'match' && item.status !== 'n/a') return (
+  const finished = confirmedFinish(event, now);
+  if (!finished && item?.type === 'match' && item.status !== 'n/a') return (
     <DiscoverCard item={item} prices={{}} now={now} connected={fresh} league={name} onOpen={open} />
   );
   const start = fixtureStart(event);
   const time = Number.isFinite(start) ? new Date(start).toLocaleString() : 'Time unavailable';
-  const finished = event.state.ended || event.state.closed;
   const result = finished ? ['Finished', event.sports.score].filter(Boolean).join('  ') : 'Status unavailable';
   if (match) return (
     <Pressable ref={trigger} accessibilityRole="button" disabled={!event.slug} onPress={() => open(trigger)} style={s.row}>

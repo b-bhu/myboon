@@ -118,7 +118,8 @@ test('diverse previews, scoped order, pending settlements, unknown schedules and
     heat, spurs, derby, testMatch, open, outright,
     game(21, epl, 50, ['A', 'B']), game(22, epl, 15, ['C', 'D']), game(23, atp, 90, ['E', 'F']),
     { ...derby, id: '30', ended: true, closedTime: at(-5) },
-    { ...spurs, id: '31', closed: true, closedTime: at(-1) },
+    { ...spurs, id: '31', closed: true, closedTime: at(-1), gameStatus: 'FT' },
+    { ...spurs, id: '34', closed: true, closedTime: at(-1), gameStatus: 'In Progress' },
     { ...heat, id: '32', live: false }, { ...heat, id: '33', live: false, markets: [{ ...heat.markets[0], gameStartTime: undefined }] },
   ]);
   const ids = (section: directory.Section | 'Schedule', diverse = false) =>
@@ -128,7 +129,7 @@ test('diverse previews, scoped order, pending settlements, unknown schedules and
   assert.deepEqual(ids('Starting soon', true), ['22', '23', '21']);
   assert.deepEqual(ids('Starting soon'), ['22', '21', '23']);
   assert.deepEqual(ids('Results'), ['31', '30']);
-  assert.deepEqual(ids('Schedule'), ['32', '33']);
+  assert.deepEqual(ids('Schedule').sort(), ['32', '33', '34']);
   assert.deepEqual(ids('Tournaments'), ['60']);
 });
 
