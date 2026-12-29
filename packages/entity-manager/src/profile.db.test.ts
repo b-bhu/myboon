@@ -41,12 +41,13 @@ describe.skipIf(!adminUrl)('#1687 isolated profile reader', () => {
       [id, other],
     );
     await admin.query(`
-      create table atlas.entity_knowledge (
+      create table if not exists atlas.entity_knowledge (
         entity_id uuid not null, batch_id text not null, entity_type text not null, proposed_subtype text,
         fields jsonb not null, research jsonb not null default '[]', review_flags jsonb not null default '[]',
         source_batch text not null, recorded_at timestamptz not null, primary key (entity_id, batch_id)
       );
       grant select on atlas.entity_knowledge to entity_worker;
+      create policy legacy_test_reader on atlas.entity_knowledge for select to entity_worker using (true);
     `);
     const fact = (value: string) => ({ value, sources: ['fixture-' + value] });
     for (const [entity, batch, type, time, value] of [

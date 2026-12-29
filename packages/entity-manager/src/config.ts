@@ -14,6 +14,8 @@ import { rankedMinutes, RANKED_MAX_AGE_MINUTES } from '@myboon/shared/stories';
 import { marketAdapters } from './market-evidence/providers.js';
 import type { Options } from './market-evidence/store.js';
 import type { ProfileApproval } from './profile.js';
+import type { EnrichmentOptions } from './enrichment/jobs.js';
+import { isEntityId } from './profile.js';
 
 /** Server-only JSON list of {entity_id, batch_id, approved_at, revoked_at?}.
  * The reader checks exact IDs and dates at the decision cutoff. Never log this list. */
@@ -89,4 +91,26 @@ export function evidenceOptions(env: ProcessEnvLike = process.env): Options | un
   if (!registry?.length) return;
   return { registry, adapters: marketAdapters(Date.now, fetch, env.COINGECKO_PRO_API_KEY),
     candidateMappings: env.ENTITY_MANAGER_ASSET_CANDIDATES };
+}
+
+export function durableProfiles(env: ProcessEnvLike = process.env): boolean {
+  return env.ENTITY_MANAGER_PROFILE_ENRICHMENT === 'true';
+}
+
+export function enrichmentOptions(env: ProcessEnvLike = process.env): EnrichmentOptions | undefined {
+  if (!durableProfiles(env)) return;
+  try {
+    const registry = JSON.parse(env.ENTITY_MANAGER_PROFILE_SOURCES ?? '{}');
+    const days = JSON.parse(env.ENTITY_MANAGER_PROFILE_FRESHNESS_DAYS ?? '{}');
+    if (!registry || typeof registry !== 'object' || Array.isArray(registry) ||
+        Object.entries(registry).some(([id, source]) => !isEntityId(id) || !source || typeof source !== 'object' || Array.isArray(source))) return;
+    if (!days || typeof days !== 'object' || Array.isArray(days) ||
+        Object.values(days).some(value => typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 3650)) return;
+    const limit = Number(env.ENTITY_MANAGER_PROFILE_MAX_PER_RUN ?? 5);
+    return {
+      registry, days, secAgent: env.ENTITY_MANAGER_PROFILE_SEC_AGENT,
+      providerVersion: env.ENTITY_MANAGER_PROFILE_PROVIDER_VERSION ?? '1',
+      limit: Number.isSafeInteger(limit) && limit > 0 ? limit : 5,
+    };
+  } catch { return; }
 }

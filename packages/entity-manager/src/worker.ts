@@ -7,7 +7,7 @@ import pg from 'pg';
 
 import type { Jev, Llm } from './clients.js';
 import { captureCommitted, type Options as EvidenceOptions } from './market-evidence/store.js';
-import { evidenceOptions, profileApprovals, type ClaimScope } from './config.js';
+import { durableProfiles, evidenceOptions, profileApprovals, type ClaimScope } from './config.js';
 import { decide, emOutcome, MAX_RECENT_ITEMS, signalImage, type DecideResult, type EntityRow, type RecentItem } from './decide.js';
 import { isEntityId, loadEntityProfile, utcCutoff, type ProfileApproval } from './profile.js';
 
@@ -61,7 +61,7 @@ export async function loadReplayInputs(
   const entity = result.rows[0];
   if (!entity) return null;
   const items = await loadRecentItems(db, entity.id, cutoff);
-  const knowledge = await loadEntityProfile(db, entity.id, cutoff, approvals);
+  const knowledge = await loadEntityProfile(db, entity.id, cutoff, approvals, durableProfiles());
   return { entity, items, knowledge };
 }
 
@@ -213,7 +213,7 @@ export async function runOnce(deps: WorkerDeps): Promise<RunSummary> {
       if (!entity) throw new Error(`entity ${h.entity.slug} not found or not active`);
       const cutoff = new Date();
       const items = await loadRecentItems(deps.pool, entity.id);
-      const { profile } = await loadEntityProfile(deps.pool, entity.id, cutoff, approvals);
+      const { profile } = await loadEntityProfile(deps.pool, entity.id, cutoff, approvals, durableProfiles());
       enriched = profile !== null;
       const d = await decide(entity, items, h, deps, profile);
       const inserted: { itemId?: string } = {};
