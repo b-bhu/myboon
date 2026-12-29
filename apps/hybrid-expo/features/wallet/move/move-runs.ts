@@ -8,6 +8,7 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { MoveRun } from './move-plan';
+import { saveTransferEvidence } from '@/features/polymarket/moveTransfer';
 
 const RUNS_STORE = 'wallet.move.runs.v1';
 
@@ -16,6 +17,7 @@ const RUNS_STORE = 'wallet.move.runs.v1';
  * The record is stored newest first and replaces any older copy of itself.
  */
 export async function saveMoveRun(run: MoveRun): Promise<void> {
+  if (run.polymarket) await saveTransferEvidence(AsyncStorage, run);
   if (run.completed >= run.steps.length) {
     await removeMoveRun(run.id);
     return;

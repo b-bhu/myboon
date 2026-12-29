@@ -253,6 +253,7 @@ function loadOverview(
   realPosition = false,
   ReceivePanel: React.ComponentType<RenderProps> = () => null,
   previewProfile = false,
+  takeFunding: (deposit: string) => unknown = () => undefined,
 ) {
   const source = ts.transpileModule(
     readFileSync(new URL("./HomeWalletOverview.tsx", import.meta.url), "utf8"),
@@ -557,6 +558,7 @@ function loadOverview(
     "@/features/wallet/app-view/AppView": venue,
     "@/features/home/open-app-param": require("../home/open-app-param"),
     "@/features/polymarket/navigationSession": { isPolymarketPreviewEnabled: () => previewProfile },
+    "@/features/polymarket/fundingReturn": { takeFunding },
     "./useWalletController": {},
     "./useVenueReturn": {},
     "@/features/chain/chain.contract": {},
@@ -3915,5 +3917,47 @@ test("detail prices respect mint, precision, gaps, accessibility, compact layout
   act(() => retry.props.onPress());
   await act(async () => { requests[4](prices); });
   assert.equal(price().props.accessibilityValue.text, "$1.00");
+  act(() => tree.unmount());
+});
+
+test("preview Profile Move preserves direction and Back, fresh Add funds returns only from its opening", () => {
+  let returns = 0;
+  let credits = 0;
+  let direct = false;
+  const l = loadOverview(undefined, false, undefined, true, deposit =>
+    direct && deposit === "deposit" ? () => { credits++; } : undefined);
+  let tree!: ReactTestRenderer;
+  const render = (openApp?: string) => React.createElement(l.Overview, overviewProps(1, {
+    chainAddress: (chain: string) => chain === "solana" ? "solana" : "owner",
+    summaryEvm: "DEPOSIT", walletSelected: true, openApp,
+    onReturnToMarket: () => { returns++; return true; },
+  }));
+  act(() => { tree = create(render("polymarket")); });
+  act(() => tree.update(render()));
+  const prefill = () => l.moveRenders.at(-1)!.prefill as { from?: string; to?: string; onCredit(run: unknown): void; onComplete(): void };
+  const profile = () => l.appViewRenders.at(-1)!.onOpenMove as (move: RenderProps) => void;
+  act(() => profile()({ from: "polymarket" }));
+  assert.equal(prefill().from, "polymarket");
+  const stale = prefill().onCredit;
+  act(() => { assert.ok(l.pressBack()); });
+  assert.equal(returns, 0);
+  act(() => profile()({ to: "polymarket" }));
+  assert.equal(prefill().to, "polymarket");
+  const run = { polymarket: { owner: { wallet: "deposit" } } };
+  act(() => stale(run));
+  act(() => prefill().onCredit(run));
+  act(() => prefill().onComplete());
+  assert.equal(returns, 0);
+  act(() => { assert.ok(l.pressBack()); });
+  assert.equal(returns, 1);
+  direct = true;
+  act(() => tree.update(render("polymarket")));
+  assert.equal(prefill().to, "polymarket");
+  act(() => prefill().onCredit(run));
+  assert.equal(credits, 1);
+  assert.equal(returns, 1);
+  act(() => { assert.ok(l.pressBack()); });
+  act(() => prefill().onComplete());
+  assert.equal(returns, 2);
   act(() => tree.unmount());
 });

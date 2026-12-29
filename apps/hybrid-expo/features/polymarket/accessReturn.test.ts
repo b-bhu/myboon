@@ -191,7 +191,7 @@ async function mount(t: TestContext, identity: Account = guest) {
   const calls = { provision: 0, setup: 0, orders: 0, reads: 0, funding: 0 };
   const state = {
     ...identity, funds: 2, fail: false, refused: false, approved: true, ready: !!identity.wallet,
-    venue: 'open', loading: false, focus: 0, close: false, marketChanged: false,
+    venue: 'open', loading: false, focus: 0, close: false, marketChanged: false, credited: true,
   };
   const secure = { placeOrder: () => { calls.orders++; } };
   const request = { target, label: 'No', side: 'no', question: 'Will it launch?', price: .52 };
@@ -201,6 +201,7 @@ async function mount(t: TestContext, identity: Account = guest) {
   };
   f.router.push = () => { calls.funding++; };
   const { AccessDraftSheet } = f.load('AccessDraftSheet.tsx', {
+    './fundingReturn': { beginFunding: () => ({ cancel() {}, credited: () => state.credited }) },
     './TradingConfirmation': { operationsEnabled: () => true, SetupConfirmation: 'Setup', BuyConfirmation: 'Buy' },
     '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({
       ...wallet, signer: state.signer && { descriptor: { address: state.signer } }, tradingAddress: state.wallet,
@@ -300,6 +301,20 @@ test('guest sign-in, refused setup and funding return preserve the exact draft a
   assert.equal(h.calls.setup, 2);
   assert.equal(h.calls.orders, 0);
   assert.equal(h.state.close, false);
+});
+
+test('Back before verified credit discards the ticket even if the cash read has increased', async t => {
+  const h = await mount(t, { user: 'owner', signer: '0xaa', wallet: '0xbb' });
+  await h.edit();
+  await h.advance();
+  assert.equal(h.calls.funding, 1);
+  await h.focus(false);
+  h.state.credited = false;
+  h.state.funds = 100;
+  await h.focus(true);
+  assert.equal(h.state.close, true);
+  assert.equal(h.composer().visible, false);
+  assert.equal(h.calls.orders, 0);
 });
 
 test('email and external wallet paths provision once on the same user and discard a switched account', async t => {
