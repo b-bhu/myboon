@@ -1,6 +1,6 @@
 import { Redirect, Stack } from 'expo-router';
 import { NavigationContext } from '@react-navigation/native';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
@@ -8,10 +8,12 @@ import Svg, { Circle, Line, Path } from 'react-native-svg';
 import {
   normalizeMarketCandles, normalizeMarketPoints, MarketChart, MarketChartPanel, MarketChartSplit,
   equivalentInterval, finishPage, requestPage, resolveInterval,
-  type HistoryState, type IntervalIntent, type LevelVisibility, type MarketCandle, type MarketChartMode,
+  type HistoryState, type IntervalIntent, type MarketCandle,
   type MarketChartViewport, type MarketChartStatus, type MarketDrawing, type MarketLevel, type MarketPoint, type MarketSeries,
   type MarketSnapshot, type MarketStudy,
 } from '@/features/charts';
+import { signOutChartUser, useMarketChartPreferences } from '@/features/charts/market-chart.preferences';
+import { chartStorage } from '@/features/charts/market-chart.preference-native';
 import { tokens } from '@/theme/tokens';
 
 const { colors } = tokens;
@@ -34,6 +36,7 @@ const epoch = Date.UTC(2026, 0, 1, 11);
 const level = (id: string, label: string, value: number, tone: MarketLevel['tone']): MarketLevel =>
   ({ id, label, value, accessibilityLabel: label, tone });
 const range = [level('range-high', 'Upper', 154.50, 'positive'), level('range-low', 'Lower', 150.50, 'neutral')];
+const noLevels: MarketLevel[] = [];
 const even = [level('midpoint', 'Even', 0.5, 'neutral')];
 const position = [level('open', 'Entry', 147.13, 'accent'), level('profit', 'TP', 147.14, 'positive'),
   level('stop', 'SL', 144, 'negative'), level('limit', 'Liquidation', 84, 'negative')];
@@ -88,7 +91,7 @@ function correct(series: MarketSeries): MarketSeries {
 type Snapshot = MarketSnapshot & { transition?: IntervalIntent };
 type Failure = 'Wrong series' | 'Fail' | 'Refuse' | 'Missing anchor';
 
-function useFixture(market: Market, marketKey: string) {
+function useFixture(market: Market, marketKey: string, preferred: string | undefined, accept: (id: string) => void) {
   const navigation = useContext(NavigationContext);
   const [source, setSource] = useState<Snapshot>(() => fixture(market, marketKey, '5m'));
   // Quote ticks are independent of accepted history, including interval and page replies.
@@ -99,9 +102,10 @@ function useFixture(market: Market, marketKey: string) {
   const [running, run] = useState(false);
   const [failure, setFailure] = useState<Failure>();
   const [pending, setPending] = useState<IntervalIntent>();
-  const [failed, setFailed] = useState<{ intent: IntervalIntent; reason: string }>();
+  const [failed, setFailed] = useState<{ intent: IntervalIntent; reason: string; restoring: boolean }>();
   const [history, setHistory] = useState<HistoryState>({});
   const historyRef = useRef<HistoryState>({});
+  const restoration = useRef<IntervalIntent | undefined>(undefined);
   const pendingRef = useRef<IntervalIntent | undefined>(undefined);
   const sourceRef = useRef(source);
   const sequence = useRef(0);
@@ -136,6 +140,7 @@ function useFixture(market: Market, marketKey: string) {
       timers.current.delete(intervalTimer.current);
       intervalTimer.current = undefined;
     }
+    restoration.current = undefined;
     pendingRef.current = undefined;
     setPending(undefined);
     setFailed(undefined);
@@ -176,12 +181,13 @@ function useFixture(market: Market, marketKey: string) {
     setSource(accepted);
   }, [source]);
 
-  function change(intent: IntervalIntent) {
+  function change(intent: IntervalIntent, restoring = false) {
     const from = sourceRef.current;
     if (!alive.current || intent.marketKey !== from.marketKey || intent.seriesKey !== from.seriesKey ||
       !intervals.some(i => i.id === intent.targetId) ||
-      equivalentInterval(pendingRef.current, intent)) return;
-    if (pendingRef.current?.reason === 'pinch') cancel(pendingRef.current.requestId);
+      (!restoration.current && equivalentInterval(pendingRef.current, intent))) return;
+    if (restoration.current || pendingRef.current?.reason === 'pinch') cancel();
+    restoration.current = restoring ? intent : undefined;
     const expected = marketKey + ':' + intent.targetId;
     setRequests(r => ({ ...r, intervals: r.intervals + 1 }));
     pendingRef.current = intent;
@@ -190,7 +196,7 @@ function useFixture(market: Market, marketKey: string) {
     setFailure(undefined);
     intervalTimer.current = enqueue(() => {
       const current = sourceRef.current;
-      if (pendingRef.current?.requestId !== intent.requestId) return;
+      if (pendingRef.current !== intent) return;
       const now = current.series.data[current.series.data.length - 1].timeMs;
       const saved = snapshots.current.get(intent.targetId);
       const covers = saved && saved.series.data[0].timeMs <= intent.focalTimeMs &&
@@ -204,7 +210,7 @@ function useFixture(market: Market, marketKey: string) {
       if (result === 'stale' && pendingRef.current !== intent) return;
       cancel();
       if (failure || typeof result === 'string') {
-        setFailed({ intent, reason: failure === 'Fail' ? 'Interval failed' :
+        setFailed({ intent, restoring, reason: failure === 'Fail' ? 'Interval failed' :
           failure === 'Refuse' ? 'Interval refused' : result === 'stale' ? 'Unexpected series' : 'Time unavailable' });
         return;
       }
@@ -216,8 +222,21 @@ function useFixture(market: Market, marketKey: string) {
       }
       page({});
       publish(result);
+      if (!restoring && intent.reason === 'select') accept(result.intervalId);
     });
   }
+  // A new preference supersedes automatic work. Local selections and chart
+  // resets retain ownership of their pending replies.
+  useLayoutEffect(() => {
+    const active = pendingRef.current;
+    if (active && (restoration.current === active || active.reason === 'pinch')) cancel(active.requestId);
+    if (failed?.restoring || failed?.intent.reason === 'pinch') setFailed(undefined);
+    if (!preferred || preferred === source.intervalId || pendingRef.current) return;
+    change({ marketKey, seriesKey: source.seriesKey, requestId: 'restore-' + ++sequence.current,
+      targetId: preferred, reason: 'select', focalTimeMs: latest.timeMs, relativeX: 1,
+      atLiveEdge: true, visibleDurationMs: 34 * duration(preferred) }, true);
+  }, [preferred]);
+
   function load(retry = false) {
     if (!alive.current || sourceRef.current.seriesKey !== source.seriesKey) return;
     const current = sourceRef.current;
@@ -260,7 +279,7 @@ function useFixture(market: Market, marketKey: string) {
 
   return { source, quote, requests, invalidate, ceiling, slow, setSlow, running, run, failure, setFailure, pending, failed, history, latest,
     cancel, suspend, change, load, update, retry: () => {
-      if (failed) change(Object.freeze({ ...failed.intent, requestId: 'retry-' + ++sequence.current }));
+      if (failed) change(Object.freeze({ ...failed.intent, requestId: 'retry-' + ++sequence.current }), failed.restoring);
     } };
 }
 
@@ -269,12 +288,12 @@ export default function DevMarketChartRoute() {
   return <Preview />;
 }
 
-function Readout({ selected, live, market }: { selected: MarketPoint | MarketCandle | null; live: number | null; market: Market }) {
+function Readout({ selected, live, market, btc }: { btc: boolean; selected: MarketPoint | MarketCandle | null; live: number | null; market: Market }) {
   const { width, fontScale } = useWindowDimensions();
   const columns = Math.max(1, Math.min(5, Math.floor((width - 24) / (70 * fontScale))));
   const row = Math.ceil((tokens.fontSize.sm + tokens.fontSize.md) * 1.5 * fontScale) + 2 * tokens.spacing.xs;
   const format = market === 'Prediction' ? probability : formatPrice;
-  const name = market === 'Price' ? 'SOL / USD' : market === 'Liquidity' ? 'SOL / USDC' : 'Yes probability';
+  const name = market === 'Price' ? btc ? 'BTC / USD' : 'SOL / USD' : market === 'Liquidity' ? 'SOL / USDC' : 'Yes probability';
   const fields = selected ? ('value' in selected ? [['Probability', format(selected.value)]] : [
     ['Open', format(selected.open)], ['High', format(selected.high)],
     ['Low', format(selected.low)], ['Close', format(selected.close)],
@@ -297,7 +316,32 @@ function Readout({ selected, live, market }: { selected: MarketPoint | MarketCan
 function Preview() {
   const [poolB, setPoolB] = useState(false);
   const [market, setMarket] = useState<Market>('Price');
-  const marketKey = market === 'Liquidity' && poolB ? 'venue-02:pool-72' : identities[market];
+  const [user, setUser] = useState('A');
+  const [enabled, enable] = useState(false);
+  const [session, renew] = useState(0);
+  const [paired, pair] = useState(false);
+  const [pacifica, switchVenue] = useState(false);
+  const [btc, switchAsset] = useState(false);
+  const [cleanup, setCleanup] = useState<'pending' | 'failed'>();
+  const venue = market === 'Price' ? pacifica ? 'pacifica-test' : 'phoenix-test' : market === 'Liquidity' ? 'venue-02' : 'venue-03';
+  const instrument = market === 'Price' ? (btc ? 'BTC' : 'SOL') + '-PERP:USD'
+    : market === 'Liquidity' ? poolB ? 'pool-72' : 'pool-71' : 'event-18:yes';
+  const marketKey = market === 'Price' && (btc || pacifica) ? venue + ':' + instrument :
+    market === 'Liquidity' && poolB ? 'venue-02:pool-72' : identities[market];
+  const host = { user, enabled, venue, instrument, market, marketKey };
+  const identity = JSON.stringify([user, session, marketKey]);
+  async function signOut(operation: () => Promise<void>) {
+    setCleanup('pending');
+    try {
+      const pending = operation();
+      enable(false);
+      renew(n => n + 1);
+      await pending;
+      setCleanup(undefined);
+    } catch {
+      setCleanup('failed');
+    }
+  }
   return (
     <SafeAreaView style={styles.page}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -309,14 +353,48 @@ function Preview() {
           <Choice label="Pool A" selected={!poolB} press={() => setPoolB(false)} />
           <Choice label="Pool B" selected={poolB} press={() => setPoolB(true)} />
         </View>}
-        <Demo key={marketKey} market={market} marketKey={marketKey} />
+        <View style={styles.controls}>
+          <Choice label="Save preferences" selected={enabled} disabled={!!cleanup} press={() => enable(!enabled)} />
+          <Choice label={'Account ' + user} disabled={!!cleanup} press={() => setUser(user === 'A' ? 'B' : 'A')} />
+          <Choice label="Two charts" selected={paired} press={() => pair(!paired)} />
+          {market === 'Price' && <>
+            <Choice label={pacifica ? 'Pacifica' : 'Phoenix'} press={() => switchVenue(!pacifica)} />
+            <Choice label={btc ? 'BTC-PERP' : 'SOL-PERP'} press={() => switchAsset(!btc)} />
+          </>}
+        </View>
+        {cleanup && <Text accessibilityLiveRegion="polite" style={styles.note}>
+          {cleanup === 'pending' ? 'Removing saved charts' : 'Chart removal failed. Retry sign-out.'}
+        </Text>}
+        {cleanup === 'failed' && <Choice label="Retry sign-out" press={() => signOut(() => signOutChartUser(chartStorage, user))} />}
+        <Demo key={identity} {...host} cleanup={cleanup} signOut={signOut} />
+        {paired && <Demo key={'peer' + identity} {...host} />}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
-function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
-  const feed = useFixture(market, marketKey);
+const studyIds = ['volume', 'sma', 'ema', 'bollinger', 'vwap', 'supertrend', 'rsi', 'macd', 'stochRsi', 'atr'] as const;
+const kinds = ['trendline', 'horizontal', 'vertical', 'ray', 'rectangle', 'fibonacci', 'measure'] as const;
+
+function Demo({ market, marketKey, user, venue, instrument, enabled, signOut, cleanup }: {
+  market: Market; marketKey: string; user: string; venue: string; instrument: string; enabled: boolean;
+  signOut?: (operation: () => Promise<void>) => void; cleanup?: 'pending' | 'failed';
+}) {
+  const [bare, setBare] = useState(false);
+  const [split, setSplit] = useState(true);
+  const [positions, setPositions] = useState(false);
+  const levels = market === 'Prediction' ? even : market === 'Liquidity' ? range : positions ? position : noLevels;
+  const points = market === 'Prediction';
+  const defaults = useMemo(() => ({ mode: 'candles' as const, auto: false, panelHeight: 136,
+    studies: points ? [] : [{ id: 'volume', parameters: {} }] }), [points]);
+  const capabilities = useMemo(() => ({ points, volume: !points, mode: !points, auto: true,
+    levels, intervals, studies: studyIds, drawings: kinds }), [points, levels]);
+  const preferences = useMarketChartPreferences({
+    enabled, storage: chartStorage, user, venue, instrument, layout: bare ? 'bare' : 'panel', defaults, capabilities,
+  });
+  const { values, commit } = preferences;
+  const { mode = 'candles', auto, visibility } = values;
+  const feed = useFixture(market, marketKey, values.interval, preferences.commitInterval);
   const { source, latest } = feed;
   const [selected, select] = useState<MarketCandle | MarketPoint | null>(null);
   const [report, reportViewport] = useState<{ seriesKey: string; viewport: MarketChartViewport }>();
@@ -325,16 +403,18 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
   const [quote, setQuote] = useState(true);
   const [historySignal, setHistorySignal] = useState(0);
   const [compact, setCompact] = useState(false);
-  const [bare, setBare] = useState(false);
-  const [auto, setAuto] = useState(false);
-  const [positions, setPositions] = useState(false);
-  const [mode, setMode] = useState<MarketChartMode>('candles');
+
   const [retries, setRetries] = useState(0);
-  const [visibility, setVisibility] = useState<LevelVisibility>({});
-  const [drawings, setDrawings] = useState<readonly MarketDrawing[]>([]);
+  const [marker, setMarker] = useState<MarketDrawing>();
+  const drawings = useMemo(() => marker ? [...values.drawings, marker] : values.drawings, [values.drawings, marker]);
   const [drawingChanges, countDrawingChange] = useState(0);
   const [draft, setDraft] = useState<MarketPoint | null>(null);
-  const [studies, setStudies] = useState<readonly MarketStudy[]>(market === 'Prediction' ? [] : [{ id: 'volume', parameters: {} }]);
+  const [sample, setSample] = useState<{ record: MarketStudy; index: number }>();
+  const studies = useMemo(() => {
+    const list = [...values.studies];
+    if (sample) list.splice(sample.index, 0, sample.record);
+    return list;
+  }, [values.studies, sample]);
   const [tools, setTools] = useState(false);
   const { height = 780 } = useWindowDimensions();
   const retained = scenario === 'Ready' || scenario === 'Retained' || scenario === 'Refreshing';
@@ -346,19 +426,18 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
   const data = series.kind === 'points'
     ? { mode: 'line' as const, series: retained ? series : { kind: 'points' as const, data: [] } }
     : { mode, series: retained ? series : { kind: 'candles' as const, data: [] } };
-  const levels = market === 'Prediction' ? even : market === 'Liquidity' ? range : positions ? position : [];
-  const anchor = draft ?? drawings.find(d => d.id === 'demo')?.anchors[0];
+  const anchor = draft ?? marker?.anchors[0];
   const day = series.data.filter(s => s.timeMs >= latest.timeMs - 86400000);
   const low = Math.min(...day.map(s => 'value' in s ? s.value : s.low));
   const high = Math.max(...day.map(s => 'value' in s ? s.value : s.high));
   const historyMessage = feed.history.pending ? 'Loading history' : feed.history.failed ? 'History failed' :
     feed.history.exhausted ? 'Start of history' : series.data.length + ' loaded';
   const toolsEnabled = tools && retained;
-  const otherDrawings = drawings.filter(d => d.id !== 'demo');
-  const toggleMarker = () => setDrawings(anchor ? otherDrawings : [...otherDrawings, { id: 'demo', kind: 'marker',
-    anchors: [{ timeMs: series.data[series.data.length - 6].timeMs, value }] }]);
-  const reference = studies.some(s => s.id === 'reference');
-  const toggleReference = () => setStudies(reference ? studies.filter(s => s.id !== 'reference') : [...studies, { id: 'reference', parameters: { value } }]);
+  const toggleMarker = () => setMarker(anchor ? undefined : { id: 'demo', kind: 'marker',
+    anchors: [{ timeMs: series.data[series.data.length - 6].timeMs, value }] });
+  const reference = !!sample;
+  const toggleReference = () => setSample(reference ? undefined :
+    { index: studies.length, record: { id: 'reference', parameters: { value } } });
   const summary = (
     <ScrollView nestedScrollEnabled style={styles.stats} contentContainerStyle={{ padding: 12, gap: 8 }}>
       <Text style={styles.caption}>{retained ? '24h low ' + format(low) + '     High ' +
@@ -374,16 +453,16 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
     </ScrollView>
   );
   return <>
-    <Readout selected={retained ? selected : null} live={live} market={market} />
+    <Readout btc={instrument.startsWith('BTC')} selected={retained ? selected : null} live={live} market={market} />
     <View style={{ marginHorizontal: compact ? 26 : 0 }}>
-      <MarketChartSplit height={compact ? 320 : Math.max(470, height - 250)} lower={summary}
+      <MarketChartSplit disabled={!split} panelHeight={values.panelHeight} onCommit={panelHeight => commit({ panelHeight })} height={compact ? 320 : Math.max(470, height - 250)} lower={summary}
         chart={space => <ScrollView nestedScrollEnabled contentContainerStyle={{ flexGrow: 1 }}>
           <Chart preset="v2" {...data}
           marketKey={source.marketKey} seriesKey={source.seriesKey} transition={source.transition}
           height={space} fitContainer
           liveQuote={live} formatPrice={format} formatTime={formatTime} formatInspectionTime={formatInspectionTime}
           formatVolume={formatVolume} onSelectionChange={s => select(s.candle)} onPointSelectionChange={select}
-          accessibilityLabel={market === 'Price' ? 'Simulated SOL price in dollars' :
+          accessibilityLabel={market === 'Price' ? instrument.startsWith('BTC') ? 'Simulated BTC price in dollars' : 'Simulated SOL price in dollars' :
             market === 'Liquidity' ? 'Simulated liquidity in USDC' : 'Simulated Yes probability'}
           status={scenarios[scenario]} onRetry={() => { setRetries(count => count + 1); setScenario('Ready'); }}
           intervals={intervals} activeIntervalId={source.intervalId} startingIntervalId="5m" ceilingIntervalId={feed.ceiling}
@@ -392,12 +471,18 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
           historySignal={historySignal} hasMoreHistory={!feed.history.exhausted && !feed.history.failed} isLoadingHistory={!!feed.history.pending}
           onLoadMoreHistory={feed.load} onViewportChange={viewport => reportViewport({ seriesKey: source.seriesKey, viewport })}
           levels={levels} levelsTitle={market === 'Liquidity' ? 'Liquidity range' : 'Reference levels'}
-          levelVisibility={visibility} onLevelVisibilityChange={setVisibility}
-          onModeChange={series.kind === 'candles' ? setMode : undefined}
-          allowedStudyIds={toolsEnabled ? ['volume', 'sma', 'ema', 'bollinger', 'vwap', 'supertrend', 'rsi', 'macd', 'stochRsi', 'atr'] : undefined}
-          allowedDrawingKinds={toolsEnabled ? ['trendline', 'horizontal', 'vertical', 'ray', 'rectangle', 'fibonacci', 'measure'] : undefined}
+          levelVisibility={visibility} onLevelVisibilityChange={visibility => commit({ visibility })}
+          onModeChange={series.kind === 'candles' ? mode => commit({ mode }) : undefined}
+          allowedStudyIds={toolsEnabled ? studyIds : undefined}
+          allowedDrawingKinds={toolsEnabled ? kinds : undefined}
           formatMeasureDelta={market === 'Prediction' ? delta => (delta < 0 ? '' : '+') + (delta * 100).toFixed(2) + ' pp' : undefined}
-          drawings={drawings} studies={studies} onDrawingsChange={next => { countDrawingChange(count => count + 1); setDrawings(next); }} onStudiesChange={setStudies}
+          drawings={drawings} studies={studies} onDrawingsChange={next => {
+            countDrawingChange(count => count + 1);
+            const injected = next.find(d => d.kind === 'marker');
+            if (injected !== marker) setMarker(injected);
+            const builtIn = next.filter(d => d.kind !== 'marker');
+            if (JSON.stringify(builtIn) !== JSON.stringify(values.drawings)) commit({ drawings: builtIn });
+          }} onStudiesChange={studies => commit({ studies })}
           actions={toolsEnabled ? [
             { id: 'drawing', label: 'Sample marker', icon: <Svg width={24} height={24}>
               <Path d="M22.5 12a10.5 10.5 0 1 1-21 0 10.5 10.5 0 1 1 21 0ZM12 4.5v2M13.5 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0ZM11.3 9.5 7 19m5.7-9.5L17 19M9 15q3 1.5 6 0"
@@ -441,9 +526,10 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
       </>}
       {toolsEnabled && anchor && <Choice label="Move marker to latest" press={() => {
         setDraft(null);
-        setDrawings([...otherDrawings, { id: 'demo', kind: 'marker', anchors: [{ timeMs: latest.timeMs, value }] }]);
+        setMarker({ id: 'demo', kind: 'marker', anchors: [{ timeMs: latest.timeMs, value }] });
       }} />}
-      <Choice label="Auto interval" selected={auto} press={() => setAuto(!auto)} />
+      <Choice label="Auto interval" selected={auto} press={() => commit({ auto: !auto })} />
+      <Choice label="Adjustable split" selected={split} press={() => setSplit(!split)} />
       <Choice label="Slow replies" selected={feed.slow} press={() => feed.setSlow(!feed.slow)} />
       {(['Fail', 'Refuse', 'Missing anchor', 'Wrong series'] as const).map(name => <Choice key={name} label={name + ' next'}
         selected={feed.failure === name} press={() => feed.setFailure(feed.failure === name ? undefined : name)} />)}
@@ -459,6 +545,26 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
         {formatInspectionTime(viewport.startTimeMs) + ' – ' + formatInspectionTime(viewport.endTimeMs) +
           (viewport.atLiveEdge ? ' · Latest edge' : ' · History')}
       </Text>}
+    {enabled && <View style={styles.status}>
+      {(['user', 'venue', 'instrument'] as const).map(scope => {
+        const state = preferences.status[scope];
+        const busy = state === 'hydrating' || !!cleanup;
+        return <View key={scope}>
+          <Text accessibilityLiveRegion="polite" style={styles.note}>
+            {scope + ' preferences · ' + (state === 'degraded' ? preferences.failures[scope] + ' failed. Retry available.' :
+              state === 'unsupported' ? 'Newer version. Reset to replace.' : state)}
+          </Text>
+          <View style={styles.controls}>
+            <Choice label={'Retry ' + scope} disabled={busy || state !== 'degraded'} busy={busy} press={() => preferences.retry(scope)} />
+            <Choice label={'Reset ' + scope} disabled={busy} busy={busy} press={() => {
+              if (scope === 'venue') feed.cancel();
+              void preferences.reset(scope);
+            }} />
+          </View>
+        </View>;
+      })}
+      {signOut && <Choice label="Sign out" disabled={!!cleanup} busy={!!cleanup} press={() => signOut(preferences.signOut)} />}
+    </View>}
     <Text testID="chart-requests" style={styles.note}>{'Intervals ' + feed.requests.intervals + ' · Pages ' + feed.requests.pages}</Text>
     <Text style={styles.note}>{'Offline fixtures · Retry calls ' + retries}</Text>
     <View style={styles.controls}>
@@ -472,15 +578,17 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
   </>;
 }
 
-function Choice({ label, selected, press }: { label: string; selected?: boolean; press: () => void }) {
+function Choice({ label, selected, press, disabled, busy }: {
+  label: string; selected?: boolean; press: () => void; disabled?: boolean; busy?: boolean;
+}) {
   const [pressed, setPressed] = useState(false);
   const [focused, setFocused] = useState(false);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={press}
+    <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} accessibilityState={{ selected, disabled, busy }} onPress={press}
       onPressIn={() => setPressed(true)} onPressOut={() => setPressed(false)}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
       style={[styles.choice, (selected || pressed) && styles.selected, focused && { borderColor: colors.accent, borderWidth: 2 }]}>
-      <Text style={styles.caption}>{label}</Text>
+      <Text style={disabled ? styles.note : styles.caption}>{label}</Text>
     </Pressable>
   );
 }
@@ -495,5 +603,6 @@ const styles = StyleSheet.create({
   choice: { minHeight: 48, minWidth: 48, flexGrow: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.backgroundDark,
     paddingHorizontal: 12, borderRadius: 10 },
   selected: { backgroundColor: colors.lift, borderWidth: 1, borderColor: colors.borderMuted },
+  status: { backgroundColor: colors.ground, padding: 12, gap: 8 },
   stats: { borderRadius: 12, borderWidth: 1, borderColor: colors.borderMuted, backgroundColor: colors.ground },
 });

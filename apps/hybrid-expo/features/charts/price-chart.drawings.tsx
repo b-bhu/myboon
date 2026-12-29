@@ -57,9 +57,10 @@ export function useDrawings(props: PriceChartProps, plot: ChartProjection | null
     if (cursor?.source && JSON.stringify(cursor.source) !== JSON.stringify(selected)) setCursor(undefined);
     if (animation && (reduced || JSON.stringify(selected) !== JSON.stringify(animation.target))) stop();
   }, [revision, id, reduced]);
-  function nextId() {
+  function nextId(kind: MarketDrawingKind) {
+    // Other tools may have saved shapes that this host cannot see.
     let next: string;
-    do { next = 'drawing-' + ++serial.current; } while (records.some(d => d.id === next));
+    do { next = 'drawing-' + kind + '-' + ++serial.current; } while (records.some(d => d.id === next));
     return next;
   }
   function commit(shape: Shape, source?: Shape) {
@@ -75,7 +76,7 @@ export function useDrawings(props: PriceChartProps, plot: ChartProjection | null
     if (!cursor) return;
     if (cursor.source) commit(replacePoint(cursor.source, cursor.index!, p), cursor.source);
     else if (!cursor.first && !single(cursor.kind)) setCursor({ ...cursor, first: p, point: p });
-    else commit({ id: nextId(), kind: cursor.kind, anchors: cursor.first ? [cursor.first, p] : [p] });
+    else commit({ id: nextId(cursor.kind), kind: cursor.kind, anchors: cursor.first ? [cursor.first, p] : [p] });
   }
   const regions = useMemo(() => plot ? shapes.map(s => project(s, plot)) : [], [plot, shapes]);
   function target(x: number, y: number) {
@@ -115,7 +116,7 @@ export function useDrawings(props: PriceChartProps, plot: ChartProjection | null
       if (phase === 'move') preview(next);
       else {
         clearDraft();
-        commit(next.id ? next : { ...next, id: nextId() }, source ?? cursor?.source);
+        commit(next.id ? next : { ...next, id: nextId(next.kind) }, source ?? cursor?.source);
       }
     },
   } : undefined;
@@ -152,7 +153,7 @@ export function useDrawings(props: PriceChartProps, plot: ChartProjection | null
     action('Decrease value', () => move(0, -1), '↓');
   } else if (selected && plot && writable) {
     action('Duplicate', () => {
-      const copy = duplicate(selected, nextId(), plot);
+      const copy = duplicate(selected, nextId(selected.kind), plot);
       stop();
       commit(copy);
       if (reduced) return;
