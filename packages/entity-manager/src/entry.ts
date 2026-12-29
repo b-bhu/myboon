@@ -57,7 +57,7 @@ export async function runEntityManager(cfg: RunConfig, event: string, workerSuff
     const warn = lag === undefined ? null : lagWarning(lag, Number(process.env.ENTITY_MANAGER_LAG_WARN_MINUTES ?? 120));
     if (warn) console.warn(JSON.stringify(warn));
     // #1691: only committed items, independent of V4 flags and claim retries.
-    if (!workerSuffix && jev) {
+    if (!workerSuffix && jev && process.env.ENTITY_MANAGER_ITEM_ASSETS_ENABLED === 'true') {
       try {
         await runItemMarketsPass({ pool, jev, limit: cfg.limit, observations: deps.observations });
       } catch {

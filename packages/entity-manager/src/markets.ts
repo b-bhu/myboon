@@ -89,7 +89,7 @@ export type ItemMarketSource = {
 };
 export type ItemMarketObservation = {
   itemId: string; revision: string; assetId: string; reference: string;
-  observedAt: string; changePercent: number;
+  baselineAt: string; observedAt: string; changePercent: number;
 };
 type Category = 'reaction' | 'technical' | 'commercial';
 type Evidence = {
@@ -104,7 +104,7 @@ export type ItemMarketContext = {
 };
 export type ItemMarketDecision = {
   picks: Evidence[];
-  contradictions: { evidenceId: string; reason: string }[];
+  reviews: { evidenceId: string; reason: string | null }[];
 };
 
 export function projectItemMarkets({ primaryAssetId, active }: ItemMarketContext) {
@@ -146,7 +146,7 @@ export async function chooseItemMarkets(
   const cutoff = utcCutoff(asOf);
   const eventAt = utcCutoff(item.eventAt);
   const quote = (item.summary?.trim() || item.title.trim()).replace(/\s+/g, ' ').slice(0, 400);
-  const decision: ItemMarketDecision = { picks: [], contradictions: [] };
+  const decision: ItemMarketDecision = { picks: [], reviews: [] };
   if (!cutoff || !eventAt || eventAt > cutoff || !quote) return decision;
   const candidates = context.candidates.filter(a => a.id !== context.primaryAssetId);
   const active = context.active.filter(a => a.assetId !== context.primaryAssetId);
@@ -158,8 +158,9 @@ export async function chooseItemMarkets(
     const matches = observations.filter(o => o?.assetId === candidate.id &&
       o.itemId === item.itemId && o.revision === item.revision);
     const match = matches.length === 1 ? matches[0] : undefined;
+    const baselineAt = utcCutoff(match?.baselineAt);
     const observedAt = utcCutoff(match?.observedAt);
-    const observation = match && observedAt && eventAt < observedAt && observedAt <= cutoff &&
+    const observation = match && baselineAt && baselineAt <= eventAt && observedAt && eventAt < observedAt && observedAt <= cutoff &&
       typeof match.reference === 'string' && match.reference.trim() && match.reference.length <= 512 &&
       Number.isFinite(match.changePercent) && match.changePercent !== 0 ? match : null;
     const name = candidate.name.trim().slice(0, 40);
@@ -170,7 +171,7 @@ export async function chooseItemMarkets(
     if (category === 'reaction' && observation) {
       decision.picks.push({
         assetId: candidate.id, category, marketReference: observation.reference, observedAt: observation.observedAt,
-        reason: `${name} changed ${observation.changePercent}% between ${item.eventAt} and ${observation.observedAt}.`,
+        reason: `${name} changed ${observation.changePercent}% between ${observation.baselineAt} and ${observation.observedAt}.`,
       });
     } else if (category === 'technical' || category === 'commercial') {
       decision.picks.push({
@@ -183,9 +184,8 @@ export async function chooseItemMarkets(
   for (const evidence of active) {
     const observedAt = utcCutoff(evidence.observedAt);
     if (evidence.itemId === item.itemId || !observedAt || eventAt <= observedAt) continue;
-    if (await choose(jev, { ...state, evidence }, CONTRADICTION, ['keep', 'invalidate']) === 'invalidate') {
-      decision.contradictions.push({ evidenceId: evidence.id, reason: `Contradicted by “${quote}”` });
-    }
+    const verdict = await choose(jev, { ...state, evidence }, CONTRADICTION, ['keep', 'invalidate']);
+    decision.reviews.push({ evidenceId: evidence.id, reason: verdict === 'invalidate' ? `Contradicted by “${quote}”` : null });
   }
   return decision;
 }

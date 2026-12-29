@@ -36,13 +36,16 @@ create table atlas.item_asset_runs (
   revision bigint not null,
   signal_id text not null references atlas.signals(signal_id),
   event_at timestamptz not null,
+  first_cutoff timestamptz not null check (isfinite(first_cutoff)),
   recorded_at timestamptz not null,
   policy_version text not null default 'v1' references atlas.item_asset_policy(version),
-  status text not null check (status in ('completed','retry')),
-  diagnostic text check (diagnostic in ('provider','model','invalid_choice','storage')),
+  status text not null check (status in ('pending','completed','retry')),
+  diagnostic text check (diagnostic in ('provider','model','invalid_choice','configuration')),
   check ((status = 'retry') = (diagnostic is not null)),
   primary key (entity_id,item_id,revision)
 );
+
+create index item_asset_later_items on atlas.item_asset_runs(entity_id,event_at,item_id) where status = 'completed';
 
 create table atlas.item_asset_evidence (
   id uuid primary key default atlas.uuidv7(),
@@ -62,6 +65,7 @@ create table atlas.item_asset_evidence (
   unique (entity_id,item_id,revision,asset_id,category)
 );
 create index item_asset_active on atlas.item_asset_evidence(entity_id,expires_at);
+create index item_asset_recheck on atlas.item_asset_evidence(expires_at,entity_id);
 
 -- The live registry predates this repository's migration baseline. Isolated
 -- Atlas databases without it must still migrate. Do not manufacture a registry.
@@ -73,12 +77,15 @@ begin
   end if;
 end $$;
 
-create table atlas.item_asset_invalidations (
+create table atlas.item_asset_reviews (
   evidence_id uuid not null references atlas.item_asset_evidence(id),
   entity_id uuid not null,
   item_id uuid not null,
   revision bigint not null,
-  reason text not null check (length(trim(reason)) between 1 and 500),
+  -- Persist explicit keeps too. A support item can arrive after its contradiction.
+  decision text not null check (decision in ('keep','invalidate','retry')),
+  reason text check (length(trim(reason)) between 1 and 500),
+  check ((decision = 'invalidate') = (reason is not null)),
   effective_at timestamptz not null,
   recorded_at timestamptz not null check (recorded_at >= effective_at),
   foreign key (entity_id,item_id,revision) references atlas.item_asset_runs(entity_id,item_id,revision),
@@ -88,19 +95,60 @@ create table atlas.item_asset_invalidations (
 alter table atlas.item_asset_policy enable row level security;
 alter table atlas.item_asset_runs enable row level security;
 alter table atlas.item_asset_evidence enable row level security;
-alter table atlas.item_asset_invalidations enable row level security;
+alter table atlas.item_asset_reviews enable row level security;
 revoke all on atlas.item_asset_sources,atlas.item_asset_policy,atlas.item_asset_runs,
-  atlas.item_asset_evidence,atlas.item_asset_invalidations
+  atlas.item_asset_evidence,atlas.item_asset_reviews
   from public,anon,authenticated,service_role,atlas_analyst;
 -- public_story_items and its dependencies are security_invoker views. Expose
 -- just this queue rather than granting the worker access to their base data.
-create function atlas.pending_item_assets(batch_size bigint)
-returns setof atlas.item_asset_sources language sql stable security definer set search_path = '' as $$
-  select s.* from atlas.item_asset_sources s
-    left join atlas.item_asset_runs r using (entity_id,item_id,revision)
-   where r.status is distinct from 'completed'
-   order by coalesce(r.recorded_at,s.created_at),s.item_id limit batch_size
-$$;
+create function atlas.pending_item_assets(batch_size bigint, requested_at timestamptz, review_only boolean)
+returns table(source atlas.item_asset_sources, frozen_at timestamptz, target uuid)
+language plpgsql security definer set search_path = '' as $$
+declare
+  as_of timestamptz := least(statement_timestamp(), requested_at);
+begin
+  if batch_size is null or batch_size <= 0 or not isfinite(as_of) then return; end if;
+  if review_only then
+    -- Older support may have appeared after an already processed correction.
+    -- Only revisit pairs without a verdict, never the original asset picks.
+    return query
+      select s,as_of,v.id
+        from atlas.item_asset_evidence v
+        join atlas.item_asset_sources valid using (entity_id,item_id,revision)
+        join atlas.item_asset_runs r on r.entity_id = v.entity_id and r.status = 'completed'
+          and r.event_at > v.observed_at and r.item_id <> v.item_id and r.recorded_at <= as_of
+        join atlas.item_asset_sources s on s.entity_id = r.entity_id and s.item_id = r.item_id and s.revision = r.revision
+        join atlas.entities e on e.id = v.entity_id and e.primary_asset_id is distinct from v.asset_id
+        left join atlas.item_asset_reviews x on x.evidence_id = v.id and x.item_id = r.item_id and x.revision = r.revision
+       where v.recorded_at <= as_of and v.expires_at > as_of and (x.decision is null or x.decision = 'retry')
+         and not exists (
+           select 1 from atlas.item_asset_reviews prior
+           join atlas.item_asset_sources eligible using (entity_id,item_id,revision)
+            where prior.evidence_id = v.id and prior.decision = 'invalidate' and prior.recorded_at <= as_of)
+       order by coalesce(x.recorded_at,v.recorded_at),s.occurred_at,s.item_id,v.id limit batch_size;
+    return;
+  end if;
+
+  -- Reserve the cutoff before provider or model work. A crash, duplicate
+  -- delivery or retry cannot select a later snapshot for the same revision.
+  return query
+    with batch as (
+      select s as item from atlas.item_asset_sources s
+        left join atlas.item_asset_runs r using (entity_id,item_id,revision)
+       where r.status is distinct from 'completed' and s.created_at <= as_of and s.occurred_at <= as_of
+       order by coalesce(r.recorded_at,s.created_at),s.item_id limit batch_size
+    ), reserved as (
+      insert into atlas.item_asset_runs(entity_id,item_id,revision,signal_id,event_at,first_cutoff,recorded_at,status)
+        select (item).entity_id,(item).item_id,(item).revision,(item).signal_id,(item).occurred_at,as_of,as_of,'pending'
+          from batch
+        on conflict (entity_id,item_id,revision) do update set recorded_at = excluded.recorded_at
+          where item_asset_runs.status <> 'completed'
+        returning entity_id,item_id,revision,first_cutoff
+    )
+    select b.item,r.first_cutoff,null::uuid from batch b join reserved r
+      on r.entity_id = (b.item).entity_id and r.item_id = (b.item).item_id and r.revision = (b.item).revision
+    order by (b.item).occurred_at,(b.item).item_id;
+end $$;
 
 -- Give the worker only explicitly requested identities and public, unexpired
 -- evidence. Order here at Postgres precision before projecting distinct assets.
@@ -129,9 +177,9 @@ begin
          where v.entity_id = subject and v.asset_id is distinct from e.primary_asset_id
            and v.observed_at <= cutoff and v.recorded_at <= cutoff and cutoff < v.expires_at
            and not exists (
-             select 1 from atlas.item_asset_invalidations x
+             select 1 from atlas.item_asset_reviews x
              join atlas.item_asset_sources valid using (entity_id,item_id,revision)
-              where x.evidence_id = v.id and x.effective_at <= cutoff and x.recorded_at <= cutoff)
+              where x.evidence_id = v.id and x.decision = 'invalidate' and x.effective_at <= cutoff and x.recorded_at <= cutoff)
       ),'[]'::jsonb)
     ) from atlas.entities e where e.id = subject and e.status = 'active'
   );
@@ -150,8 +198,8 @@ returns jsonb language sql stable security definer set search_path = '' set time
         select jsonb_agg(jsonb_build_object(
           'itemId',x.item_id,'revision',x.revision::text,'effectiveAt',x.effective_at,
           'recordedAt',x.recorded_at,'reason',x.reason) order by x.recorded_at,x.item_id)
-          from atlas.item_asset_invalidations x
-         where x.evidence_id = v.id and x.effective_at <= cutoff and x.recorded_at <= cutoff
+          from atlas.item_asset_reviews x
+         where x.evidence_id = v.id and x.decision = 'invalidate' and x.effective_at <= cutoff and x.recorded_at <= cutoff
       ),'[]'::jsonb)
     ) order by v.revision,v.asset_id,v.category),'[]'::jsonb)
     from atlas.item_asset_evidence v join atlas.item_asset_runs r using (entity_id,item_id,revision)
@@ -163,7 +211,7 @@ $$;
 -- check publication, ownership, original signal and primary again under lock.
 create function atlas.record_item_assets(
   subject uuid, source_item uuid, source_revision bigint, expected_primary uuid,
-  cutoff timestamptz, picks jsonb, contradictions jsonb, failure text
+  cutoff timestamptz, picks jsonb, reviews jsonb, failure text, review_target uuid
 ) returns text language plpgsql security definer set search_path = '' set timezone = 'UTC' as $$
 declare
   src atlas.item_asset_sources%rowtype;
@@ -181,13 +229,18 @@ begin
     or src.created_at > cutoff then return 'skipped'; end if;
 
   recorded := clock_timestamp();
-  insert into atlas.item_asset_runs(entity_id,item_id,revision,signal_id,event_at,recorded_at,status,diagnostic)
-    values(subject,source_item,source_revision,src.signal_id,src.occurred_at,recorded,outcome,failure)
-    on conflict (entity_id,item_id,revision) do update
-       set recorded_at = excluded.recorded_at,status = excluded.status,diagnostic = excluded.diagnostic
-     where item_asset_runs.status = 'retry';
-  if not found then return 'skipped'; end if;
-  if failure is not null then return outcome; end if;
+  if review_target is null then
+    update atlas.item_asset_runs set recorded_at = recorded,status = outcome,diagnostic = failure
+     where entity_id = subject and item_id = source_item and revision = source_revision
+       and first_cutoff = cutoff and status <> 'completed';
+    if not found then return 'skipped'; end if;
+    if failure is not null then return outcome; end if;
+  else
+    if not exists (select 1 from atlas.item_asset_runs where entity_id = subject and item_id = source_item
+        and revision = source_revision and status = 'completed') then return 'skipped'; end if;
+    picks := '[]';
+    if failure is not null then reviews := jsonb_build_array(jsonb_build_object('evidenceId',review_target)); end if;
+  end if;
 
   -- Derive time for direct links from the locked source. No response or retry
   -- can set the TTL. Use elapsed UTC hours even across daylight-saving changes.
@@ -208,19 +261,26 @@ begin
 
   -- One contradiction names one supporting row. A newer independent source
   -- for the same instrument cannot be invalidated by this decision.
-  insert into atlas.item_asset_invalidations(evidence_id,entity_id,item_id,revision,reason,effective_at,recorded_at)
-    select v.id,subject,source_item,source_revision,x.reason,src.occurred_at,recorded
-      from jsonb_to_recordset(contradictions) x("evidenceId" uuid,reason text)
+  insert into atlas.item_asset_reviews(evidence_id,entity_id,item_id,revision,decision,reason,effective_at,recorded_at)
+    select v.id,subject,source_item,source_revision,
+           case when failure is not null then 'retry' when x.reason is null then 'keep' else 'invalidate' end,
+           x.reason,src.occurred_at,recorded
+      from jsonb_to_recordset(reviews) x("evidenceId" uuid,reason text)
       join atlas.item_asset_evidence v on v.id = x."evidenceId"
       join atlas.item_asset_sources valid using (entity_id,item_id,revision)
      where v.entity_id = subject and v.item_id <> source_item and v.asset_id is distinct from expected_primary
-       and v.recorded_at <= cutoff and v.observed_at < src.occurred_at and cutoff < v.expires_at;
+       and (review_target is null or v.id = review_target)
+       and v.recorded_at <= cutoff and v.observed_at < src.occurred_at and cutoff < v.expires_at
+    on conflict (evidence_id,item_id,revision) do update
+      set decision = excluded.decision,reason = excluded.reason,recorded_at = excluded.recorded_at
+      where item_asset_reviews.decision = 'retry';
+  if review_target is not null and not found then return 'skipped'; end if;
   return outcome;
 end $$;
 
-revoke all on function atlas.pending_item_assets(bigint),atlas.item_asset_context(uuid,timestamptz,uuid[]),
-  atlas.item_asset_history(uuid,uuid,timestamptz),atlas.record_item_assets(uuid,uuid,bigint,uuid,timestamptz,jsonb,jsonb,text)
+revoke all on function atlas.pending_item_assets(bigint,timestamptz,boolean),atlas.item_asset_context(uuid,timestamptz,uuid[]),
+  atlas.item_asset_history(uuid,uuid,timestamptz),atlas.record_item_assets(uuid,uuid,bigint,uuid,timestamptz,jsonb,jsonb,text,uuid)
   from public,anon,authenticated,service_role,atlas_analyst;
-grant execute on function atlas.pending_item_assets(bigint),atlas.item_asset_context(uuid,timestamptz,uuid[]),
-  atlas.item_asset_history(uuid,uuid,timestamptz),atlas.record_item_assets(uuid,uuid,bigint,uuid,timestamptz,jsonb,jsonb,text) to entity_worker;
+grant execute on function atlas.pending_item_assets(bigint,timestamptz,boolean),atlas.item_asset_context(uuid,timestamptz,uuid[]),
+  atlas.item_asset_history(uuid,uuid,timestamptz),atlas.record_item_assets(uuid,uuid,bigint,uuid,timestamptz,jsonb,jsonb,text,uuid) to entity_worker;
 commit;

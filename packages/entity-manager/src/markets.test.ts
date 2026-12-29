@@ -1,7 +1,10 @@
 /** #690 pure markets logic: validation, prompts and the rank assignment (no DB, no network). */
 import { describe, expect, it, vi } from 'vitest';
 
-import { verifiedCandidateIds } from './verified-candidates.js';
+import type pg from 'pg';
+
+import { runEntityManager } from './entry.js';
+import { configuredCandidateIds, verifiedCandidateIds } from './verified-candidates.js';
 
 import { assignMarketRanks, type MarketRow } from './markets-worker.js';
 import {
@@ -176,7 +179,7 @@ describe('#1691 item decisions', () => {
   };
   const observation: ItemMarketObservation = {
     assetId: spot, itemId: item.itemId, revision: '1', reference: 'snapshot:123', changePercent: 12.5,
-    observedAt: cutoff,
+    baselineAt: item.eventAt, observedAt: cutoff,
   };
 
   it('requires one exact issuer/signal mapping of registry IDs, never a symbol, wrapper or venue guess', () => {
@@ -191,6 +194,33 @@ describe('#1691 item decisions', () => {
     }
     expect(select({ ...mapping, verified: false })).toEqual([]);
     expect(verifiedCandidateIds(entityId, item.signalId, 'malformed')).toEqual([]);
+    for (const raw of ['', '[]', 'malformed', JSON.stringify([mapping, mapping])]) {
+      expect(configuredCandidateIds(entityId, item.signalId, raw)).toBeNull();
+    }
+    expect(configuredCandidateIds(entityId, item.signalId, JSON.stringify([{ ...mapping, assetIds: [] }]))).toEqual([]);
+  });
+
+  it('keeps the pass default off even on a Jev worker and requires an explicit opt-in', async () => {
+    const query = vi.fn(async (_sql: string) => ({ rows: [] }));
+    const pool = { query, end: async () => {} } as unknown as pg.Pool;
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.stubEnv('ENTITY_MANAGER_ASSETS_ENABLED', 'false');
+    try {
+      for (const flag of [undefined, 'false', 'bad', 'true']) {
+        vi.stubEnv('ENTITY_MANAGER_ITEM_ASSETS_ENABLED', flag);
+        await runEntityManager({ limit: 1, scope: undefined }, 'test', '', {
+          pool, jev: vi.fn(), llm: vi.fn(), markets: { enabled: false, limit: 1 },
+          runOnceImpl: async () => ({
+            claimed: 0, story: 0, parked: 0, duplicate: 0, deferred_no_entity: 0,
+            parked_stale_no_entity: 0, failed: 0, lost: 0, retry: 0,
+          }),
+        });
+        expect(query.mock.calls.some(([sql]) => sql.includes('atlas.pending_item_assets'))).toBe(flag === 'true');
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    }
   });
 
   it('Jev gets the specific candidate and item as data. The primary cannot be picked', async () => {
@@ -205,7 +235,7 @@ describe('#1691 item decisions', () => {
       reason: expect.stringContaining(item.summary),
     })]);
     expect(await chooseItemMarkets(item, context, cutoff, async () => ({ choice: 'none', probabilities: {} })))
-      .toEqual({ picks: [], contradictions: [] });
+      .toEqual({ picks: [], reviews: [] });
   });
 
   it('binds a reaction to one qualified exact observation with an independent clock', async () => {
@@ -217,7 +247,7 @@ describe('#1691 item decisions', () => {
     })]);
     for (const invalid of [
       [], [observation, observation], [{ ...observation, assetId: primary }], [{ ...observation, itemId: 'other' }],
-      [{ ...observation, revision: '2' }], [{ ...observation, observedAt: item.eventAt }],
+      [{ ...observation, revision: '2' }], [{ ...observation, observedAt: item.eventAt }], [{ ...observation, baselineAt: cutoff }],
       [{ ...observation, observedAt: '2026-12-01T03:00:00.000001Z' }], [{ ...observation, observedAt: 'bad' }],
       [{ ...observation, reference: '' }], [{ ...observation, changePercent: NaN }],
     ]) {
@@ -232,7 +262,7 @@ describe('#1691 item decisions', () => {
     }
     const jev = vi.fn(async () => ({ choice: 'commercial', probabilities: {} }));
     for (const eventAt of ['2026-12-01T03:00:00.000001Z', '', '2026-02-30T02:00:00Z']) {
-      expect(await chooseItemMarkets({ ...item, eventAt }, context, cutoff, jev)).toEqual({ picks: [], contradictions: [] });
+      expect(await chooseItemMarkets({ ...item, eventAt }, context, cutoff, jev)).toEqual({ picks: [], reviews: [] });
     }
     expect(jev).not.toHaveBeenCalled();
   });

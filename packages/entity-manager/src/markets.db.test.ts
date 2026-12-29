@@ -302,7 +302,7 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     expect(await ids()).toEqual([a, b]);
     const reaction = await story(at(-1));
     const observed = {
-      itemId: reaction, revision: '1', assetId: c, reference: 'snapshot:4', observedAt: at(0), changePercent: 5,
+      itemId: reaction, revision: '1', assetId: c, reference: 'snapshot:4', baselineAt: at(-1), observedAt: at(0), changePercent: 5,
     };
     expect(await run([c], choose('reaction'), { observations: async input => {
       expect(input).toMatchObject({ itemId: reaction, revision: '1', candidateIds: [c], primaryAssetId: primary });
@@ -370,7 +370,7 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     expect((await read())?.secondary[0].itemId).toBe(newest);
     expect(await ids(at(75))).toEqual([b]); // without contradiction, older commercial support would return
     const history = await admin.query(`select x.item_id as correction,v.item_id as support,x.reason
-      from atlas.item_asset_invalidations x join atlas.item_asset_evidence v on v.id=x.evidence_id`);
+      from atlas.item_asset_reviews x join atlas.item_asset_evidence v on v.id=x.evidence_id where x.decision='invalidate'`);
     expect(history.rows).toEqual([{ correction, support: older, reason: expect.stringContaining('Issuer signed') }]);
     expect(await readItemMarketHistory(worker, entityId, older, previous)).toMatchObject([{ invalidations: [] }]);
     expect(await readItemMarketHistory(worker, entityId, older, clock())).toMatchObject([
@@ -409,6 +409,71 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     await run([c], choose('commercial'));
     expect(await read()).toEqual(existing);
     expect((await admin.query('select * from atlas.item_asset_evidence')).rowCount).toBe(1);
+  });
+
+  it('does not consume a live story until its candidate configuration is available, including an explicit empty list', async () => {
+    const itemId = await story(at(0));
+    const pending = await run([], choose('none'), { candidates: () => null });
+    expect(pending).toMatchObject({ retry: 1, completed: 0 });
+    expect((await admin.query('select status,diagnostic from atlas.item_asset_runs where item_id=$1', [itemId])).rows)
+      .toEqual([{ status: 'retry', diagnostic: 'configuration' }]);
+    expect(await run(['00000000-0000-4000-8000-000000000099'], choose('commercial'))).toMatchObject({ retry: 1 });
+    expect(await run([], choose('none'))).toMatchObject({ completed: 1, retry: 0 });
+    expect(await run([a], choose('commercial'))).toMatchObject({ completed: 0 });
+    expect(await ids()).toEqual([]);
+  });
+
+  it('freezes the observation cutoff on first claim and never renews from a later quote after a model timeout', async () => {
+    const itemId = await story(at(0));
+    const cutoffs: string[] = [];
+    const original = {
+      itemId, revision: '1', assetId: a, reference: 'original', baselineAt: at(0, -1000), observedAt: at(1), changePercent: 2,
+    };
+    const observations = (measurement: typeof original): ItemMarketsDeps['observations'] => async input => {
+      cutoffs.push(input.cutoff);
+      return [measurement];
+    };
+    expect(await run([a], async () => { throw new Error('timeout'); }, { observations: observations(original) }))
+      .toMatchObject({ retry: 1 });
+    const later = (await admin.query("select to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as stamp")).rows[0].stamp;
+    expect(later > cutoffs[0]).toBe(true);
+    expect(await run([a], choose('reaction'), {
+      observations: observations({ ...original, observedAt: later, reference: 'correction' }),
+    })).toMatchObject({ retry: 1 });
+    expect(await ids()).toEqual([]);
+    expect(await run([a], choose('reaction'), { observations: observations(original) })).toMatchObject({ completed: 1 });
+    expect(new Set(cutoffs).size).toBe(1);
+    expect((await read())?.secondary[0]).toMatchObject({
+      marketReference: 'original', reason: expect.stringContaining(original.baselineAt),
+    });
+    expect(await ids(at(49))).toEqual([]);
+  });
+
+  it('rechecks an already processed correction when earlier support arrives later, without re-picking or renewing', async () => {
+    const correction = await story(at(1));
+    expect(await run([], choose('none'))).toMatchObject({ completed: 1 });
+    const support = await story(at(0));
+    let picks = 0;
+    const decisions: Jev = async (_, __, choices) => {
+      if (choices.includes('keep')) throw new Error('review timeout');
+      picks++;
+      return { choice: 'commercial', probabilities: {} };
+    };
+    expect(await run([a], decisions)).toMatchObject({ completed: 1, retry: 1 });
+    const focused: string[][] = [];
+    const review = await run([], async (state, __, choices) => {
+      const { item, evidence } = state as { item: { itemId: string }; evidence: { itemId: string } };
+      focused.push([item.itemId, evidence.itemId, ...choices]);
+      return { choice: 'invalidate', probabilities: {} };
+    });
+    expect(review).toEqual({ completed: 1, skipped: 0, retry: 0 });
+    expect(focused).toEqual([[correction, support, 'keep', 'invalidate']]);
+    expect(await ids()).toEqual([]);
+    expect(await readItemMarketHistory(worker, entityId, support, clock())).toMatchObject([
+      { assetId: a, invalidations: [{ itemId: correction }] },
+    ]);
+    expect(await run([a], decisions)).toEqual({ completed: 0, skipped: 0, retry: 0 });
+    expect(picks).toBe(1);
   });
 
   it('rechecks visibility while Jev is running and again at display, including merged, withdrawn and moved sources', async () => {
