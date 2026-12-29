@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
-import type { EntityProfile } from '../profile.js';
+import { utcCutoff, type EntityProfile } from '../profile.js';
 import { HOUR, MINUTE, positive, time, type Instrument } from '../market-evidence/anchors.js';
-import { instrumentKey, marketAdapters, verified } from '../market-evidence/providers.js';
+import { exactMapping, instrumentKey, marketAdapters } from '../market-evidence/providers.js';
 import type { Snapshot } from '../market-evidence/capture.js';
 
 export type Capability = EntityProfile['research'][number];
 export type Reason = 'unsupported'|'unavailable'|'stale'|'limited'|'timeout';
 export type Measurement = {
-  entityId:string; capability:string; provider:string; selector:string; definition:string;
+  entityId:string; binding:string; capability:string; provider:string; selector:string; definition:string;
   period:string; unit:string; value:number|string; observedAt:number; availableAt:number;
   reference:string; instrument?:string;
 };
@@ -26,7 +26,7 @@ export const VERSION='research-v1';
 const DAY=24*HOUR;
 export const fingerprint=(parts:unknown)=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 export function cite(m:Measurement):Evidence {
-  const id=fingerprint([VERSION,m.entityId,m.capability,m.provider,m.selector,m.instrument,m.definition,
+  const id=fingerprint([VERSION,m.entityId,m.binding,m.capability,m.provider,m.selector,m.instrument,m.definition,
     m.period,m.unit,m.value,m.observedAt,m.availableAt,m.reference]);
   return {...m,id,version:VERSION};
 }
@@ -35,26 +35,32 @@ export function target(entityId:string,d:Capability,options:Settings,fields:Enti
   if (!d.verified || !/^[a-zA-Z0-9][a-zA-Z0-9_:-]{0,119}$/.test(s)) return;
   const base={entityId,descriptor:d,period:'instant'};
   if (provider==='sec' && metric==='filings' && /^\d{10}$/.test(s) && Number(s)>0 &&
-      (!fields.cik || fields.cik.value===s) && (!period || date(period))) return {...base,period:period ?? 'latest',definition:'sec.submissions.accepted',
+      (!fields.cik || fields.cik.value===s) && (!fields.issuer_id || fields.issuer_id.value===s) &&
+      (!period || date(period))) return {...base,period:period ?? 'latest',definition:'sec.submissions.accepted',
     url:'https://data.sec.gov/submissions/CIK'+s+'.json',ttl:Infinity};
   if (provider==='llama' && metric==='tvl') return {...base,definition:'llama.protocol.tvl',
     url:'https://api.llama.fi/protocol/'+s,ttl:HOUR,
     providerId:fields.provider_ids ? String(fields.provider_ids.value) : undefined};
-  if (provider==='llama_chains' && ['liquidity','tvl'].includes(metric))
+  if (provider==='llama_chains' && ['liquidity','tvl'].includes(metric) &&
+      (!fields.provider_ids || String(fields.provider_ids.value)===s))
     return {...base,definition:'llama.chain.tvl',period:'day',ttl:DAY,
       url:'https://api.llama.fi/v2/historicalChainTvl/'+s};
   if (!['coingecko','hyperliquid'].includes(provider) ||
       !['price',provider==='coingecko'?'spot':'perp'].includes(metric)) return;
   const matches=options.registry?.filter(i=>i.provider===provider && i.instrumentId===s);
-  if (matches?.length!==1 || !verified(matches[0])) return;
-  const instrument=matches[0];
+  if (matches?.length!==1) return;
+  const instrument=exactMapping(matches[0].assetId,[...options.registry!]);
+  if (!instrument || instrument!==matches[0]) return;
   return {...base,definition:provider==='coingecko'?'coingecko.spot':'hyperliquid.perp.close',
     instrument,ttl:5*MINUTE,url:''};
 }
-export function cacheKey(t:Target) {
+function binding(t:Target) {
   const d=t.descriptor,m=t.instrument;
   return fingerprint([VERSION,t.entityId,d.batch_id,d.capability,d.provider,d.selector,t.definition,
-    m && [instrumentKey(m),m.assetId,m.baseUnit],t.period,t.providerId]);
+    m && [instrumentKey(m),m.assetId,m.baseUnit],t.providerId]);
+}
+export function cacheKey(t:Target) {
+  return fingerprint([binding(t),t.period]);
 }
 function date(text:unknown):text is string {
   return typeof text==='string' && /^\d{4}-\d\d-\d\d$/.test(text) &&
@@ -62,10 +68,10 @@ function date(text:unknown):text is string {
 }
 function base(t:Target) {
   const {entityId,definition,descriptor:d,period}=t;
-  return {entityId,definition,period,capability:d.capability,provider:d.provider,selector:d.selector};
+  return {entityId,binding:binding(t),definition,period,capability:d.capability,provider:d.provider,selector:d.selector};
 }
 export function eligible(t:Target,m:Evidence,cutoff:number):boolean {
-  return m.version===VERSION && cite(m).id===m.id && m.entityId===t.entityId &&
+  return m.version===VERSION && m.binding===binding(t) && cite(m).id===m.id && m.entityId===t.entityId &&
     m.capability===t.descriptor.capability && m.provider===t.descriptor.provider &&
     m.selector===t.descriptor.selector && m.definition===t.definition &&
     (t.period==='latest' || m.period===t.period) &&
@@ -103,13 +109,16 @@ function filing(t:Target,data:Row,cutoff:number) {
   for (const [i,accession] of array(filings.accessionNumber).entries()) {
     const at=array(filings.acceptanceDateTime)[i],period=array(filings.reportDate)[i];
     const form=array(filings.form)[i];
-    if (typeof at!=='string' || !/T.*(Z|[+-]\d\d:\d\d)$/.test(at) || !time(Date.parse(at)) ||
-        Date.parse(at)>cutoff || !date(period) || Date.parse(period)>Date.parse(at) ||
+    const utc=utcCutoff(at);
+    if (!utc) continue;
+    // Preserve the boundary when projecting a sub-millisecond timestamp into milliseconds.
+    const accepted=Date.parse(utc)+Number(!utc.endsWith('000Z'));
+    if (!time(accepted) || accepted>cutoff || !date(period) || Date.parse(period)>accepted ||
         (t.period!=='latest' && period!==t.period) || typeof form!=='string' ||
         !/^[A-Z0-9][A-Z0-9 /-]{0,30}$/.test(form) || typeof accession!=='string' ||
         !/^\d{10}-\d{2}-\d{6}$/.test(accession)) continue;
-    found.push(cite({...base(t),unit:'form',value:form,period,observedAt:Date.parse(at),
-      availableAt:Date.parse(at),reference:'https://www.sec.gov/Archives/edgar/data/'+Number(cik)+'/'+
+    found.push(cite({...base(t),unit:'form',value:form,period,observedAt:accepted,
+      availableAt:accepted,reference:'https://www.sec.gov/Archives/edgar/data/'+Number(cik)+'/'+
       accession.replaceAll('-','')+'/'+accession+'-index.html'}));
   }
   return found.sort((a,b)=>b.availableAt-a.availableAt || b.reference.localeCompare(a.reference))[0];

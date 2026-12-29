@@ -180,3 +180,34 @@ it('routes only an approved descriptor through the worker and uses the recorded 
   expect(query.mock.calls[0][0].values[0]).toBe(entityId);
   expect(query.mock.calls[1][1]).toEqual([item.itemId,'1',new Date(cutoff)]);
 });
+it('preserves earlier selections after a repeated vote is rejected by the model client',async()=>{
+  const run=setup(async()=>tvl(cutoff));
+  const jev=vi.fn().mockResolvedValueOnce(answer('tvl')).mockRejectedValueOnce(Error('jev pick.choice is not one of the choices'));
+  const results=await run({...accepted,jev});
+  expect(results.find(r=>r.capability==='tvl')?.evidence?.value).toBe(200);
+  expect(results.find(r=>r.capability==='selection')?.status).toBe('unavailable');
+});
+it('requires a unique asset mapping and consistent approved identifiers before dispatch',async()=>{
+  const request=vi.fn(async()=>Response.json({}));
+  const run=createResearch({clock:()=>cutoff,registry:[spot,{...spot,instrumentId:'other-coin'}],fetchImpl:request,
+    secAgent:'contact',profile:async()=>({fields:{provider_ids:{...descriptors[0],value:'OtherChain'},
+      issuer_id:{...descriptors[2],value:'0000000001'}},research:descriptors})},new Map());
+  const results=await run(lookup('spot','liquidity','filings'));
+  expect(results.map(r=>r.status)).toEqual(['unsupported','unsupported','unsupported']);
+  expect(request).not.toHaveBeenCalled();
+});
+it('refuses a citation when the underlying provider ID has been reassigned',async()=>{
+  let pin='111';
+  const run=createResearch({clock:()=>cutoff,profile:async()=>({fields:{provider_ids:{...descriptors[0],value:pin}},
+    research:descriptors}),fetchImpl:async()=>Response.json({id:'111',tvl:[{date:cutoff/1000,totalLiquidityUSD:3}]})},new Map());
+  const [original]=await run(lookup('tvl'));
+  expect(original.evidence?.value).toBe(3);
+  pin='222';
+  const [later]=await run({...lookup('tvl'),historical:true,recorded:[original.evidence!]});
+  expect(later.status).toBe('unavailable');
+});
+it('excludes filings accepted a fraction of a millisecond after the cutoff',async()=>{
+  const recent={...submissions.filings.recent,acceptanceDateTime:['2026-12-22T15:00:00.000123Z']};
+  const run=setup(async()=>Response.json({cik:100,filings:{recent}}));
+  expect((await run(lookup('filings')))[0].status).toBe('unavailable');
+});

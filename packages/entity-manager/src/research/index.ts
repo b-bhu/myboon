@@ -72,8 +72,9 @@ export function createResearch(o:Options,quota=nextAllowed):Research {
         const choices=[...descriptors.keys()].filter(id=>id!=='none' && identifier(id)===id);
         while(ids.size<3 && choices.length) {
           const vote=await bounded(()=>input.jev({acceptedItem:input.item.summary,selected:[...ids]},
-            question,['none',...choices],signal));
-          if (vote?.choice==='none') break;
+            question,['none',...choices],signal)).catch(()=>null);
+          if (!vote) { problems.push(fail('selection')); break; }
+          if (vote.choice==='none') break;
           const pos=choices.indexOf(vote?.choice);
           if (pos<0) { problems.push(missing('selection','unavailable')); break; }
           ids.add(choices.splice(pos,1)[0]);
