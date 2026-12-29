@@ -270,4 +270,274 @@
     })
     choose(1)
   })
+
+  window.registerB('BOTP', root => {
+    const CORRECT = '482917'
+    const $ = mount(root, `
+      section {text-align:center}
+      .otp {width:100%}
+      .copy {min-height:52px;margin-bottom:16px}
+      .title,.help {margin:0;transition:opacity .18s ease}
+      .title {font-size:18px;font-weight:600;line-height:1.3}
+      .help {font-size:14px;color:var(--dim);margin-top:4px}
+      .help.bad {color:var(--vermillion)}
+      .stage {position:relative;transition:height .28s ease}
+      .row {position:relative;display:flex;justify-content:flex-start;align-items:stretch;gap:4px;width:100%}
+      .box {flex:1;min-width:44px;min-height:44px;aspect-ratio:1;border-radius:var(--r-card);background:var(--walletCore);display:flex;align-items:center;justify-content:center;border:1px solid transparent}
+      .box.on {background:var(--lift);border-color:var(--border)}
+      .box .d {font:600 20px var(--mono);font-variant-numeric:tabular-nums;color:var(--bone);opacity:0;transform:scale(.8)}
+      .box.on .d {animation:otp-in .12s ease-out forwards}
+      .otp.fail .box.on {background:color-mix(in srgb,var(--vermillion) 16%,var(--walletCore));border-color:color-mix(in srgb,var(--vermillion) 40%,var(--border))}
+      .otp.fail .box .d {color:var(--vermillion);animation:none;opacity:1;transform:none}
+      .focus {position:absolute;pointer-events:none;color:var(--gold);z-index:2}
+      .otp.fail .focus {color:var(--vermillion)}
+      .focus i {position:absolute;width:12px;height:12px;border:2px solid currentColor}
+      .focus .tl {top:0;left:0;border-right:0;border-bottom:0;border-radius:6px 0 0 0}
+      .focus .tr {top:0;right:0;border-left:0;border-bottom:0;border-radius:0 6px 0 0}
+      .focus .bl {bottom:0;left:0;border-right:0;border-top:0;border-radius:0 0 0 6px}
+      .focus .br {bottom:0;right:0;border-left:0;border-top:0;border-radius:0 0 6px 0}
+      .otp input {position:absolute;inset:0;opacity:0;width:100%;height:100%;border:0;background:transparent;caret-color:transparent;color:transparent;font-size:16px}
+      .otp input:focus-visible {outline:none}
+      .pill {position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);height:48px;border-radius:var(--r-btn);background:var(--viridian);color:var(--walletCore);display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:600;opacity:0;pointer-events:none;overflow:hidden;white-space:nowrap}
+      .pill svg {width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:square;flex:none}
+      .pill span,.pill svg {opacity:0}
+      .otp.ok .row {opacity:0;transform:scale(.72);transition:opacity .22s ease,transform .28s ease}
+      .otp.ok .pill {opacity:1}
+      .otp.ok .pill.ready svg,.otp.ok .pill.ready span {opacity:1;transition:opacity .18s ease}
+      .actions {display:flex;justify-content:center;gap:16px;margin-top:16px}
+      .actions button {width:auto;min-width:44px;color:var(--gold);padding:0 12px}
+      .hint {margin:12px 0 0;font-size:12px;color:var(--faint)}
+      @keyframes otp-in {to {opacity:1;transform:scale(1)}}
+      @keyframes otp-shake {
+        0%,100% {transform:translateX(0)}
+        12% {transform:translateX(calc(var(--otp-box,48px) * -.18))}
+        28% {transform:translateX(calc(var(--otp-box,48px) * .14))}
+        44% {transform:translateX(calc(var(--otp-box,48px) * -.1))}
+        60% {transform:translateX(calc(var(--otp-box,48px) * .07))}
+        76% {transform:translateX(calc(var(--otp-box,48px) * -.04))}
+        88% {transform:translateX(calc(var(--otp-box,48px) * .02))}
+      }
+      .otp.shake .row {animation:otp-shake .3s cubic-bezier(.36,.07,.19,.97)}
+      @media (prefers-reduced-motion:reduce) {
+        .box.on .d {animation:none;opacity:1;transform:none}
+        .otp.shake .row {animation:none}
+        .otp.ok .row,.title,.help,.stage,.otp.ok .pill.ready svg,.otp.ok .pill.ready span {transition:none}
+      }
+    `, `<div class="otp">
+      <div class="copy"><p class="title">Enter the 6-digit code</p><p class="help">Open your authenticator app</p></div>
+      <div class="stage"><div class="row">${'<div class="box"><span class="d"></span></div>'.repeat(6)}<div class="focus" aria-hidden="true"><i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i></div><input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" aria-label="Six-digit code"></div>
+      <div class="pill"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.2 8.4-7 10-3.8-1.6-7-5-7-10V6z"/><path d="M9 12.2l2.1 2.1 4.2-4.4"/></svg><span>Two-factor on</span></div></div>
+      <div class="actions"><button type="button" class="back">Back</button><button type="button" class="replay">Replay</button></div>
+      <p class="hint">Demo code <span style="font-family:var(--mono)">482917</span>. Any other code fails.</p>
+    </div>`)
+
+    const otp = $('.otp')
+    const input = otp.querySelector('input')
+    const row = $('.row')
+    const stage = $('.stage')
+    const focusEl = $('.focus')
+    const pill = $('.pill')
+    const title = $('.title')
+    const help = $('.help')
+    const boxes = [...row.querySelectorAll('.box')]
+    const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+    const OUT = 4
+    let digits = '', mode = 'idle', raf = 0, timer = 0, sx = {x:0,v:0}, sw = {x:0,v:0}, tx = 0, tw = 0
+
+    function spring(s, target, dt, k, d) {
+      const a = -k * (s.x - target) - d * s.v
+      s.v += a * dt
+      s.x += s.v * dt
+    }
+    function boxGeom(i) {
+      const b = boxes[i].getBoundingClientRect(), r = row.getBoundingClientRect()
+      return {x: b.left - r.left - OUT, w: b.width + OUT * 2, h: b.height + OUT * 2, y: b.top - r.top - OUT}
+    }
+    function wrapGeom() {
+      const a = boxes[0].getBoundingClientRect(), b = boxes[5].getBoundingClientRect(), r = row.getBoundingClientRect()
+      return {x: a.left - r.left - OUT, w: b.right - a.left + OUT * 2, h: a.height + OUT * 2, y: a.top - r.top - OUT}
+    }
+    function applyFocus(x, w, h, y) {
+      focusEl.style.left = x + 'px'
+      focusEl.style.top = y + 'px'
+      focusEl.style.width = w + 'px'
+      focusEl.style.height = h + 'px'
+    }
+    function targetGeom() {
+      return digits.length === 6 ? wrapGeom() : boxGeom(Math.min(digits.length, 5))
+    }
+    function snapFocus() {
+      const g = targetGeom()
+      sx.x = tx = g.x
+      sw.x = tw = g.w
+      sx.v = sw.v = 0
+      applyFocus(g.x, g.w, g.h, g.y)
+    }
+    function tick(now) {
+      if (!row.isConnected) { raf = 0; return }
+      if (!tick.t) tick.t = now
+      const dt = Math.min(.032, (now - tick.t) / 1000)
+      tick.t = now
+      if (reduce()) { snapFocus(); raf = 0; tick.t = 0; return }
+      spring(sx, tx, dt, 300, 30)
+      spring(sw, tw, dt, 300, 30)
+      const g = targetGeom()
+      applyFocus(sx.x, sw.x, g.h, g.y)
+      if (Math.abs(sx.x - tx) < .2 && Math.abs(sw.x - tw) < .2 && Math.abs(sx.v) < .4 && Math.abs(sw.v) < .4) {
+        sx.x = tx
+        sw.x = tw
+        sx.v = sw.v = 0
+        applyFocus(tx, tw, g.h, g.y)
+        raf = 0
+        tick.t = 0
+        return
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    function moveFocus(instant) {
+      const g = targetGeom()
+      tx = g.x
+      tw = g.w
+      if (instant || reduce()) { snapFocus(); return }
+      if (!raf) { tick.t = 0; raf = requestAnimationFrame(tick) }
+    }
+    function paint() {
+      boxes.forEach((b, i) => {
+        const ch = digits[i] || ''
+        const d = b.querySelector('.d')
+        if (d.textContent !== ch) {
+          d.textContent = ch
+          if (ch) { b.classList.remove('on'); void b.offsetWidth; b.classList.add('on') }
+          else b.classList.remove('on')
+        } else if (!ch) b.classList.remove('on')
+      })
+    }
+    function setCopy(t, h, bad, instant) {
+      if (instant || reduce()) {
+        title.textContent = t
+        help.textContent = h
+        help.classList.toggle('bad', !!bad)
+        title.style.opacity = help.style.opacity = 1
+        return
+      }
+      if (title.textContent !== t) title.style.opacity = 0
+      help.style.opacity = 0
+      setTimeout(() => {
+        if (!otp.isConnected) return
+        title.textContent = t
+        help.textContent = h
+        help.classList.toggle('bad', !!bad)
+        title.style.opacity = 1
+        help.style.opacity = 1
+      }, 90)
+    }
+    function lockHeight() { stage.style.height = stage.offsetHeight + 'px' }
+    function fitHeight() {
+      stage.style.height = 'auto'
+      stage.style.height = stage.scrollHeight + 'px'
+    }
+    function reset() {
+      clearTimeout(timer)
+      timer = 0
+      digits = ''
+      mode = 'idle'
+      input.value = ''
+      input.disabled = false
+      otp.classList.remove('fail', 'ok', 'shake')
+      pill.classList.remove('ready')
+      pill.style.width = ''
+      title.textContent = 'Enter the 6-digit code'
+      help.textContent = 'Open your authenticator app'
+      help.classList.remove('bad')
+      title.style.opacity = help.style.opacity = 1
+      paint()
+      lockHeight()
+      fitHeight()
+      snapFocus()
+      input.focus()
+    }
+    function fail() {
+      mode = 'fail'
+      otp.classList.add('fail')
+      setCopy('Enter the 6-digit code', "That code didn't work. Try again.", true)
+      if (!reduce()) {
+        otp.style.setProperty('--otp-box', boxes[0].getBoundingClientRect().width + 'px')
+        otp.classList.remove('shake')
+        void otp.offsetWidth
+        otp.classList.add('shake')
+      }
+    }
+    function success() {
+      mode = 'ok'
+      lockHeight()
+      otp.classList.add('ok')
+      setCopy('Your account is protected', 'A code for every new sign-in', false)
+      const full = row.getBoundingClientRect().width
+      pill.style.width = reduce() ? full + 'px' : '56px'
+      const start = performance.now()
+      function grow(now) {
+        if (!otp.isConnected) return
+        if (reduce()) { pill.style.width = full + 'px'; pill.classList.add('ready'); fitHeight(); return }
+        const t = Math.min(1, (now - start) / 420)
+        const e = 1 - Math.pow(1 - t, 3)
+        const over = t < 1 ? Math.sin(t * Math.PI) * 8 : 0
+        pill.style.width = Math.min(full, 56 + (full - 56) * e + over) + 'px'
+        if (t < 1) requestAnimationFrame(grow)
+        else { pill.style.width = full + 'px'; pill.classList.add('ready'); fitHeight() }
+      }
+      requestAnimationFrame(grow)
+      input.disabled = true
+    }
+    function settle() {
+      timer = setTimeout(() => {
+        if (!otp.isConnected) return
+        if (digits === CORRECT) success()
+        else fail()
+      }, 150)
+    }
+    function onValue(v) {
+      if (mode === 'ok') return
+      const next = v.replace(/\D/g, '').slice(0, 6)
+      if (mode === 'fail') {
+        if (next.length < digits.length) {
+          mode = 'idle'
+          otp.classList.remove('fail', 'shake')
+          setCopy('Enter the 6-digit code', 'Open your authenticator app', false, true)
+          digits = next
+          input.value = digits
+          paint()
+          moveFocus(true)
+        } else input.value = digits
+        return
+      }
+      const grew = next.length > digits.length
+      digits = next
+      input.value = digits
+      paint()
+      moveFocus(!grew)
+      if (digits.length === 6) { moveFocus(false); settle() }
+    }
+    input.addEventListener('input', () => onValue(input.value))
+    input.addEventListener('paste', e => {
+      const t = (e.clipboardData || window.clipboardData).getData('text') || ''
+      if (/\d{6}/.test(t.replace(/\D/g, ''))) {
+        e.preventDefault()
+        onValue(t)
+      }
+    })
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Backspace' && mode === 'fail') {
+        e.preventDefault()
+        onValue(digits.slice(0, -1))
+      }
+    })
+    row.addEventListener('click', () => { if (mode !== 'ok') input.focus() })
+    $('.back').onclick = reset
+    $('.replay').onclick = reset
+    addEventListener('resize', () => { if (mode !== 'ok' && row.isConnected) snapFocus() })
+    paint()
+    lockHeight()
+    fitHeight()
+    requestAnimationFrame(snapFocus)
+  })
 })()
