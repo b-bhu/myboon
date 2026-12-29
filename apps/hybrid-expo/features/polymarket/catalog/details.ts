@@ -89,8 +89,10 @@ export async function fetchBinaryDetail(slug: string, sdk: Pick<typeof client, '
   const detail = binaryDetail(market, event);
   const latest = binaryDetail(line, event);
   if (!detail || !latest) return null;
+  const deadline = detail.deadline == null ? latest.deadline
+    : latest.deadline == null ? detail.deadline : Math.min(detail.deadline, latest.deadline);
   return {
-    ...detail, active: detail.active && latest.active, closed: detail.closed || latest.closed,
+    ...detail, deadline, active: detail.active && latest.active, closed: detail.closed || latest.closed,
     resolved: detail.resolved || latest.resolved,
   };
 }

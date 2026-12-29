@@ -120,7 +120,7 @@ export function PolymarketInspectionScreen({ params, marketSlug }: { params: Rec
         center={<AppTopBarTitle>Polymarket</AppTopBarTitle>}
         right={<AppProfileButton
           connected={!!owner}
-          onPress={() => router.navigate({ pathname: '/', params: { openApp: 'polymarket' } })}
+          onPress={() => router.push({ pathname: '/', params: { openApp: 'polymarket' } })}
         />}
       />
       <ScrollView contentContainerStyle={styles.content}>

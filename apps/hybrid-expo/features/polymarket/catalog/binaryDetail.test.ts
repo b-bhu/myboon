@@ -23,14 +23,15 @@ const question = {
 const target: PolymarketInspectionTarget = {
   rootEventId: '10', eventId: '10', marketId: '42', side: 'yes', version: 'v2', conditionId, assetId: '201',
 };
-function sdk(changes: object = {}, changedLine: object = {}) {
+function sdk(changes: object = {}, changedLine: object = {}, eventChanges: object = {}) {
   const market = { ...question, ...changes };
   return createPublicClient({ fetch: async input => {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.pathname === '/markets/slug/launch') return Response.json({ ...market, events: [{ id: 10 }] });
     assert.equal(url.pathname, '/events/10');
     return Response.json({
-      id: '10', title: 'Launch', slug: 'launch-event', active: true, closed: false, markets: [{ ...market, ...changedLine }],
+      id: '10', title: 'Launch', slug: 'launch-event', active: true, closed: false, ...eventChanges,
+      markets: [{ ...market, ...changedLine }],
     });
   } });
 }
@@ -107,6 +108,19 @@ test('an opposite tick, missing ask, stale book or different condition never sup
   assert.equal(selected().probability, 0.6);
 });
 
+test('the earliest verified question, embedded line or parent deadline closes both actions', async () => {
+  const ended = { endDate: '2020-01-01T00:00:00Z' };
+  for (const source of [sdk({}, ended), sdk({}, {}, ended), sdk(ended, { endDate: question.endDate })]) {
+    const detail = await fetchBinaryDetail('launch', source);
+    assert.ok(detail);
+    assert.equal(detail.deadline, Date.parse(ended.endDate));
+    const result = binarySelection(detail, stream(), Date.parse('2021-01-01T00:00:00Z'));
+    assert.equal(result.status, 'Closed, awaiting resolution');
+    assert.ok(result.outcomes.every(o => o.price === null));
+  }
+  assert.equal((await fetchBinaryDetail('launch', sdk({ endDate: undefined })))?.deadline, null);
+});
+
 test('closed deep links, pending resolution and a late resolution preserve the question without inferring a winner', async () => {
   for (const [change, status] of [
     [{ acceptingOrders: false }, 'Suspended'],
@@ -132,7 +146,7 @@ test('a changed plain question or failed refresh cannot replace the original tar
   const fixture = navigationFixture();
   let navigation = '';
   let calls = 0;
-  fixture.router.navigate = href => { navigation = JSON.stringify(href); };
+  fixture.router.push = href => { navigation = JSON.stringify(href); };
   const { PolymarketInspectionScreen } = fixture.load('PolymarketInspectionScreen.tsx', {
     '@/components/AppProfileButton': { AppProfileButton: 'Profile' },
     './BinaryQuestion': { BinaryQuestion: 'Binary' },
