@@ -98,6 +98,24 @@ test('edition reads default off, can be enabled and rolled back without changing
   }
 })
 
+for (const [title,summary,expected] of [
+  ['\u00a0',originalText,originalText],
+  [originalTitle,'\u00a0',originalTitle],
+  ['\u00a0','\ufeff',null],
+] as const) {
+  test('Unicode whitespace cannot break a Story page or exact lookup: '+String(expected),async()=>{
+    const {app}=fake({enabled:true,rows:[{...row,original_title:title,original_text:summary,report:null}]})
+    const page=await app.request('/orchard')
+    const exact=await app.request(direct)
+    assert.equal(page.status,200)
+    assert.equal(exact.status,200)
+    const {item}=await exact.json() as StoryItemResponse
+    assert.equal(item.originalTitle,expected ?? 'Update')
+    assert.equal(item.text,expected ?? 'This update has no text.')
+    assert.deepEqual((await page.json() as {events:StoryItem[]}).events,[item])
+  })
+}
+
 test('page and exact lookup return the same revision, public citations and distinct asset contexts',async()=>{
   const {app,requests} = fake({enabled:true,total:38})
   const response = await app.request('/orchard?limit=1&offset=27')

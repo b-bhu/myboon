@@ -11,8 +11,8 @@ const table = 'story_item_reports'
 const select = 'entity_id,item_id,revision,occurred_at,original_title,original_text,image_url,origin,history_origins,report,current_assets,item_assets'
 const row = z.object({
   entity_id:z.uuid(), item_id:z.uuid(), revision:z.string().regex(/^[1-9]\d*$/),
-  occurred_at:z.iso.datetime({offset:true}), original_title:z.string().trim().min(1),
-  original_text:z.string().trim().min(1), image_url:z.unknown().optional(), origin:z.unknown(), history_origins:z.unknown(),
+  occurred_at:z.iso.datetime({offset:true}), original_title:z.string().trim(),
+  original_text:z.string().trim(), image_url:z.unknown().optional(), origin:z.unknown(), history_origins:z.unknown(),
   report:z.unknown(), current_assets:z.unknown(), item_assets:z.unknown(),
 })
 
@@ -27,7 +27,9 @@ export function editionReader(rest: Rest, now: number) {
     if (data.entity_id !== entityId) throw new Error('Unexpected story entity')
     const item = {
       id:data.item_id,itemId:data.item_id,revision:data.revision,eventAt:data.occurred_at,
-      text:data.original_text,originalTitle:data.original_title,
+      // PostgreSQL and JavaScript trim different Unicode whitespace.
+      text:data.original_text || data.original_title || 'This update has no text.',
+      originalTitle:data.original_title || data.original_text || 'Update',
     }
     const support = storySupport(entityId,item,data)
     // #678 checks the publisher's domain even when its link cannot be shown.
