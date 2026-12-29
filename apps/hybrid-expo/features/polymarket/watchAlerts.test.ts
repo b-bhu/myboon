@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { ReadableStream, type ReadableStreamDefaultController } from 'node:stream/web';
 import test, { type TestContext } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createPublicClient, type CryptoPriceEvent, type SecureClient } from '@polymarket/client';
+import { client } from './catalog/client';
+import { readFixture } from './catalog/matchBrowser';
+import { binarySelection } from './catalog/selection';
 import { emptyMarketState, type MarketState } from './catalog/stream';
 import { navigationFixture } from './navigationSession.fixture';
 import * as alerts from './watchAlerts';
@@ -77,6 +81,9 @@ test('SDK outcome identity, time, close and stream status are required before se
   assert.equal(read({ ...stream(now), priceTimes: {} }), null);
   assert.equal(read({ ...stream(now), closed: ['101'] }), null);
   assert.equal(read({ ...stream(now), status: 'degraded' }), null);
+  const stale = stream(now);
+  stale.books['101'].stale = true;
+  assert.equal(read(stale), null, 'a live connection cannot revive a stale book');
   const wrong = stream(now);
   wrong.books['101'].conditionId = '0x' + 'b'.repeat(64);
   assert.equal(read(wrong), null);
@@ -90,6 +97,173 @@ test('SDK outcome identity, time, close and stream status are required before se
   assert.deepEqual(alerts.reviewAlert('99', sample, undefined, now), { above: true, level: 99 });
   assert.throws(() => alerts.reviewAlert('71', null, undefined, now), /fresh/);
   assert.throws(() => alerts.reviewAlert('71', sample, undefined, now + 15_001), /fresh/);
+});
+
+test('Liverpool detail saves the exact Under 2.5 child and delivers its reminder and threshold', async t => {
+  time(t);
+  const store = storage();
+  const active = { active: true, closed: false };
+  const line = { ...active, version: 'v2', acceptingOrders: true, endDate: new Date(end).toISOString() };
+  const root = { ...active, id: '10', title: 'Liverpool vs Everton', slug: 'epl-liv-eve',
+    startTime: new Date(start).toISOString(),
+    markets: [{ ...line, id: '12', sportsMarketType: 'moneyline', groupItemTitle: 'Draw',
+      question: 'Will the match end in a draw?', outcomes: ['Yes', 'No'], positionIds: ['121', '122'],
+      conditionId: '0x' + 'b'.repeat(64) }] };
+  const totals = { ...active, id: '20', parentEventId: 10, slug: 'match-goals', title: 'Match goals',
+    markets: [{ ...line, id: '21', sportsMarketType: 'soccer_totals', question: 'Match total 2.5',
+      groupItemTitle: 'Match total 2.5', line: 2.5, outcomes: ['Over', 'Under'],
+      positionIds: ['101', '102'], conditionId: condition }] };
+  const venue = createPublicClient({ fetch: async input => {
+    const path = new URL(input instanceof Request ? input.url : input).pathname;
+    if (path === '/events/keyset') return Response.json({ events: [totals] });
+    if (path === '/events/20') return Response.json(totals);
+    assert.equal(path, '/events/10');
+    return Response.json(root);
+  } });
+  const match = (await readFixture({ id: root.id }, undefined, venue))!;
+  const { detail, label } = match.lines.find(row => row.id === '21')!;
+  const draw = match.lines.find(row => row.id === '12')!.detail.outcomes[0];
+  const drawContract = feeds.alertContract({ ...side, label: draw.label, target: draw.target! },
+    match.family.root, match.family.root, now);
+  assert.equal(drawContract.sides[0].label, 'Draw Yes');
+  const f = navigationFixture();
+  const saving = f.load('WatchSave.tsx', {
+    '@react-native-async-storage/async-storage': store, './watchlistState': watch,
+    '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
+    '@/features/wallet/components/ConnectionSheet': { ConnectionSheet: () => null },
+    '@/features/wallet/components/useConnectionSheet': { useConnectionSheet: () => ({}) },
+  }, { Date }) as typeof import('./WatchSave');
+  const { BinaryQuestion } = f.load('BinaryQuestion.tsx', {
+    './WatchSave': saving, './catalog/selection': { binarySelection }, '@/lib/format': { formatUsdCompact: String },
+    './usePolymarketMarketStream': { usePolymarketMarketStream: () => stream(now, '102') },
+    './components/OrderbookView': {}, './components/OrderComposerSheet': {}, './orderbookQuote': {},
+    './components/OddsHistory': { OddsHistory: () => null },
+  }, { Date }) as typeof import('./BinaryQuestion');
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(React.createElement(saving.WatchSaveScope, { walletKey: 'A' },
+      React.createElement(BinaryQuestion, { detail, attempt: 0, read: 'ready', retry() {},
+        row: { label, selected: true, onInspect() {} } })));
+  });
+  t.after(async () => { await act(async () => tree.unmount()); });
+  const press = (name: string) => act(async () => {
+    const button = tree.root.findAll(n => typeof n.type === 'string' && n.props.accessibilityLabel === name).at(-1);
+    assert.ok(button?.props.onPress && !button.props.disabled, name);
+    button.props.onPress();
+  });
+  await press('Inspect Under 2.5');
+  await press('Save to Watchlist');
+  await press('Save Under 2.5');
+  const [save] = await watch.loadWatchlist(store, 'A');
+  assert(save.kind === 'outcome');
+  assert.equal(save.label, 'Under 2.5');
+  assert.equal(save.target.eventId, '20');
+  assert.equal(save.target.assetId, '102');
+  t.mock.method(client, 'fetchEvent', venue.fetchEvent);
+  const read = (label: string) => feeds.readAlertContract({ ...save, label }, new AbortController().signal);
+  const contract = await read(save.label);
+  assert.equal((await read('Under')).sides[1].label, 'Under');
+  await assert.rejects(read('Under 3.5'), /Outcome changed/);
+  await assert.rejects(read('Over 2.5'), /Outcome changed/);
+  const reading = feeds.probability({ contract, subject: save, kind: 'probability' }, stream(now, '102'), now, now);
+  assert.ok(reading);
+  await alerts.saveAlert(store, 'A', '50', reading, { above: true });
+  await alerts.setClosingAlerts(store, 'A', true);
+  let send!: () => void;
+  const stop = monitorAlerts(store, 'A', null, {
+    read: feeds.readAlertContract,
+    watch: ([input], _, report) => {
+      send = () => report(input, feeds.probability(input, stream(Date.now(), '102', .51), now, Date.now()));
+      return () => {};
+    },
+  });
+  t.after(stop);
+  await flush();
+  t.mock.timers.tick(250);
+  send();
+  await flush();
+  const { events } = await alerts.loadAlerts(store, 'A');
+  assert.deepEqual(events.map(e => e.kind), ['alert', 'closing']);
+  for (const event of events) {
+    assert.equal(event.label, 'Under 2.5');
+    assert.deepEqual(event.target, save.target);
+  }
+});
+
+test('the foreground observer receives a 49 to 51 to 49 crossing inside one display frame', async t => {
+  time(t);
+  const store = storage();
+  const event = await fixture();
+  t.mock.method(client, 'fetchEvent', async () => event);
+  t.mock.method(client, 'fetchOrderBooks', async () => []);
+  let socket!: ReadableStreamDefaultController<unknown>;
+  t.mock.method(client, 'subscribe', async () => {
+    const source = new ReadableStream({ start: controller => { socket = controller; } });
+    return { [Symbol.asyncIterator]: () => source.values(), close: async () => {} };
+  });
+  await alerts.saveAlert(store, 'A', '50', { ...sample, value: 49 }, { above: true });
+  const stop = monitorAlerts(store, 'A', null);
+  t.after(stop);
+  await flush();
+  t.mock.timers.tick(25);
+  const sequence = (value: number) => ({ epoch: 'a', value });
+  const price = (value: number, size: string) => ({
+    type: 'price_change', payload: { conditionId: condition, timestamp: now + value, priceChanges: [{
+      assetId: '101', sequence: sequence(value), price: '0.48', size, side: 'BUY',
+    }] },
+  });
+  socket.enqueue({ type: 'book', payload: { assetId: '101', conditionId: condition, timestamp: now + 1,
+    sequence: sequence(1), bids: [{ price: '0.44', size: '4' }], asks: [{ price: '0.54', size: '8' }] } });
+  socket.enqueue(price(2, '6'));
+  socket.enqueue(price(3, '0'));
+  await flush();
+  const { events } = await alerts.loadAlerts(store, 'A');
+  assert.equal(events.length, 1);
+  assert(events[0].kind === 'alert');
+  assert.equal(events[0].value, 51);
+  assert.equal(events[0].quoteTime, now + 2);
+});
+
+test('a paused, failed, or superseded contract stops its quote as soon as that read returns, even with a slow sibling', async t => {
+  time(t);
+  const event = await fixture();
+  const contract = feeds.alertContract(side, event, event, now);
+  const sibling = { ...sample, target: { ...sample.target, marketId: '92', assetId: '103' } };
+  for (const result of ['paused', 'failed', 'changed']) {
+    const store = storage();
+    const at = Date.now();
+    await alerts.saveAlert(store, 'A', '50', { ...sample, checked: at, time: at }, { above: true });
+    await alerts.saveAlert(store, 'A', '50', { ...sibling, checked: at, time: at }, { above: true });
+    let release!: (contract: feeds.AlertContract) => void;
+    let publish!: () => void;
+    let refreshed = false;
+    const stop = monitorAlerts(store, 'A', null, {
+      read: async subject => {
+        const next = { ...contract, checked: Date.now(), sides: [subject] };
+        if (Date.now() === at) return next;
+        if (subject.target.marketId === '92') return new Promise(resolve => { release = resolve; });
+        refreshed = true;
+        if (result === 'failed') throw Error('unavailable');
+        if (result === 'paused') return { ...next, status: 'paused' };
+        return { ...next, round: { asset: 'BTC', seriesId: 7, source: 'chainlink', start, end, reference: 90_000 } };
+      },
+      watch: (inputs, _, report) => {
+        const input = inputs.find(row => row.subject.target.marketId === '91')!;
+        publish = () => report(input, { ...sample, time: Date.now(), checked: at, value: 52 });
+        return () => {};
+      },
+    });
+    await flush();
+    t.mock.timers.tick(15_000);
+    await flush();
+    assert.ok(refreshed);
+    assert.ok(release);
+    publish();
+    await flush();
+    assert.equal((await alerts.loadAlerts(store, 'A')).events.length, 0, result);
+    stop();
+    release(contract);
+  }
 });
 
 test('a replacement reviews the exact opposite side, does not follow a save, and hits once on equality', async t => {

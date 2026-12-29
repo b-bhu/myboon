@@ -6,7 +6,7 @@ import {
   type Alert, type AlertStorage, type AlertSubject, type Reading,
 } from './watchAlerts';
 
-type Active = Input & { subject: Alert };
+type Active = Input & { subject: Alert; validFrom: number };
 
 // One owner and one foreground period. Eligibility is checked independently
 // of the quote stream, so a score, trade, or unchanged price can't extend it.
@@ -26,10 +26,10 @@ export function monitorAlerts(store: AlertStorage, wallet: string, secure: Secur
     void expireAlert(store, wallet, alert.id, current).catch(() => {});
   }
   function observe(input: Active, sample: Reading | null, closed?: boolean) {
-    if (stopped || !inputs.includes(input)) return;
+    if (stopped || !inputs.includes(input) || !Number.isFinite(input.validFrom)) return;
     const { subject: alert } = input;
     if (closed || (alert.cutoff != null && alert.cutoff <= Date.now())) return finish(alert);
-    if (!sample || pending.has(alert.id) || sample.time <= alert.armedAt ||
+    if (!sample || sample.time < input.validFrom || pending.has(alert.id) || sample.time <= alert.armedAt ||
         (alert.above ? sample.value < alert.level : sample.value > alert.level)) return;
     pending.set(alert.id, { alert, sample, at: Date.now() });
     deliver(alert.id);
@@ -50,7 +50,7 @@ export function monitorAlerts(store: AlertStorage, wallet: string, secure: Secur
     }
     cancel?.();
     inputs = next;
-    cancel = inputs.length ? sources.watch(inputs, secure, observe, since) : undefined;
+    cancel = inputs.length ? sources.watch(inputs, secure, observe, since, true) : undefined;
   }
 
   async function sync() {
@@ -89,13 +89,20 @@ export function monitorAlerts(store: AlertStorage, wallet: string, secure: Secur
           const { subject, alert, reminder } = jobs.shift()!;
           const contract = await sources.read(subject, signal).catch(() => null);
           if (!valid()) return;
-          if (!contract || Date.now() - contract.checked > 30_000) continue;
+          // A slow sibling must not prolong this market's previous permission.
+          // Invalidate the subscribed input immediately, before rebuilding the batch.
+          const existing = alert && inputs.find(input => input.subject.id === alert.id);
+          const validFrom = existing?.validFrom === Infinity ? Date.now() : existing?.validFrom ?? Date.now();
+          if (existing) existing.validFrom = Infinity;
+          if (!contract || Date.now() - contract.checked > 30_000 || contract.checked > Date.now()) continue;
           if (contract.status === 'closed' && alert && !pending.has(alert.id)) finish(alert);
           if (contract.status !== 'open') continue;
           if (alert && sameWindow(alert.round, contract.round, alert.kind) && !pending.has(alert.id)) {
-            active.push({ subject: alert, contract, kind: alert.kind });
+            if (existing) { existing.contract = contract; existing.validFrom = validFrom; }
+            active.push({ subject: alert, contract, kind: alert.kind, validFrom });
           }
-          if (!reminder || contract.round || !contract.sides.some(s => sameSubject(s, reminder))) continue;
+          if (!reminder || contract.round ||
+              ![...contract.sides, ...(contract.aliases ?? [])].some(s => sameSubject(s, reminder))) continue;
           const event = closingEvent(reminder, contract.cutoff, Date.now());
           if (!event || state.events.some(e => e.id === event.id)) continue;
           const saved = await loadWatchlist(store, wallet).catch(() => []);

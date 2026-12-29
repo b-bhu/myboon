@@ -2,6 +2,7 @@ import { PriceProvider, type CryptoPriceEvent, type SecureClient } from '@polyma
 import { client } from './catalog/client';
 import { fetchSpot, fixedRound, freshSpot, type FixedRound } from './catalog/fastLifecycle';
 import { contractRules, lifecycle } from './catalog/marketRules';
+import { fixtureLabels } from './catalog/matchBrowser';
 import { assetId, type Match } from './catalog/model';
 import { roundState } from './catalog/rounds';
 import { watchMarket, type MarketState } from './catalog/stream';
@@ -10,6 +11,7 @@ import { fresh, sameSubject, type AlertKind, type AlertSubject, type Reading } f
 
 export type AlertContract = {
   sides: AlertSubject[];
+  aliases?: AlertSubject[];
   cutoff: number | null;
   round?: Reading['round'];
   fixed?: FixedRound;
@@ -27,13 +29,24 @@ export function alertContract(subject: AlertSubject, event: Match, root: Match, 
       m.version !== target.version || (event.version && event.version !== m.version) || (root.version && root.version !== m.version) ||
       m.conditionId?.toLowerCase() !== target.conditionId.toLowerCase()) throw Error('Market changed');
   const rules = contractRules(m, event, root);
-  const sides = (['yes', 'no'] as const).map(side => {
+  const labels = rules.sports && !rules.fast ? fixtureLabels(m) : undefined;
+  const aliases: AlertSubject[] = [];
+  const sides = (['yes', 'no'] as const).map((side, i) => {
     const actual = m.outcomes[side].label?.trim();
-    const label = !rules.fast ? actual : /^(up|higher)$/i.test(actual) ? 'Up'
+    const label = !rules.fast ? labels?.[i] || actual : /^(up|higher)$/i.test(actual) ? 'Up'
       : /^(down|lower)$/i.test(actual) ? 'Down' : actual;
     const identity = parseInspectionTarget({ ...target, side, assetId: assetId(m, side) });
-    if (!identity || !label) throw Error('Outcome unavailable');
-    return { target: identity, title, label, question: rules.question };
+    if (!identity || !actual || !label) throw Error('Outcome unavailable');
+    const displayed = { target: identity, title, label, question: rules.question };
+    // Old saves can retain the venue's "Under" while the current fixture shows
+    // "Under 2.5". Only those two names for this exact line and asset qualify.
+    if (labels && label !== actual) {
+      const raw = { ...displayed, label: actual };
+      const legacy = sameSubject(raw, subject);
+      aliases.push(legacy ? displayed : raw);
+      if (legacy) return raw;
+    }
+    return displayed;
   });
   if (!sides.some(side => sameSubject(side, subject)) || sides[0].target.assetId === sides[1].target.assetId ||
       sides[0].label === sides[1].label || !!target.roundSlug !== rules.fast) throw Error('Outcome changed');
@@ -50,7 +63,7 @@ export function alertContract(subject: AlertSubject, event: Match, root: Match, 
   const closed = rules.closed || rules.final || rules.gameFinished ||
     (rules.cutoff != null && rules.cutoff <= checked) || (round != null && round.end <= checked);
   const open = phase === 'Open' && (!fixed || roundState(fixed.row, checked) === 'Live');
-  return { sides, cutoff: rules.cutoff, checked, round, fixed, status: closed ? 'closed' : open ? 'open' : 'paused' };
+  return { sides, aliases, cutoff: rules.cutoff, checked, round, fixed, status: closed ? 'closed' : open ? 'open' : 'paused' };
 }
 
 export async function readAlertContract(subject: AlertSubject, signal: AbortSignal) {
@@ -75,7 +88,7 @@ export function probability(input: Input, stream: MarketState, since: number, no
   const p = stream.prices[id];
   const time = stream.priceTimes?.[id];
   if (input.kind !== 'probability' || stream.status !== 'live' || stream.closed.includes(id) ||
-      !book || book.invalid || book.assetId !== id || book.conditionId?.toLowerCase() !== conditionId.toLowerCase() ||
+      !book || book.invalid || book.stale || book.assetId !== id || book.conditionId?.toLowerCase() !== conditionId.toLowerCase() ||
       p == null || time == null) return null;
   return reading(input, time, Number((p * 100).toFixed(8)), since, now);
 }
@@ -94,7 +107,7 @@ export function chainlinkPrice(input: Input, event: CryptoPriceEvent, since: num
 // read per supported Binance pair. Input contracts can refresh in place.
 export function watchAlertQuotes<T extends Input>(
   inputs: T[], secure: SecureClient | null, report: (input: T, sample: Reading | null, closed?: boolean) => void,
-  since = Date.now(),
+  since = Date.now(), unbatched = false,
 ) {
   const controller = new AbortController();
   const { signal } = controller;
@@ -118,7 +131,7 @@ export function watchAlertQuotes<T extends Input>(
     if (state.status !== 'live') started = now;
     for (const input of odds) report(input, probability(input, state, started, now),
       state.closed.includes(input.subject.target.assetId));
-  }) : undefined;
+  }, { unbatched }) : undefined;
   let retry: ReturnType<typeof setTimeout>;
   async function connect() {
     if (!secure || !chain.length) return;

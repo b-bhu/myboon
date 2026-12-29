@@ -61,7 +61,11 @@ const STALE_MS = 25_000;
 export function watchMarket(
   assetIds: readonly string[],
   onState: (state: MarketState) => void,
-  { books = true, conditionId: expected }: { books?: boolean; conditionId?: string } = {},
+  { books = true, conditionId: expected, unbatched = false }: {
+    books?: boolean; conditionId?: string;
+    /** Threshold observers need every complete venue update before UI coalescing. */
+    unbatched?: boolean;
+  } = {},
 ) {
   const active = new Set(assetIds.filter(Boolean));
   const state = emptyMarketState();
@@ -97,6 +101,7 @@ export function watchMarket(
       books: { ...state.books }, closed: [...state.closed] });
   }
   function schedule() {
+    if (unbatched) return publish();
     render ??= setTimeout(publish, 120);
   }
   function forget(id: string) {
@@ -271,6 +276,7 @@ export function watchMarket(
       return;
     }
     if (event.type !== 'price_change') return;
+    let changed = false;
     for (const change of event.payload.priceChanges) {
       const { assetId: id, sequence } = change;
       if (!active.has(id) || conditions.get(id) !== event.payload.conditionId) continue;
@@ -309,8 +315,10 @@ export function watchMarket(
       confirmed.set(id, now);
       updated.set(id, now);
       state.status = 'live';
-      schedule();
+      changed = true;
     }
+    // A multi-level change is one observation, never a sequence of intermediate books.
+    if (changed) schedule();
   }
 
   async function connect() {
