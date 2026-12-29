@@ -23,6 +23,102 @@ export interface StoryMarket {
   asOf: string | null
 }
 
+/** Identifiers from the verified registry. A ticker alone never selects a chart. */
+export type StoryAssetInstrument = {
+  instrumentId: string
+  currency: string
+  baseUnit: string
+} & (
+  | { provider: 'hyperliquid'; market: 'perp' }
+  | { provider: 'coingecko'; market: 'spot'; network?: string; contract?: string }
+)
+
+export type StoryAssetLink = {
+  assetId: string
+  name: string
+  symbol: string
+  type: string
+  instrument: StoryAssetInstrument | null
+} & (
+  | { role: 'primary' }
+  | {
+      role: 'secondary'
+      sourceItemId: string
+      category: 'technical' | 'commercial' | 'reaction'
+      reason: string
+      observedAt: string
+      expiresAt: string
+    }
+)
+
+/** Public attribution only. All dates on Stories responses are ISO strings. */
+export interface StoryItemSource {
+  kind: 'original' | 'history' | 'fact' | 'followUp' | 'dispute' | 'cause' | 'measurement'
+  itemId: string
+  revision: string
+  publisher: string
+  label: string
+  link: string | null
+  observedAt: string
+  publishedAt: string
+  availableAt: string
+  measurement?: {
+    instrument: string
+    metric: string
+    value: number
+    unit: string
+    period: string
+    from: string
+    through: string
+  }
+}
+
+export interface StoryItemReport {
+  itemId: string
+  revision: string
+  headline: string
+  summary: string
+  context?: string
+  interpretation?: string
+  uncertainty?: string
+  whatToWatch?: string
+}
+
+/** Additive event on edition-enabled Story detail and the direct item read. */
+export interface StoryItem {
+  id: string
+  itemId: string
+  revision: string
+  eventAt: string
+  originalTitle: string
+  text: string
+  imageUrl: string | null
+  imageKind: 'content' | 'source_avatar' | null
+  imageAttribution: string | null
+  report: StoryItemReport | null
+  /** Original attribution followed by cited evidence, in reading order. */
+  sources: StoryItemSource[]
+  /** Historical associations only. Current eligibility belongs to the Story. */
+  itemAssets: StoryAssetLink[]
+}
+
+export interface StoryEditionFields {
+  entityId: string
+  currentAssets: StoryAssetLink[]
+}
+
+/** GET /stories/:storySlug/items/:itemId */
+export interface StoryItemResponse extends StoryEditionFields {
+  storySlug: string
+  item: StoryItem
+}
+
+/** GET /stories/legacy/:latestId. Transient errors use HTTP 503. */
+export type StoryLatestDestination =
+  | { status: 'mapped'; storySlug: string; itemId: string }
+  | { status: 'legacy-only' }
+  | { status: 'unavailable' }
+
 /**
  * One OHLCV candle, matching the app chart's `MarketCandle`
  * (`apps/hybrid-expo/features/charts/market-chart.types.ts`) with volume kept

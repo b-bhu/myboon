@@ -10,6 +10,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createThrowawayDatabase, type ThrowawayDatabase } from '../../atlas-schema/src/index.js';
 import { loadRunConfig } from './config.js';
 import { freezeSql } from './freeze.js';
+import { editAcceptedItem } from './editor.js';
+import type { ItemBrief } from './types.js';
+import type { Llm } from './clients.js';
+import { runItemReports } from './item-reports.js';
 import { runOnce } from './runner.js';
 import { createPgStore, record } from './store.js';
 
@@ -58,6 +62,158 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
   });
   beforeEach(async () => {
     await q('truncate atlas.latest_update_items, atlas.latest_updates, atlas.latest_update_runs, atlas.item_signals, atlas.entity_items, atlas.signals, atlas.entities cascade');
+  });
+
+  describe('item editions',()=>{
+    const opts=()=>{
+      const config=loadRunConfig({});
+      const llm:Llm=async ([,data])=>{
+        const {itemId,revision,options}=JSON.parse(data.content);
+        const choices=options.filter((c:{section:string})=>['headline','summary','context'].includes(c.section))
+          .map((c:{index:number})=>c.index);
+        return JSON.stringify({itemId,revision,choices});
+      };
+      return {llm,config,research:async()=>[]};
+    };
+    async function setup() {
+      const subject=await entity('alpha');
+      const sig=await signal('The exchange confirmed a move.');
+      const id=await entityItem(subject,'A market moved',new Date(Date.now()-60000).toISOString(),
+        {signalId:sig,summary:'The exchange confirmed a move.'});
+      await q('update atlas.entity_items set story_override=true where id=$1',[id]);
+      return {subject,id,sig};
+    }
+    async function read(sql:string,params:unknown[]=[]) {
+      const service=new pg.Client({connectionString:db.url,options:'-c role=service_role'});
+      await service.connect();
+      try {return (await service.query(sql,params)).rows;} finally {await service.end();}
+    }
+    it('commits once across concurrent workers, preserves evidence and rejects stale versions',async()=>{
+      const {id,subject}=await setup();
+      const [row]=await q<{input:ItemBrief}>('select input from atlas.pending_item_reports(2,24)');
+      expect(row.input.item.itemId).toBe(id);
+      const first=await editAcceptedItem(row.input,opts().llm);
+      if(first.kind!=='draft') throw Error('missing fixture draft');
+      const jobs=await Promise.all([runItemReports(worker,opts()),runItemReports(worker,opts())]);
+      expect(jobs.reduce((n,v)=>n+v.published,0)).toBe(1);
+      expect(await count('item_editions')).toBe(1);
+      expect((await runItemReports(worker,opts())).published).toBe(0);
+      const [detail]=await read('select * from atlas.story_item_reports where entity_id=$1 and item_id=$2',[subject,id]);
+      expect(detail.report.headline).toBe('A market moved');
+      expect(detail.origin.reference).toBe('https://example.com/a');
+      expect(detail.current_assets).toEqual([]);
+      expect(await count('notification_events')).toBe(0);
+      await q('update atlas.entity_items set story_revision=story_revision+1 where id=$1',[id]);
+      expect((await runItemReports(worker,{...opts(),llm:async()=>'{'})).fallback).toBe(1);
+      expect((await read('select report from atlas.story_item_reports'))[0].report).toBeNull();
+      expect((await runItemReports(worker,opts())).published).toBe(1);
+      expect(await count('item_editions')).toBe(2);
+      expect(await count('item_edition_receipts')).toBe(1);
+      const late=await worker.query('select atlas.publish_item_report($1) as result',[first.draft]);
+      expect(late.rows[0].result).toBe('stale');
+      await expect(worker.query('delete from atlas.item_editions')).rejects.toMatchObject({code:'42501'});
+      await q('update atlas.entity_items set story_override=false where id=$1',[id]);
+      expect(await read('select item_id from atlas.story_item_reports')).toEqual([]);
+    });
+    it('stores only selected evidence and hides reports when a historical citation is revoked',async()=>{
+      const {id,subject}=await setup();
+      const prior=await entityItem(subject,'A proposal was submitted',new Date(Date.now()-120000).toISOString(),
+        {signalId:await signal('The proposal reached a vote.'),summary:'The original proposal.'});
+      await q('update atlas.entity_items set story_override=true where id=$1',[prior]);
+      const options=opts();
+      const cutoff=Date.now();
+      const evidence={entityId:subject,id:'test-evidence',provider:'llama',selector:'testnet',definition:'llama.protocol.tvl',
+        period:'instant',unit:'USD',value:900,availableAt:cutoff,observedAt:cutoff,reference:'https://example.org/record',
+        version:'research-v1' as const,capability:'tvl',binding:'test-pin'};
+      const jobs=await runItemReports(worker,{...options,jev:async()=>({choice:'none',probabilities:{}}),
+        research:async()=>[{capability:'tvl',status:'available',evidence}]});
+      expect(jobs.published).toBe(2);
+      const rows=()=>read('select report, history_origins from atlas.story_item_reports where item_id=$1',[id]);
+      const [result]=await rows();
+      expect(result.report.cited.map((c:{id:string})=>c.id)).toEqual(['history:'+prior,'test-evidence']);
+      expect(result.history_origins[0].itemId).toBe(prior);
+      expect(result.report.summary).toContain('900 USD');
+      await q('update atlas.entity_items set story_override=false where id=$1',[prior]);
+      expect(await rows()).toEqual([{report:null,history_origins:[]}]);
+    });
+    it('distinguishes item-time associations from the current verified registry',async()=>{
+      const {id,subject,sig}=await setup();
+      const db=await admin.connect();
+      try {
+        await db.query('begin');
+        await db.query(`create table atlas.assets(id uuid primary key,name text,symbol text,type text);
+          alter table atlas.entities add column primary_asset_id uuid;
+          insert into atlas.assets values ('01900000-0000-4000-8000-000000000001','Primary','A','equity'),
+            ('01900000-0000-4000-8000-000000000002','Related','B','spot');
+          update atlas.entities set primary_asset_id='01900000-0000-4000-8000-000000000001';`);
+        await db.query(`update atlas.entity_items set item_key=signal_id||':alpha',
+          occurred_at=(select occurred_at from atlas.signals where signal_id=$1),story_legacy=false where id=$2`,[sig,id]);
+        await db.query(`insert into atlas.decisions(schema_version,signal_id,analyst_version,decision,reason,targets,handoff,em_status,em_done_at)
+          select 1,signal_id,'a','keep','test','[]','{"entity":{"slug":"alpha"}}','pending',null from atlas.entity_items where id=$1`,[id]);
+        await db.query(`update atlas.decisions d set em_status='story',em_done_at=i.created_at
+          from atlas.entity_items i where i.id=$1 and i.signal_id=d.signal_id`,[id]);
+        await db.query(`insert into atlas.item_asset_runs(entity_id,item_id,revision,signal_id,event_at,first_cutoff,recorded_at,status)
+          select main_entity_id,id,story_revision,signal_id,occurred_at,now(),now(),'completed' from atlas.entity_items where id=$1`,[id]);
+        await db.query(`insert into atlas.item_asset_evidence(entity_id,item_id,revision,asset_id,category,reason,observed_at,expires_at,recorded_at)
+          select main_entity_id,id,story_revision,'01900000-0000-4000-8000-000000000002','technical','Published research',
+          now()-interval '1 minute',now()+interval '1 hour',now() from atlas.entity_items where id=$1`,[id]);
+        const {rows:[detail]}=await db.query('select * from atlas.story_item_reports where item_id=$1',[id]);
+        expect(detail.current_assets.map((a:{symbol:string})=>a.symbol)).toEqual(['A','B']);
+        expect(detail.item_assets[1]).toMatchObject({sourceItemId:id,reason:'Published research',role:'secondary'});
+        const {rows:[future]}=await db.query("select atlas.story_report_assets($1,now()+interval '2 hour') as assets",[subject]);
+        expect(future.assets).toHaveLength(1);
+        expect(future.assets[0].role).toBe('primary');
+      } finally {await db.query('rollback');db.release();}
+    });
+    it('keeps a cited market observation after a cache eviction and retries a rolled-back commit',async()=>{
+      const {id,subject}=await setup();
+      const [row]=await q<{input:ItemBrief}>('select input from atlas.pending_item_reports(1,24)');
+      const end=row.input.item.eventAt;
+      const snapshot={
+        itemId:id,entityId:subject,assetId:'01900000-0000-4000-8000-000000000009',revision:'1',eventAt:end,cutoff:end,
+        instrument:{assetId:'01900000-0000-4000-8000-000000000009',instrumentId:'sample',market:'spot',
+          currency:'USD',provider:'coingecko'},
+        end:{price:120,reference:'cg:sample:end',status:'available',observedAt:end,retrievedAt:end},
+        windows:{'1h':{start:{price:100,reference:'cg:sample:start',status:'available',
+          observedAt:end-3600000,retrievedAt:end},changePct:{value:100*(120/100-1)}}},
+      };
+      await q(`insert into atlas.item_market_evidence(item_id,revision,asset_id,instrument,cutoff,policy,snapshot)
+        values($1,1,$2,'sample',now(),'item-market-v1',$3)`,[id,snapshot.assetId,snapshot]);
+      await q(`create function public.fail_edition_fixture() returns trigger language plpgsql as $$
+        begin raise exception 'before commit'; end $$;
+        create trigger fail_edition_fixture before insert on atlas.item_edition_receipts
+        for each row execute function public.fail_edition_fixture()`);
+      try {
+        expect((await runItemReports(worker,opts())).failed).toBe(1);
+        expect(await count('item_editions')).toBe(0);
+        expect(await count('item_edition_heads')).toBe(0);
+      } finally {
+        await q('drop trigger fail_edition_fixture on atlas.item_edition_receipts');
+      }
+      expect((await runItemReports(worker,opts())).published).toBe(1);
+      await q('delete from atlas.item_market_evidence');
+      const [visible]=await read('select report from atlas.story_item_reports');
+      expect(visible.report.summary).toContain('20%');
+      expect(visible.report.cited).toHaveLength(2);
+      expect(visible.report.cited[1].reference).toContain('cg:sample:start');
+    });
+    it('resolves only live, proven and visible legacy associations',async()=>{
+      const {id,subject}=await setup();
+      const [update]=await q<{id:string}>(`with r as (
+        insert into atlas.latest_update_runs(entity_id,newest_entity_item_id,decision,reason,check_failures,attempt)
+        values($1,$2,'published','test','[]',1) returning id)
+        insert into atlas.latest_updates(entity_id,headline,body,newest_entity_item_id,editor_version,model,run_id,visibility)
+        select $1,'headline','body',$2,'legacy','offline',id,'live' from r returning id`,[subject,id]);
+      const links=()=>read('select * from atlas.story_latest_destinations');
+      expect(await links()).toEqual([{latest_id:update.id,item_id:null,story_slug:null}]);
+      await q('insert into atlas.latest_update_items values($1,$2)',[update.id,id]);
+      expect(await links()).toEqual([{latest_id:update.id,item_id:id,story_slug:'alpha'}]);
+      await q("update atlas.latest_updates set visibility='dark'");
+      expect(await links()).toEqual([]);
+      await q("update atlas.latest_updates set visibility='live'");
+      await q('update atlas.entity_items set story_override=false where id=$1',[id]);
+      expect(await links()).toEqual([]);
+    });
   });
 
   // The model: writes a good draft citing the entity's newest item, or whatever `reply` says.

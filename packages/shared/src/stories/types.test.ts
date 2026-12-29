@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import type { HyperliquidCandlesResponse, MarketCandle, StoryMarket } from './index.js'
+import type { HyperliquidCandlesResponse, MarketCandle, StoryItemResponse, StoryLatestDestination, StoryMarket } from './index.js'
 
 // Compile-time checks run under `pnpm --filter @myboon/shared typecheck`;
 // `tsx` only strips types, so the runtime asserts below cover the fixtures.
@@ -82,5 +82,20 @@ function testDocumentedFieldsOnly(): void {
 }
 
 testDocumentedFieldsOnly()
+
+const fallback: StoryItemResponse = {
+  entityId:'entity',storySlug:'orchard',currentAssets:[],
+  item:{
+    itemId:'item',id:'item',revision:'9007199254740993',eventAt:'2026-07-01T10:00:00Z',
+    originalTitle:'Original',text:'Summary',imageUrl:null,imageAttribution:null,imageKind:null,
+    report:null,sources:[],itemAssets:[],
+  },
+}
+assert.equal(fallback.item.revision,'9007199254740993')
+// @ts-expect-error mapped destinations must include an exact item
+const noTarget: StoryLatestDestination = {status:'mapped',storySlug:'orchard'}
+// @ts-expect-error unavailable destinations cannot carry a story identifier
+const restricted: StoryLatestDestination = {status:'unavailable',storySlug:'orchard'}
+void [noTarget,restricted]
 
 console.log('Stories market shared type tests passed')
