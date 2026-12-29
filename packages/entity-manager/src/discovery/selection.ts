@@ -9,7 +9,6 @@ import { daysBefore, type DiscoveryRow, type DiscoverySnapshot, utc } from './sn
 type Input = DiscoverySnapshot & {
   jev: Jev;
   model?: string;
-  observations?: readonly DiscoveryObservation[];
 };
 
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
@@ -52,7 +51,7 @@ function exclude(row: DiscoveryRow, reviewed: boolean): Exclusion | undefined {
   if (!(row.story_override ?? (row.story_legacy && !reviewed ? true : row.story_automated))) return 'hidden';
 }
 
-function publicEvidence(input: Input, cutoff: string, exclusions: DiscoveryDiagnostics['exclusions']) {
+export function publicEvidence(input: DiscoverySnapshot, cutoff: string, exclusions: DiscoveryDiagnostics['exclusions'] = []) {
   const start = daysBefore(cutoff, 7);
   const markets = marketByItem(input.observations ?? [], cutoff);
   const counts = new Map<string, number>();

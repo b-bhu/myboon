@@ -1,10 +1,11 @@
 import { SAFE_STORY_SLUG_RE } from './slug.js'
+import { rankedFields, readRankedCursor, readRankedPage } from './ranked.js'
 import { cursorFor, readCursor, markerPage, markerRequest, type MarkerRow } from './markers.js'
 import { assetParams, spotMarkets, type AssetLink } from './spot.js'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import type { StoryMarket } from '@myboon/shared/stories'
+import { rankedMinutes, RANKED_MAX_AGE_MINUTES, type StoryMarket } from '@myboon/shared/stories'
 import { createSupabaseRest } from '@myboon/shared/supabase-rest'
 import type { HyperliquidQuoteMap, HyperliquidQuotes } from '../hyperliquid/prices.js'
 import { hyperliquidDisplayName, hyperliquidDisplaySymbol } from '../hyperliquid/names.js'
@@ -120,6 +121,7 @@ export interface StoryRoutesConfig {
   now?: () => number
   /** Emergency rollback to the bounded seven-day reader, still using public visibility. */
   legacyDiscovery?: boolean
+  rankedDiscovery?: boolean
   /** Hyperliquid price reader (#691); injected like `fetch` and `now`. Absent keeps links but sends null prices. */
   prices?: HyperliquidQuotes
   coingecko?: CoingeckoClient
@@ -406,32 +408,56 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     await next()
   })
 
+  type Tile = AtlasEntityRow & { id: string; development: string; event_count: number; latest_at: string }
+  function storyTile(row: Tile, markets: Map<string, StoryMarket[]>) {
+    const entity = atlasSelectedEntity(row)
+    if (!entity) throw new Error('Invalid public story')
+    return { entityId: row.id, storySlug: entity.slug, name: entity.name, entityType: entity.type,
+      imageUrl: entity.imageUrl, imageKind: entity.imageUrl ? 'content' : null, imageAttribution: null,
+      latestDevelopment: row.development, eventCount: row.event_count, updatedAt: row.latest_at,
+      markets: markets.get(row.id) ?? [] }
+  }
+
   app.get('/', async (c) => {
     const raw = c.req.queries('cursor')
     const cursor = raw?.length === 1 ? readCursor(raw[0]!, 'stories') : null
-    if (raw && !cursor) return c.json({error:'Invalid Stories cursor'},400)
+    const rankedCursor = raw?.length === 1 && !cursor ? readRankedCursor(raw[0]!) : null
+    const legacy = config.legacyDiscovery ?? (process.env.STORY_LEGACY_DISCOVERY === 'true')
+    const discovery = c.req.queries('discovery')
+    const maxAge = rankedMinutes(process.env.STORY_RANKED_MAX_AGE_MINUTES, RANKED_MAX_AGE_MINUTES)
+    const ranked = !legacy && discovery?.length === 1 && discovery[0] === 'ranked' &&
+      (config.rankedDiscovery ?? (process.env.STORY_RANKED_DISCOVERY === 'true')) && maxAge !== null
+    if (raw && !cursor && (!rankedCursor || !ranked)) return c.json({error:'Invalid Stories cursor'},400)
     try {
-      const [state] = await rest.readRows<{reviewed:boolean}>('story_switch',new URLSearchParams({select:'reviewed'}),'atlas')
-      if (typeof state?.reviewed !== 'boolean') throw new Error('Story review state unavailable')
-      if (!(config.legacyDiscovery ?? (process.env.STORY_LEGACY_DISCOVERY === 'true'))) {
+      const states = await rest.readRows<{reviewed:boolean}>('story_switch',new URLSearchParams({select:'reviewed'}),'atlas')
+      const state = states[0]
+      if (states.length !== 1 || typeof state?.reviewed !== 'boolean') throw new Error('Story review state unavailable')
+      if (rankedCursor && rankedCursor.reviewed !== state.reviewed) return c.json({error:'Invalid Stories cursor'},400)
+      // Existing time cursors always continue the original recency query.
+      if (ranked && !cursor) {
+        try {
+          const result = await readRankedPage(rest, state.reviewed, rankedCursor, maxAge)
+          if (result) {
+            const markets = await marketsFor(result.page.map(row => row.id), c.req.query('markets') === 'spot')
+            const stories = result.page.map(row => ({ ...storyTile(row, markets), ...rankedFields(row) }))
+            return c.json({ stories, ...result.metadata })
+          }
+        } catch {
+          // Only the first page can fall through to the existing safe reader.
+        }
+        if (rankedCursor) return c.json({error:'Invalid Stories cursor'},400)
+      }
+      if (!legacy) {
         if (cursor && !state.reviewed) return c.json({error:'Invalid Stories cursor'},400)
         const query = new URLSearchParams({
           select:'id,name,slug,type,image,development,event_count,latest_at',
           order:'latest_at.desc,id.asc',limit:String(MAX_ATLAS_STORIES + (state.reviewed ? 1 : 0)),
         })
         if (cursor) query.set('or','(latest_at.lt.'+cursor.at+',and(latest_at.eq.'+cursor.at+',id.gt.'+cursor.id+'))')
-        type Tile = AtlasEntityRow & { id:string; development:string; event_count:number; latest_at:string }
         const rows = await rest.readRows<Tile>(state.reviewed ? 'story_discovery' : 'story_recent_discovery',query,'atlas')
         const page = rows.slice(0,MAX_ATLAS_STORIES)
         const markets = await marketsFor(page.map(r => r.id), c.req.query('markets') === 'spot')
-        const stories = page.map(row => {
-          const entity = atlasSelectedEntity(row)
-          if (!entity) throw new Error('Invalid public story')
-          return { entityId:row.id, storySlug:entity.slug,name:entity.name,entityType:entity.type,
-            imageUrl: entity.imageUrl,imageKind:entity.imageUrl ? 'content' : null,imageAttribution:null,
-            latestDevelopment:row.development,eventCount:row.event_count,updatedAt:row.latest_at,
-            markets:markets.get(row.id) ?? [] }
-        })
+        const stories = page.map(row => storyTile(row, markets))
         const tail = page.at(-1)
         return c.json({ stories, nextCursor: state.reviewed && rows.length > page.length && tail ? cursorFor('stories',tail.latest_at,tail.id) : null })
       }

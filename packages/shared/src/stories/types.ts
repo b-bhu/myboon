@@ -53,6 +53,20 @@ export interface HyperliquidCandlesResponse {
   candles: MarketCandle[]
 }
 
+/** Present together on an opted-in ranked list. Recency retains the V4 envelope. */
+export interface RankedStoriesMetadata {
+  editionId: string
+  asOf: string
+  nextCursor: string | null
+}
+
+export interface RankedStoryFields {
+  rank: number
+  score: number
+  selectedItemId: string
+  reason: string
+}
+
 /** Internal discovery inputs and results. Never serialized on the public Stories routes. */
 export interface DiscoveryObservation {
   itemId: string

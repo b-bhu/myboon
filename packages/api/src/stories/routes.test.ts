@@ -1068,3 +1068,142 @@ test('reviewed discovery preserves microsecond ties and reaches the twenty-first
   assert.equal(next.nextCursor,null)
   assert.equal((await api.request('/?cursor=bad')).status,400)
 })
+
+function rankedHarness(rankedDiscovery = true, legacyDiscovery = false) {
+  const opts = {
+    reviewed: false, unavailable: false, edition: entityUuid(300), ageMs: 0, count: 37,
+    storage: 'ok', recencyError: false, fallbackReads: 0, pages: [] as URLSearchParams[],
+  }
+  const legacy = atlasFake([], [])
+  const time = new Date(ATLAS_NOW).toISOString()
+  const api = createStoryRoutes({
+    supabaseUrl: 'https://example.test', serviceRoleKey: 'test', rankedDiscovery, legacyDiscovery,
+    now: () => ATLAS_NOW, fetch: async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/story_switch')) return jsonResponse(opts.unavailable ? [] : [{ reviewed: opts.reviewed }])
+      if (url.pathname.endsWith('/rpc/story_ranked_page')) {
+        const params = url.searchParams
+        opts.pages.push(params)
+        if (opts.storage === 'unreadable') throw new Error('private storage error')
+        if (opts.storage === 'missing') return jsonResponse([])
+        const after = Number(params.get('p_after'))
+        const items = Array.from({ length: opts.count }, (_, i) => ({
+          ...fakeEntity(i + 1), rank: i + 1, score: 0.7, selected_item_id: entityUuid(i + 101),
+          event_count: 2, latest_at: time, development: 'Cited ' + (i + 1), reason: 'Reason ' + (i + 1),
+        })).slice(after, after + 31)
+        if (opts.storage === 'invalid') items[0]!.score = -1
+        return jsonResponse([{
+          edition_id: opts.edition, reviewed: opts.reviewed, as_of: time, total: opts.count, age_ms: opts.ageMs, items,
+        }])
+      }
+      if (url.pathname.endsWith('/story_discovery') || url.pathname.endsWith('/story_recent_discovery')) {
+        opts.fallbackReads++
+        if (opts.recencyError) return new Response(null, { status: 500 })
+        const rows = Array.from({ length: opts.reviewed ? 21 : 1 }, (_, i) => ({
+          ...fakeEntity(i + 1), development: 'Recency', latest_at: time, event_count: 3,
+        }))
+        return jsonResponse(url.searchParams.has('or') ? rows.slice(20) : rows)
+      }
+      if (url.pathname.endsWith('/entity_markets')) return jsonResponse([{ entity_id: entityUuid(1), symbol: 'ETH', rank: 1 }])
+      if (url.pathname.endsWith('/entity_assets')) return jsonResponse([{ entity_id: entityUuid(1), asset_key: 'bitcoin', rank: 1 }])
+      return legacy.fetchImpl(input, init)
+    },
+  })
+  return { api, opts }
+}
+
+const rankedUrl = '/?discovery=ranked'
+
+test('ranked discovery requires both gates, preserves rollback and sends spot/perp markets for the cited item', async () => {
+  const { api, opts } = rankedHarness()
+  const v4 = await (await api.request('/')).json()
+  assert.deepEqual(await (await rankedHarness(false).api.request(rankedUrl)).json(), v4)
+  assert.deepEqual(await (await rankedHarness(true, true).api.request(rankedUrl)).json(), { stories: [] })
+  assert.equal(opts.pages.length, 0)
+  const first = await (await api.request(rankedUrl)).json() as {
+    stories: (StorySummary & { selectedItemId: string, reason: string, score: number, rank: number })[]
+    editionId: string, asOf: string, nextCursor: string,
+  }
+  assert.equal(first.editionId, opts.edition)
+  assert.equal(first.asOf, new Date(ATLAS_NOW).toISOString())
+  assert.equal(first.stories.length, 30)
+  assert.ok(first.nextCursor)
+  assert.equal(first.stories[0]!.latestDevelopment, 'Cited 1')
+  assert.equal(first.stories[0]!.reason, 'Reason 1')
+  assert.equal(first.stories[0]!.rank, 1)
+  assert.equal(first.stories[0]!.score, 0.7)
+  assert.equal(first.stories[0]!.selectedItemId, entityUuid(101))
+  assert.equal(first.stories[0]!.markets[0]!.symbol, 'ETH')
+  const spot = await (await api.request(rankedUrl + '&markets=spot')).json() as typeof first
+  assert.equal(spot.stories[0]!.markets[0]!.symbol, 'coin:bitcoin')
+  assert.equal(opts.pages[0]!.has('p_edition'), false)
+  const next = await (await api.request(rankedUrl + '&cursor=' + first.nextCursor)).json() as typeof first
+  assert.equal(opts.pages.at(-1)!.get('p_edition'), first.editionId)
+  assert.equal(opts.pages.at(-1)!.get('p_after'), '30')
+  assert.equal(next.stories[0]!.rank, 31)
+  assert.equal(next.nextCursor, null)
+})
+
+test('accepts the exact validation limit, refuses stale cursors and limits fallback to fresh requests', async () => {
+  const { api, opts } = rankedHarness()
+  opts.ageMs = 120 * 60_000
+  const first = await (await api.request(rankedUrl)).json() as { nextCursor: string }
+  assert.ok(first.nextCursor)
+  const continuation = rankedUrl + '&cursor=' + first.nextCursor
+  for (const failure of ['expired', 'missing', 'unreadable', 'invalid']) {
+    opts.storage = failure
+    opts.ageMs = failure === 'expired' ? 120 * 60_000 + 1 : 0
+    const prior = opts.fallbackReads
+    const fresh = await (await api.request(rankedUrl)).json() as { stories: StorySummary[], editionId?: string }
+    assert.equal(fresh.stories[0]!.latestDevelopment, 'Recency')
+    assert.equal(fresh.editionId, undefined)
+    assert.equal((await api.request(continuation)).status, 400)
+    assert.equal(opts.fallbackReads, prior + 1)
+  }
+  opts.storage = 'unreadable'
+  opts.recencyError = true
+  assert.equal((await api.request(rankedUrl)).status, 500)
+  const prior = opts.pages.length
+  opts.unavailable = true
+  assert.equal((await api.request(rankedUrl)).status, 500)
+  assert.equal(opts.pages.length, prior)
+})
+
+test('rejects bad, duplicate, mismatched, disabled and out-of-range ranked cursors without splicing', async () => {
+  const { api, opts } = rankedHarness()
+  const { nextCursor } = await (await api.request(rankedUrl)).json() as { nextCursor: string }
+  const valid = rankedUrl + '&cursor=' + nextCursor
+  const fake = (fields: unknown[]) => rankedUrl + '&cursor=' + Buffer.from(JSON.stringify(fields)).toString('base64url')
+  for (const path of [
+    '/?cursor=' + nextCursor, valid + '&cursor=' + nextCursor, valid + '&discovery=ranked', valid + '!',
+    fake(['ranked-v2', opts.edition, false, 30]), fake(['ranked-v1', 'broken', false, 30]),
+    fake(['ranked-v1', opts.edition, 0, 30]), fake(['ranked-v1', opts.edition, false, 30, null]),
+    ...[-1, 0, 1, 29, 30.1, 37, 1e15].map(after => fake(['ranked-v1', opts.edition, false, after])),
+  ]) {
+    const response = await api.request(path)
+    assert.equal(response.status, 400)
+    assert.deepEqual(await response.json(), { error: 'Invalid Stories cursor' })
+  }
+  assert.equal((await rankedHarness(false).api.request(valid)).status, 400)
+  assert.equal((await rankedHarness(true, true).api.request(valid)).status, 400)
+  opts.edition = entityUuid(301)
+  assert.equal((await api.request(valid)).status, 400)
+  opts.reviewed = true
+  assert.equal((await api.request(valid)).status, 400)
+  assert.equal(opts.fallbackReads, 0)
+})
+
+test('a reviewed time cursor remains on recency when ranking recovers mid-scroll', async () => {
+  const { api, opts } = rankedHarness()
+  opts.reviewed = true
+  opts.storage = 'missing'
+  const { nextCursor } = await (await api.request(rankedUrl)).json() as { nextCursor: string }
+  assert.ok(nextCursor)
+  opts.storage = 'ok'
+  const next = await (await api.request(rankedUrl + '&cursor=' + nextCursor)).json() as { stories: StorySummary[] }
+  assert.equal(next.stories[0]!.storySlug, 'topic-21')
+  assert.equal(opts.pages.length, 1)
+  opts.reviewed = false
+  assert.equal((await api.request(rankedUrl + '&cursor=' + nextCursor)).status, 400)
+  assert.equal(opts.pages.length, 1)
+})

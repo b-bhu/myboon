@@ -10,6 +10,7 @@
  * once a day, batch ENTITY_MANAGER_RETRY_MAX_PER_RUN (default 2000).
  */
 import { isStageEnabled, type ProcessEnvLike } from '@myboon/shared/v4-runtime';
+import { rankedMinutes, RANKED_MAX_AGE_MINUTES } from '@myboon/shared/stories';
 import { marketAdapters } from './market-evidence/providers.js';
 import type { Options } from './market-evidence/store.js';
 import type { ProfileApproval } from './profile.js';
@@ -32,6 +33,14 @@ export type MarketsRunConfig = { enabled: boolean; limit: number };
 export const ENTITY_ONLY_FLAG = 'ENTITY_MANAGER_CLAIM_ENTITY_ONLY';
 export const ENTITY_ONLY_DEFAULT_BATCH = 60;
 export const RETRY_DEFAULT_BATCH = 2000;
+
+export function rankedConfig(env: ProcessEnvLike = process.env) {
+  if (env.STORY_RANKED_DISCOVERY !== 'true' || env.STORY_LEGACY_DISCOVERY === 'true') return null;
+  const refreshMinutes = rankedMinutes(env.STORY_RANKED_REFRESH_MINUTES, 15);
+  const maxAgeMinutes = rankedMinutes(env.STORY_RANKED_MAX_AGE_MINUTES, RANKED_MAX_AGE_MINUTES);
+  if (!refreshMinutes || !maxAgeMinutes) throw new Error('Invalid ranked discovery intervals');
+  return { refreshMinutes, maxAgeMinutes };
+}
 export function assetsConfig(env: ProcessEnvLike = process.env) {
   const limit = Number(env.ENTITY_MANAGER_ASSETS_MAX_PER_RUN ?? 10);
   // Only an absent flag defaults on. Blank or malformed overrides stay off.
