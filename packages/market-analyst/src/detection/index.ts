@@ -28,6 +28,13 @@ const dayStart = (t:number)=>Math.floor(t/DAY)*DAY;
 // 0.0104 just below the 4% gate. Never round the inputs to display precision.
 const Exact = Decimal.clone({ precision: 64 });
 const change = (w:Window)=>new Exact(w.price).minus(w.open).times(100).div(w.open);
+// Compare exact decimal price ratios before dividing. Even a long decimal
+// approximation of 1/6 times three can exceed the exact 1/2 threshold.
+type Ratio = { n: Decimal; d: Decimal };
+function ratio(w: Window): Ratio {
+  return {n: new Exact(w.price).minus(w.open).abs(), d: new Exact(w.open)};
+}
+function compare(a: Ratio,b: Ratio) { return a.n.times(b.d).cmp(b.n.times(a.d)); }
 function validSlot(target:Target,w:Window) {
   const schedule=target.instrument.schedule;
   if (schedule==='continuous') return w.session===null && w.index===0 && w.close%HOUR===0;
@@ -47,7 +54,9 @@ function valid(target:Target,w:Window) {
 // Fixed non-overlapping slots. A gap cannot pull in a different time of day,
 // an overlapping return or a sample that was first known after the observation.
 function slots(target:Target,w:Window,policy:Policy) {
-  const fence=policy===SHADOW ? w.start : Math.min(dayStart(w.close),w.start);
+  // A 00:00 close belongs to that UTC day. Reserve its whole interval
+  // once for all candidates, so nothing overlaps it or changes intraday.
+  const fence=policy===SHADOW ? w.start : dayStart(w.close)-w.duration*HOUR;
   const schedule=target.instrument.schedule;
   if (schedule==='continuous') {
     const step=w.duration*HOUR;
@@ -69,11 +78,15 @@ export function median(values:number[]) {
   return a.length%2 ? a[i] : a[i-1]/2+a[i]/2;
 }
 
-function comparison(w: Window, prior: Window[], moves: Map<string,Decimal>) {
-  const values = prior.map(p=>moves.get(p.id)!).sort((a,b)=>a.comparedTo(b));
-  const mid = Math.floor(values.length/2);
-  const typical = values.length%2 ? values[mid] : values[mid-1].plus(values[mid]).div(2);
-  const mean = prior.reduce((s,p)=>s.plus(p.turnover),new Exact(0)).div(prior.length);
+function comparison(w: Window, prior: Window[], moves: Map<string,Ratio>) {
+  const values = prior.map(p=>moves.get(p.id)!).sort(compare);
+  const a = values[Math.floor((values.length-1)/2)];
+  const b = values[Math.floor(values.length/2)];
+  const medianN = a.n.times(b.d).plus(b.n.times(a.d));
+  const medianD = a.d.times(b.d).times(2);
+  const typical = medianN.times(100).div(medianD);
+  const total = prior.reduce((s,p)=>s.plus(p.turnover),new Exact(0));
+  const mean = total.div(prior.length);
   const signed = change(w);
   const absolute = signed.abs();
   const turnover = new Exact(w.turnover).div(mean);
@@ -82,7 +95,12 @@ function comparison(w: Window, prior: Window[], moves: Map<string,Decimal>) {
     typicalPct:typical.toNumber(),meanTurnover:mean.toNumber(),
     turnoverMultiple:turnover.toNumber(),thresholdPct:threshold.toNumber()};
   if (!Object.values(metrics).every(Number.isFinite)) return null;
-  return { metrics, meetsMove:absolute.gte(threshold), meetsTurnover:turnover.gte(2) || absolute.gte(8) };
+  const current = ratio(w);
+  return { metrics,
+    meetsMove:current.n.times(100).gte(current.d.times(4)) &&
+      current.n.times(medianD).gte(medianN.times(3).times(current.d)),
+    meetsTurnover:new Exact(w.turnover).times(prior.length).gte(total.times(2)) ||
+      current.n.times(100).gte(current.d.times(8)) };
 }
 
 // Evaluate one verified instrument/cohort. Pass all windows through the day
@@ -104,7 +122,7 @@ export function detect(target:Target, windows:readonly Window[], asOf:number, po
   }
 
   const history = new Map<string,Window>();
-  const moves = new Map<string,Decimal>();
+  const moves = new Map<string,Ratio>();
   const seen = new Set<number>();
   const observations:Observation[]=[];
   for (const w of first.values()) {
@@ -122,7 +140,7 @@ export function detect(target:Target, windows:readonly Window[], asOf:number, po
       expected=w.session!==null && policy===SHADOW ? 14 : times.length;
       for (const close of times) {
         const earlier=history.get([target.key,w.duration,close].join('|'));
-        if (earlier && earlier.retrievedAt<=w.retrievedAt && earlier.index===w.index) prior.push(earlier);
+        if (earlier && earlier.retrievedAt<=(policy===REPLAY ? dayStart(w.close) : w.retrievedAt) && earlier.index===w.index) prior.push(earlier);
       }
       const enough = prior.length>0 && (policy===REPLAY || (prior.length>=10 && prior.length*5>=expected*4));
       const checked = enough ? comparison(w,prior,moves) : null;
@@ -138,7 +156,7 @@ export function detect(target:Target, windows:readonly Window[], asOf:number, po
         }
       }
       history.set(w.id,w);
-      moves.set(w.id,change(w).abs());
+      moves.set(w.id,ratio(w));
     }
     const ids=prior.map(p=>p.id);
     const id=createHash('sha256').update(JSON.stringify([INPUT_VERSION,policy,w.id])).digest('hex');

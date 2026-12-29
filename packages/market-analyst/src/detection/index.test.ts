@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOUR, DAY, resolveTargets, type Target, type Window } from '../windows.js';
+import { HOUR, DAY, collect, resolveTargets, type Target, type Window } from '../windows.js';
 import { detect, INPUT_VERSION, REPLAY, SHADOW } from './index.js';
 
 const end = Date.parse('2026-12-22T12:00:00Z');
@@ -33,6 +33,23 @@ describe('rolling-shadow-v1 on market-windows-v1',()=>{
     const result=last([...prior(84,0,4),bar(end,0,200,4,{open:0.01,price:0.0104})]);
     expect(result).toMatchObject({reason:'qualified',signedPct:4});
   });
+  it('compares both median positions without rounding a repeating decimal',()=>{
+    const repeated=prior(84,0,4).map(w=>({...w,open:6,price:7}));
+    const w=bar(end,0,200,4,{open:6,price:9});
+    expect(last([...repeated,w])).toMatchObject({reason:'qualified',metrics:{signedPct:50,thresholdPct:50}});
+    expect(last([...repeated.slice(1),w]).reason).toBe('qualified');
+  });
+
+  it('preserves the exact 2x turnover boundary from the worker candle totals',()=>{
+    const bars=Array.from({length:12},(_,i)=>({
+      at:end-HOUR+(i+1)*HOUR/12,price:104,retrievedAt:end+1,reference:'bar-'+i,
+      candle:{start:end-HOUR+i*HOUR/12,open:100,high:105,low:99,volume:0.01,unit:'AST'},
+    }));
+    const [w]=collect(target,[bar(end)],bars,end+1,end);
+    expect(last([...prior().map(x=>({...x,turnover:0.06})),w])).toMatchObject({
+      reason:'qualified',metrics:{turnoverMultiple:2}});
+  });
+
   it('isolates units, interval endpoints and the precise 80% coverage cutoff',()=>{
     const current=bar(end,7,220,4);
     const sparse=prior(67,1,4);
@@ -89,7 +106,18 @@ it('freezes December at midnight, chooses the first qualifying close and priorit
   const events=replay.filter(o=>o.reason==='qualified');
   expect(events.map(o=>[o.close,o.duration])).toEqual([[end,1],[end+DAY,1]]);
   expect(events[0]).toMatchObject({policy:'december-replay-v1',inputVersion:'market-windows-v1',
-    baseline:{samples:336},metrics:{typicalPct:0,turnoverMultiple:2,thresholdPct:4}});
+    baseline:{samples:335},metrics:{typicalPct:0,turnoverMultiple:2,thresholdPct:4}});
   expect(replay.find(o=>o.close===end+HOUR)?.baseline.ids).toEqual(events[0].baseline.ids);
   expect(replay.filter(o=>o.reason==='daily_repeat')).toHaveLength(2);
+});
+
+it('uses one December baseline for midnight and later closes, excluding late prior receipts',()=>{
+  const day=end-12*HOUR;
+  const bars=Array.from({length:336},(_,i)=>bar(day-(i+1)*HOUR));
+  bars[4].retrievedAt=day+3*HOUR;
+  const targets=[0,1,5].map(n=>bar(day+n*HOUR,8));
+  const result=detect(target,[...bars,...targets],end+1,REPLAY).slice(-3);
+  expect(result.map(r=>r.baseline.samples)).toEqual([334,334,334]);
+  expect(result.map(r=>r.baseline.ids)).toEqual(Array(3).fill(result[0].baseline.ids));
+  expect(result[0].baseline.ids).not.toContain(bars[4].id);
 });
