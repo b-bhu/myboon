@@ -6,11 +6,13 @@
  */
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 
 import { applySqlFile, createThrowawayDatabase, MIGRATIONS_DIR, type ThrowawayDatabase } from '../../atlas-schema/src/index.js';
 import type { Jev, Llm } from './clients.js';
+import { runEntityManager } from './entry.js';
+import { spot } from './market-evidence/fixtures.js';
 import {
   loadMarketCandidates, runMarketsPass, writeMarkets, type MarketsPassSummary,
   readItemMarketHistory, readItemMarkets, runItemMarketsPass, type ItemMarketsDeps,
@@ -241,6 +243,7 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
       create table atlas.assets (id uuid primary key, name text, symbol text, type text);
       alter table atlas.entities add column primary_asset_id uuid references atlas.assets(id)`);
     await applySqlFile(db.url, join(MIGRATIONS_DIR, migration));
+    await applySqlFile(db.url, join(MIGRATIONS_DIR, '20261230030000_atlas_item_market_evidence.sql'));
     await admin.query(`insert into atlas.assets values ($1,'Issuer','ABC','equity'),
       ($2,'ABC spot','ABC','spot'),($3,'ABC wrapped','xABC','spot'),($4,'ABC perp','ABC','perpetual')`,
     [primary, a, b, c]);
@@ -259,8 +262,7 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
   });
 
   let seq = 0;
-  /** Real claim, story insert, origin and finish. Only the model reply is synthetic. */
-  async function story(eventAt: string | null, readerValue = true) {
+  async function seedSignal(eventAt: string | null) {
     const sid = `story-${++seq}`;
     const handoff = {
       schema_version: 1, analyst_version: 'analyst-567-v1', signal_id: sid, decision: 'keep', reason: 'kept',
@@ -275,6 +277,12 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
       values ($1,1,'tokens_xyz',$1,'news','test',$2)`, [sid, eventAt]);
     await admin.query(`insert into atlas.decisions(schema_version,signal_id,analyst_version,decision,reason,targets,handoff,em_status)
       values (1,$1,'a','keep','test','[]',$2,'pending')`, [sid, handoff]);
+    return sid;
+  }
+
+  /** Real claim, story insert, origin and finish. Only the model reply is synthetic. */
+  async function story(eventAt: string | null, readerValue = true) {
+    const sid = await seedSignal(eventAt);
     const result = await runOnce({
       pool: worker, worker: 'test', limit: 1, approvals: [], log: () => {},
       llm: async () => JSON.stringify({ decision: 'story', title: sid, summary: 'Issuer signed a license ' + sid,
@@ -283,6 +291,40 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     expect(result.story).toBe(1);
     return (await admin.query('select id from atlas.entity_items where signal_id=$1', [sid])).rows[0].id as string;
   }
+
+  it('uses the committed #1692 snapshot from the live entrypoint without requesting another quote', async () => {
+    const signalId = await seedSignal(at(0));
+    const baseline = anchor - 60_000;
+    const observed = Date.now() - 10_000;
+    vi.stubEnv('ENTITY_MANAGER_ASSETS_ENABLED', 'false');
+    vi.stubEnv('ENTITY_MANAGER_ITEM_ASSETS_ENABLED', 'true');
+    vi.stubEnv('ENTITY_MANAGER_MARKET_EVIDENCE', 'true');
+    vi.stubEnv('ENTITY_MANAGER_VERIFIED_INSTRUMENTS', JSON.stringify([{ ...spot, assetId: a }]));
+    vi.stubEnv('ENTITY_MANAGER_ASSET_CANDIDATES', JSON.stringify([{ entityId, signalId, assetIds: [a] }]));
+    vi.stubEnv('COINGECKO_PRO_API_KEY', undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const quotes = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ prices: [[baseline, 100], [observed, 112.5]] }));
+    try {
+      await runEntityManager({ limit: 1, scope: undefined }, 'test', '', {
+        pool: new pg.Pool({ connectionString: db.url, max: 2, options: '-c role=entity_worker' }),
+        markets: { enabled: false, limit: 1 },
+        llm: async () => JSON.stringify({ decision: 'story', title: 'License', summary: 'Issuer signed a license',
+          readerValue: true, readerReason: 'Material agreement' }),
+        jev: async (_, __, choices) => ({ choice: choices.includes('story') ? 'story' : 'reaction', probabilities: {} }),
+      });
+      expect(quotes).toHaveBeenCalledOnce();
+      expect((await admin.query('select em_status from atlas.decisions where signal_id=$1', [signalId])).rows)
+        .toEqual([{ em_status: 'story' }]);
+      expect((await read())?.secondary).toMatchObject([{
+        assetId: a, category: 'reaction', marketReference: `cg:${spot.instrumentId}:${observed}`,
+        reason: expect.stringContaining(`12.5% between ${new Date(baseline).toISOString()}`),
+      }]);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('keeps pins, primary and history, rotates ties and expires each category exactly without another write', async () => {
     await admin.query(`insert into atlas.entity_markets(entity_id,symbol,rank,set_by,pinned)
