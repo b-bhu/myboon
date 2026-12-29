@@ -19,9 +19,10 @@ import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 import { isPolymarketTradeEvent, usePolymarketUserStream } from './usePolymarketUserStream';
 import type { BuyContext } from './marketBuy';
 import type { Orderbook } from './polymarket.types';
+import { BuyConfirmation, operationsEnabled, SetupConfirmation } from './TradingConfirmation';
 
 type Request = {
-  /** Fast and sports already own a verified stream and never initiate setup. */
+  /** Fast and sports already own a verified stream. */
   inspection?: { book: Orderbook | null };
   rules?: ContractRules;
   target: RequestedSelection;
@@ -113,6 +114,8 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   const sequence = useRef(0);
   const { target } = request;
   const inspection = !!request.inspection;
+  const released = operationsEnabled();
+  const inspectOnly = inspection && !released;
   const ttl = target.roundSlug ? 15_000 : 30_000;
   const identity = JSON.stringify([target, request.side, request.label, request.rules?.key, inspection]);
   const original = useRef(identity);
@@ -243,7 +246,7 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   const retry = display === 'failed' || display === 'stale';
 
   async function advance() {
-    if ((inspection && !retry) || lock.current || current.current !== scope || !visible || wrongOwner || pending || unavailable) return;
+    if ((inspectOnly && !retry) || lock.current || current.current !== scope || !visible || wrongOwner || pending || unavailable) return;
     if (checked?.generation !== sequence.current) return;
     if (cutoff != null && cutoff <= Date.now()) return close();
     if (checked && Date.now() - checked.at >= ttl) {
@@ -262,7 +265,7 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
       router.push({ pathname: '/', params: { openApp: 'polymarket' } });
     } else if (display === 'failed' || display === 'stale') {
       setRevision(r => r + 1);
-    } else if (display === 'setup' || display === 'approval' || display === 'provision' || display === 'reconnect') {
+    } else if (operationsEnabled() && (display === 'setup' || display === 'provision' || display === 'reconnect')) {
       lock.current = true;
       setBusy(true);
       try {
@@ -281,10 +284,15 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   }
 
   if (wrongOwner || draft === null || (user === undefined && !!previous.user)) return null;
-  const actionable = retry || (!inspection && ['guest', 'provision', 'setup', 'approval', 'reconnect', 'fund', 'close-only'].includes(display));
+  const authenticate = ['provision', 'setup', 'reconnect'].includes(display);
+  const actionable = retry || (!inspectOnly && (['guest', 'fund', 'close-only'].includes(display) ||
+    (authenticate && released)));
+  const ready = released && signer && wallet && poly.client && !pending && !busy && visible && !restoring && !sheet.visible
+    ? { owner: { signer, wallet }, client: poly.client } : null;
+  const previewOnly = !released && !retry && (inspection || authenticate || display === 'approval');
   const buy: BuyContext | null = result && checked && draft ? {
     target: result.target, event: result.title, question: rules?.question ?? request.question,
-    termsKey: JSON.stringify(rules ?? request.question), reference: rules?.target ?? null,
+    termsKey: JSON.stringify([rules ?? request.question, result.permissionScope]), reference: rules?.target ?? null,
     schedule: rules && { sports: rules.sports, start: rules.start, windowEnd: rules.windowEnd },
     accountKey: user && signer && wallet ? JSON.stringify([user, signer, wallet]) : null,
     eligible: display === 'review' && !pending && !busy && visible && !restoring && !sheet.visible,
@@ -294,8 +302,8 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
     <>
       <OrderComposerSheet
         buy={buy}
-        disabled={inspection}
-        guardrail={inspection ? { blocking: true, title: 'Preview only', message } : null}
+        disabled={inspectOnly}
+        guardrail={inspectOnly ? { blocking: true, title: 'Preview only', message } : null}
         rules={rules && <TicketRules rules={rules} />}
         selectedDepth={{ assetId: target.assetId, conditionId: target.conditionId, book: verifiedBook, expectedPrice: request.price }}
         visible={visible && !sheet.visible}
@@ -305,8 +313,16 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
         executableAvgPrice={null}
         minimumOrderSize={verifiedBook?.minOrderSize} availableCash={result?.access.availableCash ?? null}
         access={{
-          ...input, label: busy ? 'Checking wallet' : inspection && !retry ? 'Preview only' : label,
-          message: notice ?? (missingFees ? 'Fees unavailable. Retry before reviewing this order.' : message),
+          ...input, label: busy ? 'Checking wallet' : previewOnly ? 'Preview only' : label,
+          message: notice ?? (missingFees ? 'Fees unavailable. Retry before reviewing this order.' :
+            previewOnly ? 'Wallet setup and orders are disabled in preview.' :
+            display === 'review' && released ? 'Review the terms and spend cap before confirming.' : message),
+          setup: ready && display === 'approval' && result
+            ? <SetupConfirmation key={result.permissionScope} {...ready} scope={result.permissionScope}
+                target={result.target} refresh={refresh} /> : undefined,
+          confirm: ready && buy?.eligible ? quote =>
+            <BuyConfirmation {...ready} quote={quote} context={buy} amount={input.amount}
+              limitInput={input.limitInput} close={close} /> : undefined,
           edit: patch => setInput(prev => ({ ...prev, ...patch })),
           onPress: actionable && !busy && !pending ? advance : undefined,
         }}

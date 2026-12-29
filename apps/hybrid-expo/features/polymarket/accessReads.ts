@@ -9,6 +9,7 @@ import { assetId } from './catalog/model';
 import { isCurrentRound, isFastRound } from './catalog/rounds';
 import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
 import { readBuyExposure } from './position/buyExposure';
+import { missingPermissions, type PermissionScope } from './tradePermissions';
 import { fetchClobBalance, fetchOpenOrders, fetchPortfolio } from './polymarket.api';
 import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
 
@@ -41,10 +42,12 @@ export async function resolveDraftSelection(request: RequestedSelection, sdk = c
       (!!request.roundSlug !== isFastRound(event)) || (request.roundSlug &&
         (request.roundSlug !== event.slug || !isCurrentRound(event) || !cutoff || !rules.target))) return null;
   const accepting = resolutionAllowsEntry(rules, null, Date.now()) && !m.resolution.umaResolutionStatus;
-  return { target, cutoff, accepting, rules, event, title: parent.title || event.title || rules.question };
+  const permissionScope: PermissionScope = target.version === 'v2' ? 'v2' : m.state.negRisk ? 'v1-neg-risk' : 'v1';
+  return { target, cutoff, accepting, rules, event, permissionScope, title: parent.title || event.title || rules.question };
 }
 
-export async function readVenueAccess(secure: SecureClient | null, wallet: string | null): Promise<AccessEvidence> {
+export async function readVenueAccess(secure: SecureClient | null, wallet: string | null,
+  scope?: PermissionScope): Promise<AccessEvidence> {
   const denied = (venue: AccessEvidence['venue']): AccessEvidence => ({
     venue, fresh: true, availableCash: null, approved: null,
   });
@@ -58,9 +61,10 @@ export async function readVenueAccess(secure: SecureClient | null, wallet: strin
   if (!wallet || wallet.toLowerCase() !== secure.account.wallet.toLowerCase()) return denied('unknown');
   const closeOnly = await secure.fetchClosedOnlyMode();
   if (closeOnly !== false) return denied(closeOnly === true ? 'close-only' : 'unknown');
-  const approvals = await secure.fetchTradingApprovalsState();
-  if (approvals.isFullyApproved !== true) {
-    return { ...denied('open'), approved: approvals.isFullyApproved === false ? false : null };
+  const approved = scope ? (await missingPermissions(wallet, scope)).length === 0
+    : (await secure.fetchTradingApprovalsState()).isFullyApproved;
+  if (approved !== true) {
+    return { ...denied('open'), approved: approved === false ? false : null };
   }
   const [portfolio, orders, cash] = await Promise.all([
     fetchPortfolio(secure), fetchOpenOrders(secure), fetchClobBalance(secure),
@@ -78,7 +82,7 @@ export async function readDraft(
   if (!selection?.accepting) return null;
   const { event, ...selected } = selection;
   const [access, market, builder, resolution] = await Promise.all([
-    readVenueAccess(secure, wallet),
+    readVenueAccess(secure, wallet, selection.permissionScope),
     fetchMarketInfo(client, { conditionId: selection.target.conditionId }),
     fetchBuilderFeeRates(client, { builderCode: POLYMARKET_BUILDER_CODE }).catch(() => null),
     readResolution(selection.rules, new AbortController().signal),

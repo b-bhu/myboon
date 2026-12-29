@@ -39,6 +39,7 @@ import { OutcomeCards } from './OutcomeCards';
 import { AccountBreakdown, PolymarketAccountTop, PolymarketAppTop } from './PolymarketAppTop';
 import { projectAccountOverview } from '@/features/polymarket/accountOverview';
 import { isPolymarketPreviewEnabled } from '@/features/polymarket/navigationSession';
+import { operationsEnabled, ProfileOperations } from '@/features/polymarket/TradingConfirmation';
 import {
   buildPolymarketActivityItems,
 } from '@/features/polymarket/polymarketActivityState';
@@ -97,7 +98,10 @@ export function PolymarketAppView({
 }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const preview = !compact && isPolymarketPreviewEnabled();
+  // Shared Wallet entry also has a compact variant. Neither can bypass the
+  // preview guard via a legacy sell, redeem, cancel or withdrawal callback.
+  const legacyActions = !isPolymarketPreviewEnabled();
+  const preview = !compact && !legacyActions;
   const breakdownTrigger = useRef<View>(null);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
   // Same reads as the venue screen: Solana is only a withdrawal destination —
@@ -166,6 +170,7 @@ export function PolymarketAppView({
     handleSheetClose,
     handleWithdrawPress,
   } = usePolymarketAccountSetup({
+    previewOperations: isPolymarketPreviewEnabled() ? operationsEnabled() : undefined,
     poly,
     walletAddress,
     isEnabled,
@@ -300,7 +305,7 @@ export function PolymarketAppView({
   const cashOut = usePolymarketCashOut({
     poly,
     loadPortfolio,
-    actionsDisabled: locked,
+    actionsDisabled: !legacyActions || locked,
     positions: sellable,
     redeemablePositions,
     sellQuotes,
@@ -336,9 +341,9 @@ export function PolymarketAppView({
     redeemingId: cashOut.redeemingId,
     redeemError: cashOut.redeemError,
     actionsDisabled: locked,
-    polyClient: poly.client,
-    onCollect: cashOut.collect,
-    onCashOut: cashOut.handleCashOut,
+    polyClient: legacyActions ? poly.client : null,
+    onCollect: legacyActions ? cashOut.collect : async () => {},
+    onCashOut: legacyActions ? cashOut.handleCashOut : () => {},
     onOpenMarket: handleOpenMarket,
     onOpenPosition: preview ? position => router.push(ownedPositionHref(position)) : undefined,
     lockedShares: preview ? account.lockedShares : undefined,
@@ -348,9 +353,9 @@ export function PolymarketAppView({
     sortedOrders,
     cancellingId: cashOut.cancellingId,
     cancelError: cashOut.cancelError,
-    actionsDisabled: actionsDisabled || unsafe,
+    actionsDisabled: !legacyActions || actionsDisabled || unsafe,
     onCancel: async id => {
-      if (!preview || (!unsafe && actionScope.current === account)) await cashOut.handleCancel(id);
+      if (legacyActions) await cashOut.handleCancel(id);
     },
     reservedCash: preview ? account.reservedCash : undefined,
   });
@@ -456,7 +461,7 @@ export function PolymarketAppView({
             onCollect={cashOut.collect} polyClient={poly.client}
             move={handleOpenMoveWithdraw} cashButtonRef={cashButtonRef} retry={onRefresh}
             warning={warning}
-            actionsDisabled={locked}
+            actionsDisabled={!legacyActions || locked}
           />
         ) : <Text style={polyStyles.showingNote} accessibilityRole="button" onPress={onRefresh}>{pending?'Loading…':'Positions unavailable · Retry'}</Text>
       ) : (
@@ -495,6 +500,8 @@ export function PolymarketAppView({
           onWithdraw={handleOpenMoveWithdraw}
         />}
 
+        {preview && !suspended && accountState === 'ready' && walletAddress && deposit && poly.client &&
+          <ProfileOperations key={walletScopedKey} owner={{ signer: walletAddress, wallet: deposit }} client={poly.client} />}
         {/* The Polymarket settings stay reachable from the app view (#773). */}
         <View style={styles.gearRow}>
           <AppTopBarIconButton
@@ -522,7 +529,7 @@ export function PolymarketAppView({
         />
       )}
 
-      {canWithdraw && poly.polygonAddress && poly.client && solanaAddress && (
+      {legacyActions && canWithdraw && poly.polygonAddress && poly.client && solanaAddress && (
         <WithdrawModal
           isOpen={withdrawOpen}
           onClose={() => setWithdrawOpen(false)}
@@ -533,7 +540,7 @@ export function PolymarketAppView({
         />
       )}
 
-      <CashOutConfirmModal
+      {legacyActions && <CashOutConfirmModal
         visible={cashOut.cashOutPosition !== null}
         position={cashOut.cashOutPosition}
         submitting={cashOut.cashOutSubmitting}
@@ -543,7 +550,7 @@ export function PolymarketAppView({
         onClose={cashOut.clearCashOutPosition}
         onConfirm={cashOut.handleConfirmCashOut}
         onRetryQuote={refreshSellQuotes}
-      />
+      />}
 
       <PolymarketSettingsSheet
         visible={settings.open}
@@ -566,10 +573,8 @@ export function PolymarketAppView({
         signOutBusy={settings.signOutBusy}
         signOutError={settings.signOutError}
         handleSignOut={settings.handleSignOut}
-        handleWithdrawPress={preview ? () => {
-          if (canWithdraw && actionScope.current === account) handleWithdrawPress();
-        } : handleWithdrawPress}
-        withdrawalDisabled={!canWithdraw}
+        handleWithdrawPress={legacyActions ? handleWithdrawPress : () => {}}
+        withdrawalDisabled={!legacyActions || !canWithdraw}
         handleDisconnectPolymarket={handleDisconnectPolymarket}
         authLabel={authLabel}
         maskedIdentity={maskedIdentity}

@@ -172,14 +172,14 @@ export class PolymarketSession {
     this.generation++;
   }
 
-  async enable() {
+  async enable(authenticateOnly = false) {
     if (!this.eligible) throw new Error(CHANGED);
     if (this.operation === 'disable' || this.operation === 'enable') throw new Error('Polymarket setup is busy.');
     this.stop();
-    await this.connect('enable');
+    await this.connect('enable', authenticateOnly);
   }
 
-  private async connect(mode: 'enable' | 'restore') {
+  private async connect(mode: 'enable' | 'restore', authenticateOnly = false) {
     const manual = mode === 'enable';
     const generation = ++this.generation;
     const interrupted = new Error(CHANGED);
@@ -205,7 +205,7 @@ export class PolymarketSession {
       const client = await activatePolymarketClient(this.sdkSigner, this.address, checkEligibility);
       activated = client;
       check();
-      if (manual) {
+      if (manual && !authenticateOnly) {
         await client.setupTradingApprovals();
         check();
       }

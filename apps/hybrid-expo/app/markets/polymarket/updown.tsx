@@ -475,7 +475,7 @@ function PolymarketUpDownScreen() {
       });
       return;
     }
-    if (poly.isLoading) return;
+    if (isPolymarketPreviewEnabled() || poly.isLoading) return;
     setSelectedSide(side);
     setAmount(String(quickAmounts[0] ?? 5));
     if (poly.isReady) {
@@ -509,6 +509,7 @@ function PolymarketUpDownScreen() {
   }
 
   async function submitRoundOrder(params: { mode: ComposerMode; limitPriceCents: number }) {
+    if (isPolymarketPreviewEnabled()) return;
     if (!round || phase !== 'open' || !poly.client || submitting || submitInFlightRef.current) return;
     const spend = Number.parseFloat(amount);
     const tokenId = selectedSide === 'down' ? downTokenId : upTokenId;
@@ -584,6 +585,7 @@ function PolymarketUpDownScreen() {
   }
 
   async function confirmCashOut(size: number, limitPrice: number) {
+    if (isPolymarketPreviewEnabled()) return;
     const position = cashOutPosition;
     if (!position || !poly.client || submitting || submitInFlightRef.current) return;
     submitInFlightRef.current = true;
@@ -710,13 +712,13 @@ function PolymarketUpDownScreen() {
                   >
                     <Text style={styles.secondaryButtonText}>Add to pick</Text>
                   </Pressable>
-                  <Pressable
+                  {!isPolymarketPreviewEnabled() && <Pressable
                     style={styles.primaryButton}
                     accessibilityRole="button"
                     onPress={() => setCashOutPosition(activePosition)}
                   >
                     <Text style={styles.primaryButtonText}>Cash out</Text>
-                  </Pressable>
+                  </Pressable>}
                 </View>
               </View>
             ) : !round ? (

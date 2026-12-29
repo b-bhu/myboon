@@ -79,6 +79,7 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
     fetchTradingApprovalsState: async () => ({ isFullyApproved: approval }),
   };
   const { readDraft, resolveDraftSelection, readVenueAccess } = navigationFixture().load('accessReads.ts', {
+    './tradePermissions': { missingPermissions: async () => approval ? [] : ['test'] },
     '@polymarket/client/actions': {
       fetchMarketInfo: async () => { feeReads++; return { tokens: [{ assetId: '102' }], tickSize: .01,
         feeInfo: { rate: .05, exponent: 1 } }; },
@@ -149,6 +150,7 @@ async function mount(t: TestContext, identity: Account = guest) {
   };
   f.router.push = () => { calls.funding++; };
   const { AccessDraftSheet } = f.load('AccessDraftSheet.tsx', {
+    './TradingConfirmation': { operationsEnabled: () => true, SetupConfirmation: 'Setup', BuyConfirmation: 'Buy' },
     '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({
       ...wallet, signer: state.signer && { descriptor: { address: state.signer } }, tradingAddress: state.wallet,
       isReady: state.ready, client: state.ready ? secure : null, canSignLocally: !!state.signer,
@@ -294,13 +296,14 @@ test('a venue restriction invalidates previously rendered setup actions and clos
   const h = await mount(t, signedIn);
   h.state.approved = false;
   await h.focus(true);
-  const previous = h.composer().access.onPress;
+  const previous = h.composer().access.setup;
   assert.ok(previous);
+  assert.equal(h.composer().access.onPress, undefined);
   h.state.venue = 'restricted';
   await h.focus(true);
   assert.equal(h.composer().access.label, 'View only');
   assert.equal(h.composer().access.onPress, undefined);
-  await act(async () => { await previous(); });
+  assert.equal(h.composer().access.setup, undefined);
   h.state.venue = 'close-only';
   await h.focus(true);
   assert.equal(h.composer().access.label, 'View account');

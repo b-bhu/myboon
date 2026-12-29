@@ -26,7 +26,7 @@ function deferred() {
 }
 
 const code = new Map<string, string>();
-function harness() {
+function harness(env: Record<string, string> = {}) {
   const saved = new Map<string, string>();
   const credentials = new Map<string, string>();
   const writes: string[] = [];
@@ -154,7 +154,7 @@ function harness() {
     }
     const exports = {};
     runInNewContext(code.get(file)!, {
-      exports, process: { env: {} }, Date: { now: () => now },
+      exports, process: { env }, Date: { now: () => now },
       setTimeout(run: () => void, ms: number) { timers.set(++timerId, { due: now + ms, run }); return timerId; },
       clearTimeout(id: number) { timers.delete(id); },
       require(key: string) { assert.ok(key in modules, key); return modules[key]; },
@@ -529,6 +529,19 @@ test('background releases an activated client during a delayed save, even if res
   assert.deepEqual(h.published, [1, 2]);
   assert.deepEqual(h.closed, [1]);
   assert.equal(h.current.client, h.sdk.getActivePolymarketClient(A));
+  assert.equal(h.current.isReady, true);
+  assert.deepEqual(h.approvals, []);
+  await h.unmount();
+});
+
+test('preview manual authentication and subsequent restore never grant approvals, even after release', async () => {
+  const h = harness({ EXPO_PUBLIC_POLYMARKET_PREVIEW: '1', EXPO_PUBLIC_POLYMARKET_OPERATIONS: '1' });
+  h.saved.clear();
+  await h.mount();
+  await act(async () => h.current.enable());
+  assert.equal(h.current.isReady, true);
+  await h.foreground('inactive');
+  await h.foreground('active');
   assert.equal(h.current.isReady, true);
   assert.deepEqual(h.approvals, []);
   await h.unmount();

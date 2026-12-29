@@ -1,0 +1,217 @@
+import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
+import { createSingleFlightLock, runSingleFlight } from './singleFlight';
+
+export type OperationOwner = { signer: string; wallet: string };
+export type OperationKind = 'buy' | 'setup' | 'move' | 'sell' | 'cancel' | 'claim';
+export type OperationIntent = {
+  owner: OperationOwner;
+  kind: OperationKind;
+  /** Stable resource, independent of the latest quote, amount or expiry. */
+  subject: string;
+  target?: PolymarketInspectionTarget;
+};
+export type OperationIds = {
+  orderId?: string; tradeIds?: string[]; transactionId?: string; transactionHash?: string; runId?: string;
+};
+export type OperationResult = 'accepted' | 'completed' | 'failed' | 'pending';
+export type OperationAttempt = Omit<OperationIntent, 'owner'> & OperationIds & {
+  id: string; createdAt: number; state: 'prepared' | OperationResult;
+};
+type Storage = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+};
+export type DispatchContext = {
+  id: string;
+  current(): boolean;
+  /** Await immediately before the first side effect, then check current() synchronously. */
+  beforeDispatch(ids?: OperationIds): Promise<void>;
+  /** Persist the acknowledgement before polling. May finish after the view has gone. */
+  recordIds(ids: OperationIds): Promise<void>;
+};
+type Work = (context: DispatchContext) => Promise<OperationResult>;
+type Verify = (attempt: OperationAttempt) => Promise<OperationResult>;
+const kinds = new Set(['buy', 'setup', 'move', 'sell', 'cancel', 'claim']);
+const states = new Set(['prepared', 'pending', 'accepted', 'completed', 'failed']);
+const changed = () => new Error('Review the current wallet and terms again.');
+const invalid = () => new Error('Could not verify saved operations.');
+const idFields = ['orderId', 'transactionId', 'transactionHash', 'runId'] as const;
+const isId = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && value.length <= 512;
+
+export function operationKey({ signer, wallet }: OperationOwner) {
+  if (!isId(signer) || !isId(wallet)) throw changed();
+  return 'myboon:polymarket:production:operations:v1:' + JSON.stringify([signer.toLowerCase(), wallet.toLowerCase()]);
+}
+
+function mergeIds(row: OperationAttempt, ids: OperationIds) {
+  for (const key of idFields) {
+    const id = ids[key];
+    if (id === undefined) continue;
+    if (!isId(id) || (row[key] && row[key] !== id)) throw invalid();
+    row[key] = id;
+  }
+  if (ids.tradeIds) {
+    if (!Array.isArray(ids.tradeIds) || !ids.tradeIds.every(isId)) throw invalid();
+    row.tradeIds = [...new Set([...(row.tradeIds ?? []), ...ids.tradeIds])];
+  }
+}
+
+function parse(raw: string | null, owner: string): OperationAttempt[] {
+  if (raw === null) return [];
+  const data = JSON.parse(raw);
+  if (data.owner !== owner || !Array.isArray(data.rows)) throw invalid();
+  const seen = new Set<string>();
+  for (const row of data.rows as OperationAttempt[]) {
+    if (!row || !isId(row.id) || seen.has(row.id) || !kinds.has(row.kind) || !states.has(row.state) ||
+        !isId(row.subject) || !Number.isSafeInteger(row.createdAt) ||
+        (row.target !== undefined && !parseInspectionTarget(row.target)) ||
+        ((row.kind === 'buy' || row.kind === 'sell') && !row.target)) throw invalid();
+    mergeIds(row, row);
+    seen.add(row.id);
+  }
+  return data.rows;
+}
+
+export function latestAttempt(rows: OperationAttempt[], { kind, subject }: OperationIntent) {
+  return rows.find(row => row.kind === kind && row.subject === subject);
+}
+
+export function orderIntent(owner: OperationOwner, kind: 'buy' | 'sell', target: PolymarketInspectionTarget): OperationIntent {
+  return { owner, kind, subject: target.conditionId.toLowerCase() + ':' + target.assetId, target };
+}
+
+// A single writer per wallet. Readers never see a partially saved acknowledgement.
+// No wallet data is cached here. The persistent record has no terms, signatures,
+// API credentials, operation callbacks or reusable approvals.
+const writers = new Map<string, Promise<void>>();
+const flights = new Map<string, ReturnType<typeof createSingleFlightLock>>();
+const listeners = new Set<(key: string) => void>();
+export function createOperationGuard(storage: Storage, enabled: () => boolean) {
+  async function list(owner: OperationOwner) {
+    const key = operationKey(owner);
+    await writers.get(key);
+    return parse(await storage.getItem(key), key);
+  }
+  function subscribe(owner: OperationOwner, refresh: () => void) {
+    const key = operationKey(owner);
+    const notify = (next: string) => { if (key === next) refresh(); };
+    listeners.add(notify);
+    return () => { listeners.delete(notify); };
+  }
+  function update(owner: OperationOwner, edit: (rows: OperationAttempt[]) => OperationAttempt) {
+    const key = operationKey(owner);
+    const task = (writers.get(key) ?? Promise.resolve()).then(async () => {
+      const rows = parse(await storage.getItem(key), key);
+      const result = edit(rows);
+      await storage.setItem(key, JSON.stringify({ owner: key, rows }));
+      for (const notify of listeners) notify(key);
+      return result;
+    });
+    const tail = task.then(() => {}, () => {});
+    writers.set(key, tail);
+    void tail.then(() => { if (writers.get(key) === tail) writers.delete(key); });
+    return task;
+  }
+  function locked(intent: OperationIntent, work: () => Promise<OperationAttempt>) {
+    const key = JSON.stringify([operationKey(intent.owner), intent.kind, intent.subject]);
+    const lock = flights.get(key) ?? createSingleFlightLock();
+    flights.set(key, lock);
+    return runSingleFlight(lock, work).finally(() => {
+      if (!lock.active && flights.get(key) === lock) flights.delete(key);
+    });
+  }
+  function start(intent: OperationIntent, reviewedId: string | null, valid: () => boolean, work: Work) {
+    return locked(intent, async () => {
+      const { owner, subject, kind } = intent;
+      let active = true;
+      const current = () => active && enabled() && valid();
+      const initial = await update(owner, rows => {
+        if (!current() || !kinds.has(kind) || !isId(subject)) throw changed();
+        const previous = latestAttempt(rows, intent);
+        if ((previous?.id ?? null) !== reviewedId || previous?.state === 'pending') throw changed();
+        const target = intent.target && parseInspectionTarget(intent.target);
+        if (!target && (kind === 'buy' || kind === 'sell')) throw changed();
+        // A prepared row was never dispatched. A live adapter would hold this lock.
+        if (previous?.state === 'prepared') previous.state = 'failed';
+        const createdAt = Date.now();
+        const row: OperationAttempt = { id: String(createdAt) + '-' + (rows.length + 1),
+          subject, kind, createdAt, state: 'prepared', ...(target && { target }) };
+        rows.unshift(row);
+        return row;
+      });
+      let dispatched = false;
+      let entering = false;
+      const write = (mutate: (row: OperationAttempt) => void) => update(owner, rows => {
+        const row = rows.find(item => item.id === initial.id);
+        if (!row) throw invalid();
+        mutate(row);
+        return row;
+      });
+      const beforeDispatch = async (ids: OperationIds = {}) => {
+        if (entering || !current()) throw changed();
+        entering = true;
+        await write(row => {
+          if (!current() || row.state !== 'prepared') throw changed();
+          mergeIds(row, ids);
+          row.state = 'pending';
+        });
+        if (!current()) throw changed();
+        dispatched = true;
+      };
+      const recordIds = async (ids: OperationIds) => {
+        if (!dispatched) throw changed();
+        await write(row => mergeIds(row, ids));
+      };
+      let result: OperationResult;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        if (!current()) throw changed();
+        result = await Promise.race([
+          work({ current, id: initial.id, beforeDispatch, recordIds }),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => {
+            active = false;
+            reject(changed());
+          }, 90_000); }),
+        ]);
+      } catch {
+        // After the boundary, timeout, interruption and lost ACK are indistinguishable.
+        result = dispatched ? 'pending' : 'failed';
+      } finally {
+        active = false;
+        clearTimeout(timer);
+      }
+      return write(row => {
+        if (row.state === 'prepared' || row.state === 'pending') row.state = dispatched ? result : 'failed';
+      });
+    });
+  }
+
+  function check(intent: OperationIntent, id: string, current: () => boolean, verify: Verify) {
+    return locked(intent, async () => {
+      const row = latestAttempt(await list(intent.owner), intent);
+      if (!row || row.id !== id || !current()) throw changed();
+      if (row.state !== 'pending' && row.state !== 'prepared') return row;
+      // Once the original lock is gone, a preparation without the durable
+      // send marker cannot possibly have reached an external service.
+      let result: OperationResult;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        result = row.state === 'prepared' ? 'failed' : await Promise.race([
+          verify(row),
+          new Promise<OperationResult>(resolve => { timer = setTimeout(() => resolve('pending'), 30_000); }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!current()) throw changed();
+      if (result === 'pending') return row;
+      return update(intent.owner, rows => {
+        const latest = latestAttempt(rows, intent);
+        if (!current() || latest?.id !== id) throw changed();
+        if (latest.state === row.state) latest.state = result;
+        return latest;
+      });
+    });
+  }
+  return { start, check, list, subscribe };
+}

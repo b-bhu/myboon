@@ -35,6 +35,7 @@ export function navigationFixture() {
     './WatchSave': { WatchSaveScope: ({ children }: { children: React.ReactNode }) => children, SaveButton: () => null },
     './Watchlist': { Watchlist: () => null },
     './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
+    './TradingConfirmation': { operationsEnabled: () => false },
     './MarketRules': {
       useRuleEvidence: (rules: { final: boolean }) => ({
         rules, status: rules.final ? 'Resolved' : 'Open', read: 'ready', allow: () => !rules.final,

@@ -57,6 +57,7 @@ export function polymarketView(realPositions = false, realCards = false, preview
       ActionTray: (props: Props) => props.visible && React.createElement('Tray', props, props.children as React.ReactNode),
     },
     '@/features/polymarket/navigationSession': { isPolymarketPreviewEnabled: () => preview },
+    '@/features/polymarket/TradingConfirmation': { operationsEnabled: () => false, ProfileOperations: () => null },
     '@/features/polymarket/position/positionLink': require('../../polymarket/position/positionLink'),
     '@/theme': { semantic: { background: {}, text: {}, border: {}, sentiment: {} }, tokens: { colors: {} } },
     '@/features/swap/swap.theme': { swapTheme: {} },

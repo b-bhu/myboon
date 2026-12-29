@@ -5,6 +5,7 @@ import { resolveApiBaseUrl, fetchWithTimeout } from '@/lib/api';
 import { normalizePolymarketError } from './polymarket.errors';
 import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
 import { validGtd } from './datedOrder';
+import type { DispatchContext, OperationOwner, OperationResult } from './operationGuard';
 import { withdrawalImpactError } from './withdraw-impact';
 import {
   mapSdkPosition,
@@ -147,6 +148,63 @@ export interface PlaceBetResult extends PolymarketOperationMeta {
   amount?: number;
   expectedPayout?: number;
   tradeIds?: string[];
+}
+
+/** Preview only. Keep the SDK signature in memory and separate signing from
+ * submission so a delayed wallet prompt cannot authorize a changed review. */
+export async function postReviewedOrder(
+  client: SecureClient, owner: OperationOwner, params: PlaceBetParams,
+  expected: { maker: bigint; taker: bigint; builder: string; expires: number },
+  attempt: DispatchContext, verify: () => Promise<boolean>,
+  accepted?: (ack: Extract<Awaited<ReturnType<SecureClient['postOrder']>>, { ok: true }>) => void,
+): Promise<OperationResult> {
+  const valid = () => attempt.current() && Date.now() < expected.expires &&
+    owner.signer.toLowerCase() === client.account.signer.toLowerCase() &&
+    owner.wallet.toLowerCase() === client.account.wallet.toLowerCase() &&
+    (params.orderType !== 'GTD' || validGtd(params.expiration, Date.now()));
+  if (!valid() || !(await verify()) || !valid() || expected.builder !== POLYMARKET_BUILDER_CODE ||
+      expected.maker <= 0n || expected.taker <= 0n) return 'failed';
+  const common = { assetId: params.tokenID, builderCode: expected.builder };
+  const signed = params.orderType === 'FOK'
+    ? await client.createMarketOrder(params.side === 'BUY' ? {
+        ...common, side: OrderSide.BUY, orderType: OrderType.FOK, amount: params.amount!,
+        maxSpend: params.maxSpend, maxPrice: params.price,
+      } : {
+        ...common, side: OrderSide.SELL, orderType: OrderType.FOK, shares: params.size!, minPrice: params.price,
+      })
+    : await client.createLimitOrder({
+        ...common, side: params.side === 'BUY' ? OrderSide.BUY : OrderSide.SELL,
+        size: params.size!, price: params.price, expiration: params.expiration,
+      });
+  if (!valid() || signed.maker.toLowerCase() !== owner.wallet.toLowerCase() ||
+      signed.tokenId !== params.tokenID || signed.side !== params.side || signed.orderType !== params.orderType ||
+      signed.expiration !== (params.expiration ?? 0) || signed.builder !== expected.builder ||
+      signed.makerAmount !== String(expected.maker) || signed.takerAmount !== String(expected.taker) ||
+      !(await verify()) || !valid()) return 'failed';
+  await attempt.beforeDispatch();
+  if (!valid()) return 'failed';
+  const ack = await client.postOrder(signed);
+  if (!ack.ok) {
+    // Only a definite venue rejection proves no order was created.
+    switch (ack.code) {
+      case OrderResponseErrorCode.MARKET_NOT_READY:
+      case OrderResponseErrorCode.INSUFFICIENT_BALANCE_OR_ALLOWANCE:
+      case OrderResponseErrorCode.INVALID_NONCE:
+      case OrderResponseErrorCode.INVALID_EXPIRATION:
+      case OrderResponseErrorCode.POST_ONLY_WOULD_CROSS:
+      case OrderResponseErrorCode.POST_ONLY_MODE:
+      case OrderResponseErrorCode.FOK_NOT_FILLED:
+      case OrderResponseErrorCode.FAK_NOT_FILLED:
+        return 'failed';
+      default:
+        return 'pending';
+    }
+  }
+  if (!ack.orderId) return 'pending';
+  await attempt.recordIds({ orderId: ack.orderId, tradeIds: ack.tradeIds });
+  if (attempt.current()) accepted?.(ack);
+  // Acceptance is distinct from any match, fill or later settlement.
+  return 'accepted';
 }
 
 export async function placeBet(client: SecureClient, params: PlaceBetParams): Promise<PlaceBetResult> {
