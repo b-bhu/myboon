@@ -141,7 +141,7 @@ export function ElectionContest({ id, now, seed, session, bottom, remember }: Ra
   return <BrowseRows rows={rows} session={session} bottom={bottom} onRefresh={refresh} refreshing={read.loading && !!race} />;
 }
 
-export function ElectionDirectory({ session, bottom, remember, calendarRef, choose }: Omit<FeedProps, 'calendar'> & {
+export function ElectionDirectory({ session, bottom, remember, calendarRef, choose, following }: Omit<FeedProps, 'calendar'> & {
   choose: (segment: Topic, country?: string) => void;
 }) {
   const { state, update } = session;
@@ -160,6 +160,7 @@ export function ElectionDirectory({ session, bottom, remember, calendarRef, choo
   const visible = schedule ? politicsAgenda(races.map(r => r.row), feed.now).map(electionRace) : races;
   const rows: BrowseRow[] = [{ id: 'topics', content: <>
     <Rail items={topics} selected="Elections" label="Political topics" choose={name => choose(name as Topic, code)} />
+    {following}
     <Rail label="Countries" items={['All countries', ...[...countries.keys()].sort()]}
       selected={country ? country.name : 'All countries'} choose={name => update({
         ...top, electionOffice: undefined, filters: countries.has(name) ? [countries.get(name)!] : [],

@@ -56,7 +56,7 @@ function Movers({ items, remember, observed }: { items: CivicEvent[]; remember: 
   </View>;
 }
 
-export function PoliticsHub({ session, calendarRef, bottom, remember }: FeedProps) {
+export function PoliticsHub({ session, calendarRef, bottom, remember, following }: FeedProps) {
   const feed = useCivicFeed('politics');
   const { state, update } = session;
   const topic = topics.find(t => t === state.segment) ?? 'Overview';
@@ -70,7 +70,7 @@ export function PoliticsHub({ session, calendarRef, bottom, remember }: FeedProp
     anchorId: null, anchorIndex: 0, anchorOffset: 0, scrollY: 0,
   });
   if (topic === 'Elections') return <ElectionDirectory key={state.filters[1] ?? 'elections'}
-    {...{ session, calendarRef, bottom, remember, choose }} />;
+    {...{ session, calendarRef, bottom, remember, choose, following }} />;
   const raceId = state.electionRace?.id;
   if (raceId) return <ElectionContest key={raceId} id={raceId} now={feed.now} {...{ session, bottom, remember }}
     seed={feed.events.find(item => item.event.id === raceId)} />;
@@ -87,6 +87,7 @@ export function PoliticsHub({ session, calendarRef, bottom, remember }: FeedProp
         })} />
       </View>
       <Text style={s.meta}>Market probabilities, independent of polls and official results.</Text>
+      {following}
       {feed.stale && !!feed.page && <Text accessibilityLiveRegion="polite" style={s.meta}>Market data is stale. Refresh to see current chances.</Text>}
     </View>
   </> }];

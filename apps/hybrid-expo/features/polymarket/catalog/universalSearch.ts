@@ -48,7 +48,7 @@ function sport(event: Match) {
     event.markets.some(m => m.sports.sportsMarketType));
 }
 
-function inScope(event: Match, scope: SearchScope, topic?: string) {
+export function inScope(event: Match, scope: SearchScope, topic?: string) {
   if (scope === 'Everywhere') return true;
   const tags = new Set([event.category, ...event.tags.flatMap(t => [t.slug, t.label]), ...event.markets.map(m => m.category)]
     .map(t => t?.toLowerCase()));

@@ -24,6 +24,8 @@ import { defaults } from './catalog/marketFinder';
 import type { FinderCriteria } from './catalog/savedSearches';
 import { UniversalSearch } from './UniversalSearch';
 import { Watchlist } from './Watchlist';
+import { DiscoverPreferences, FollowLeague, FollowingBar, useFollowing } from './Following';
+import { PersonalFeed } from './PersonalFeed';
 import { destinations, useNavigationSession, type Destination } from './navigationSession';
 import { BrowseHeader, BrowseCarousel, BrowseRows, useBrowseBack, type BrowseRow } from './PolymarketBrowseShell';
 import { DiscoverCard, DiscoverRound, Heading, Shortcut } from './DiscoverCards';
@@ -769,6 +771,7 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
   const calendarRef = useRef<View>(null);
   const finderBack = useRef<(() => boolean) | null>(null);
   const pins = usePins(walletKey, preview);
+  const follows = useFollowing(walletKey, preview);
   const [initialCriteria, setInitialCriteria] = useState<FinderCriteria>();
   const restoreSearch = useRef<RefObject<View | null> | null>(null);
   function openFinder(name: MoreShortcut, trigger: RefObject<View | null>) {
@@ -806,6 +809,7 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       if (finderBack.current?.()) return true;
       setSearchOpen(false);
     }
+    else if (follows.section) follows.setSection(undefined);
     else if (pins.manage) pins.setManage(false);
     else if (leagueOpen) {
       setLeagueOpen(false);
@@ -815,7 +819,7 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       closeTrending();
     } else return false;
     return true;
-  }, [searchOpen, leagueOpen, trending, closeTrending, watchOpen, closeWatch, pins]);
+  }, [searchOpen, leagueOpen, trending, closeTrending, watchOpen, closeWatch, pins, follows]);
   const { remember, tabs, onBack, leaguesRef, leagueCards, leagueInvoker } = useBrowseBack(preview, session, dismissSheet);
   useFocusEffect(useCallback(() => {
     if (!preview) return;
@@ -1115,6 +1119,8 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
         </View>
       ) });
     }
+    const following = <FollowingBar model={follows} session={session} />;
+    if (home) rows.push({ id: 'following', content: following });
     for (const [sport, games] of groups) {
       const key = 'competition:' + sport;
       rows.push({ id: key, content: (
@@ -1192,8 +1198,8 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <View
           style={styles.scroll}
-          accessibilityElementsHidden={searchOpen || leagueOpen || watchOpen || pins.manage}
-          importantForAccessibility={searchOpen || leagueOpen || watchOpen || pins.manage ? 'no-hide-descendants' : 'auto'}
+          accessibilityElementsHidden={searchOpen || leagueOpen || watchOpen || pins.manage || !!follows.section}
+          importantForAccessibility={searchOpen || leagueOpen || watchOpen || pins.manage || follows.section ? 'no-hide-descendants' : 'auto'}
         >
           <BrowseHeader
             pins={pins.tabs}
@@ -1235,21 +1241,26 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
                   </Pressable>
                 ) : !trending.items.some(available) ? <Text style={styles.priceStatus}>No trending predictions</Text> : null}
             />
+          ) : state.personal && destination !== 'Sports' && destination !== 'Crypto' ? (
+            !watchOpen && <PersonalFeed key={destination} scope={destination} session={session}
+              bottom={insets.bottom} remember={remember} model={follows} />
           ) : destination === 'More' ? (
-            <MoreDirectory session={session} model={pins} bottom={insets.bottom} open={openFinder} />
+            <MoreDirectory session={session} model={pins} bottom={insets.bottom} open={openFinder} following={following} />
           ) : destination === 'Crypto' ? (
             <CryptoHub session={session} bottom={insets.bottom} remember={remember} />
           ) : destination === 'World' ? (
-            <WorldHub session={session} bottom={insets.bottom} remember={remember} />
+            <WorldHub session={session} bottom={insets.bottom} remember={remember} following={following} />
           ) : destination === 'Politics' ? (
-            <PoliticsHub session={session} bottom={insets.bottom} remember={remember}
+            <PoliticsHub session={session} bottom={insets.bottom} remember={remember} following={following}
               calendarRef={calendarRef} calendar={() => { setCalendar(true); setAllMarkets(false); setSearchOpen(true); }} />
           ) : destination === 'Sports' ? (
-            <SportsHub session={session} bottom={insets.bottom} remember={remember} fallback={browseList} />
+            <SportsHub session={session} bottom={insets.bottom} remember={remember} fallback={browseList}
+              follow={competition => <FollowLeague model={follows} competition={competition} />} />
           ) : browseList}
         </View>
         {watchOpen && <Watchlist walletKey={walletKey} onBack={closeWatch} dismissPanel={watchBack}
-          onDiscover={() => { closeWatch(); closeTrending(); select('Discover'); }} />}
+          onDiscover={() => { closeWatch(); closeTrending(); if (state.personal) session.back(); select('Discover'); }} />}
+        <DiscoverPreferences model={follows} />
         <ManagePins model={pins} />
         <UniversalSearch
           initialCriteria={initialCriteria}

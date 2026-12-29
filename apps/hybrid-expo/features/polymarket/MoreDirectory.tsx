@@ -97,13 +97,14 @@ export function ManagePins({ model }: { model: Model }) {
 }
 
 type Props = { model: Model; session: Navigation; bottom: number;
+  following?: React.ReactNode;
   open: (which: Shortcut, trigger: RefObject<View | null>) => void };
 function Link({ name, open }: { name: Shortcut; open: Props['open'] }) {
   const trigger = useRef<View>(null);
   return <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel={name in windows ? 'Open ' + name : name} style={s.action}
     onPress={() => open(name, trigger)}><Text style={s.link}>{name}</Text></Pressable>;
 }
-export function MoreDirectory({ session, model, bottom, open }: Props) {
+export function MoreDirectory({ session, model, bottom, open, following }: Props) {
   const router = useRouter();
   const { category, segment } = session.state;
   const finder = useMemo(() => defaults(true), []);
@@ -115,6 +116,7 @@ export function MoreDirectory({ session, model, bottom, open }: Props) {
         style={s.action} onPress={() => model.setManage(true)}><Text style={s.link}>Manage pins</Text></Pressable>
     </View>
     {model.error}
+    {following}
     <ScrollView horizontal showsHorizontalScrollIndicator={false}>
       {(['All markets', 'Calendar', 'Today', 'This weekend', 'Upcoming releases', 'Search'] as const)
         .map(name => <Link key={name} name={name} open={open} />)}

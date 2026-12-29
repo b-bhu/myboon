@@ -15,6 +15,7 @@ import type { useNavigationSession } from './navigationSession';
 import type { useSportsDirectory } from './useSportsDirectory';
 
 type Props = {
+  follow?: ReactNode;
   competition: Competition;
   session: ReturnType<typeof useNavigationSession>;
   hub: ReturnType<typeof useSportsDirectory>;
@@ -99,7 +100,7 @@ function MatchRow({ game, card, remember, observed, fresh }: Pick<Props, 'card' 
 type DayRead = { day: string; items: Match[]; status: 'loading' | 'failed' | 'ready'; observed: number };
 const reset = { scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 };
 
-export function CompetitionScreen({ competition, session, hub, bottom, remember, card }: Props) {
+export function CompetitionScreen({ competition, session, hub, bottom, remember, card, follow }: Props) {
   const { state, update } = session;
   const { events, now, pages, load, refresh } = hub;
   const [calendar, setCalendar] = useState(false);
@@ -190,6 +191,7 @@ export function CompetitionScreen({ competition, session, hub, bottom, remember,
       <Text accessibilityRole="header" style={s.heading}>{competition.name}</Text>
       <Text style={s.secondary}>{competition.sport}</Text>
     </View>
+    {follow}
   </View>);
   if (supported.length) row('tabs', <View style={s.row}>
     {supported.map(name => <Control key={name} text={name} selected={tab === name}
