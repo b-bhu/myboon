@@ -59,6 +59,57 @@ test('UTC midnight, weekend and date endpoints do not depend on local sports day
   assert.deepEqual(periodBounds(range.finder, now + 6 * day), [now, now + 2 * day]);
 });
 
+test('a partial or zoneless trading deadline cannot erase a verified future UTC event', async t => {
+  const before = process.env.TZ;
+  process.env.TZ = 'America/Los_Angeles';
+  t.after(() => { if (before) process.env.TZ = before; else delete process.env.TZ; });
+  const noon = new Date('2027-01-09T12:00:00Z');
+  const startTime = '2027-01-09T14:00:00Z';
+  const events = ['2027-01-09', '2027-01-09T01:00:00', '2027-01-09T12:00:00Z', '2027-01-09T13:00:00+01:00']
+    .flatMap((endDate, i) => [
+      event(20 + i, [market(20 + i, undefined, { endDate })], { startTime }),
+      event(30 + i, [market(30 + i)], { startTime, endDate }),
+    ]);
+  const sdk = createPublicClient({ fetch: async () => Response.json({ events }) });
+  const page = await sdk.listEvents().firstPage();
+  const groups = page.items.map(item => calendarGroup(item, 'Everywhere', noon)!);
+  for (const group of groups.slice(0, 4)) {
+    const line = group.lines[0];
+    assert.equal(line.status, 'Open');
+    assert.ok(Number.isNaN(line.closeTime));
+    assert.equal(historical(line, noon.getTime()), false);
+  }
+  for (const group of groups.slice(4)) {
+    assert.equal(group.lines[0].status, 'Closed');
+    assert.equal(group.lines[0].closeTime, noon.getTime());
+  }
+  const blocks = agenda(groups, criteria('today'), noon.getTime());
+  assert.equal(blocks.length, 4);
+  assert.ok(blocks.every(block => block.clock === 'event' && block.at === Date.parse(startTime)));
+});
+
+test('accepting live games ignore kickoff as a cutoff while actual closing and result evidence still wins', async () => {
+  const gameStartTime = at(-10);
+  const line = { gameStartTime, sportsMarketType: 'moneyline' };
+  const game = { live: true, startTime: gameStartTime, endDate: gameStartTime };
+  const [playing, ended, closed] = await normalized(
+    event(51, [
+      market(51, -10, line), market(52, 90, line), market(53, -1, line),
+      market(54, -10, { ...line, closed: true }),
+      market(55, -10, { ...line, umaResolutionStatus: 'resolved' }),
+      market(56, -10, { ...line, acceptingOrders: false }),
+    ], game),
+    event(52, [market(57, -10, line)], { ...game, ended: true }),
+    event(53, [market(58, -10, line)], { ...game, closed: true }));
+  assert.deepEqual(playing.lines.map(line => line.status), ['Live', 'Live', 'Closed', 'Closed', 'Settled', 'Closed']);
+  assert.ok(Number.isNaN(playing.lines[0].closeTime));
+  assert.equal(historical(playing.lines[0], now), false);
+  assert.equal(playing.lines[1].closeTime, Date.parse(at(90)));
+  assert.equal(agenda([playing], criteria('today'), now)[0].at, Date.parse(at(90)));
+  assert.equal(ended.lines[0].status, 'Closed');
+  assert.equal(closed.lines[0].status, 'Closed');
+});
+
 test('start, close, unknown and independent expected result stay separate, never inferred from creation or finish', async () => {
   const [scheduled, missing, partial, expired] = await normalized(story,
     event(6, [market(4)], { creationDate: at(50), startDate: at(50), finishedTimestamp: at(100) }),
@@ -151,6 +202,7 @@ test('saved calendars preserve the milestone, category and UTC semantics across 
 
 type Pending = {
   source: CalendarSource; criteria: CalendarCriteria; cursor?: SearchCursor; signal: AbortSignal;
+  anchor: number;
   resolve: (page: CalendarPage) => void; reject: (error: Error) => void;
 };
 
@@ -160,14 +212,19 @@ async function mount(t: TestContext) {
   const routes: unknown[] = [];
   f.router.push = href => { routes.push(href); };
   let clock = now;
-  let foreground!: () => void;
+  const foreground = new Map<number, () => void>();
   const reads: Pending[] = [];
   const result = f.load('CalendarResults.tsx', {
     './catalog/marketFinder': finder,
     './catalog/calendar': { ...calendar, calendarPage: (source: CalendarSource, criteria: CalendarCriteria,
-      _anchor: number, cursor: SearchCursor, signal: AbortSignal) =>
-      new Promise<CalendarPage>((resolve, reject) => reads.push({ source, criteria, cursor, signal, resolve, reject })) },
-    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval(cb: () => void) { foreground = cb; } },
+      anchor: number, cursor: SearchCursor, signal: AbortSignal) =>
+      new Promise<CalendarPage>((resolve, reject) => reads.push({ source, criteria, anchor, cursor, signal, resolve, reject })) },
+    '@/hooks/useFocusedAppStateInterval': {
+      useFocusedAppStateInterval(cb: () => void, delay: number, options: { enabled?: boolean }) {
+        if (options.enabled === false) foreground.delete(delay);
+        else foreground.set(delay, cb);
+      },
+    },
   }, { Date: class extends Date { static now() { return clock; } } });
   const { UniversalSearch } = f.load('UniversalSearch.tsx', {
     ...finderFixture(f), './CalendarResults': result, './catalog/search': { ...search, searchPage: async () => ({ groups: [] }) },
@@ -193,7 +250,7 @@ async function mount(t: TestContext) {
   await tick();
   t.after(async () => { await act(async () => tree.unmount()); });
   return { routes, reads, press, tick, render, visible: () => JSON.stringify(tree.toJSON()),
-    resume: (time: number) => act(async () => { clock = time; foreground(); }),
+    resume: (time: number) => act(async () => { clock = time; foreground.forEach(tick => tick()); }),
     focus: async (value: boolean) => { f.screenFocused = value; await render(); },
     respond: (i: number, groups: SearchGroup[], cursor?: string) =>
       act(async () => reads[i].resolve({ groups, cursor: cursor as SearchCursor })) };
@@ -223,6 +280,37 @@ test('mounted calendar retries only the failed source and restores expanded exac
   assert.equal(ui.visible().match(/Inspect Question 2, No/g)?.length, 1);
   assert.doesNotMatch(ui.visible(), /Buy |Confirm order/);
 });
+
+for (const [window, days] of [['Next 48 hours', 2], ['Next 7 days', 7]] as const) {
+  test('same-day foreground reloads the tail of ' + window + ' and replays page depth and expansion', async t => {
+    const [first, later] = await normalized(
+      event(61, [market(61, 1200), market(62, 1200)]),
+      event(63, [market(63, (days * 24 + 15) * 60)]));
+    const ui = await mount(t);
+    await ui.resume(now + 10 * 3_600_000);
+    await ui.press('Filters');
+    await ui.press('Trading closes');
+    await ui.press(window);
+    await ui.press('Show markets');
+    await ui.tick();
+    assert.equal(ui.reads[3].anchor, now + 10 * 3_600_000);
+    await ui.respond(3, [first], 'prior');
+    await ui.press('Show more markets');
+    await ui.respond(4, []);
+    await ui.press(/^View markets for Event 61/);
+    assert.match(ui.visible(), /Inspect Question 61, No/);
+    assert.doesNotMatch(ui.visible(), /Event 63/);
+    await ui.resume(now + 18 * 3_600_000);
+    await ui.tick();
+    assert.equal(ui.reads[5].anchor, now + 18 * 3_600_000);
+    assert.equal(ui.reads[5].cursor, undefined);
+    await ui.respond(5, [first], 'updated');
+    assert.equal(ui.reads[6].cursor, 'updated');
+    await ui.respond(6, [later]);
+    assert.match(ui.visible(), /Inspect Question 61, No/);
+    assert.match(ui.visible(), /Event 63/);
+  });
+}
 
 test('mounted filters ignore old reads, recompute UTC Today on foreground, and restore a saved calendar from Search', async t => {
   const [group] = await normalized(story);

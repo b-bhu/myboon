@@ -42,6 +42,8 @@ export function CalendarResults({ criteria, onInspect, clear }: Props) {
   const [query] = useState(criteria);
   const sources = useMemo(() => calendarSources(query), [query]);
   const [now, setNow] = useState(Date.now);
+  const rolling = query.finder.window === '48h' || query.finder.window === 'week';
+  const [anchor, setAnchor] = useState(Date.now);
   const [pages, setPages] = useState<Snapshot>({});
   const [expanded, setExpanded] = useState<string[]>([]);
   const requests = useRef(new Map<CalendarSource, AbortController>());
@@ -50,6 +52,9 @@ export function CalendarResults({ criteria, onInspect, clear }: Props) {
   const offset = useRef(0);
   const invoker = useRef<View | null>(null);
   useFocusedAppStateInterval(() => setNow(Date.now()), 10_000, { runImmediately: true });
+  // A rolling window moves at both ends, even within the same UTC day.
+  // Refresh the actual SDK walk on foreground and while left open.
+  useFocusedAppStateInterval(() => setAnchor(Date.now()), 300_000, { enabled: rolling, runImmediately: true });
   useFocusEffect(useCallback(() => {
     if (invoker.current) requestAnimationFrame(() => {
       list.current?.scrollToOffset({ offset: offset.current, animated: false });
@@ -92,7 +97,7 @@ export function CalendarResults({ criteria, onInspect, clear }: Props) {
     }
   }, [query]);
   const refresh = useCallback(() => { for (const source of sources) void read(source); }, [read, sources]);
-  const day = query.finder.window === 'dates' ? null : utcDay(now);
+  const day = rolling ? anchor : query.finder.window === 'dates' ? null : utcDay(now);
   useEffect(() => {
     const pending = requests.current;
     const timer = setTimeout(refresh, query.text ? 250 : 0);

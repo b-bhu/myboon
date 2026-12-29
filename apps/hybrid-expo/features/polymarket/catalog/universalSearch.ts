@@ -64,13 +64,13 @@ function inScope(event: Match, scope: SearchScope) {
   return tags.has(scopes[scope]) || tags.has(scope.toLowerCase());
 }
 
-function status(root: Match, event: Match, m: Market, now: Date): SearchLine['status'] {
+function status(root: Match, event: Match, m: Market, now: Date, closeTime: number): SearchLine['status'] {
   const resolution = m.resolution;
   if (resolution.resolutionStatus === 'resolved' || ['resolved', 'settled'].includes(resolution.umaResolutionStatus ?? '')) {
     return 'Settled';
   }
-  if ([root, event].some(e => e.state.ended || e.state.closed || kickoff(e.schedule.endDate) <= now.getTime())
-    || m.state.closed || m.state.closedTime || kickoff(m.state.endDate) <= now.getTime()) return 'Closed';
+  if ([root, event].some(e => e.state.ended || e.state.closed)
+    || m.state.closed || m.state.closedTime || closeTime <= now.getTime()) return 'Closed';
   if (!open(m) || m.resolution.umaResolutionStatus ||
     [root, event].some(e => !e.state.active || e.state.closed !== false || e.state.archived)) return 'Suspended';
   if (isFastRound(event)) return isCurrentRound(event, now) ? 'Live' : 'Upcoming';
@@ -90,13 +90,17 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
     for (const m of event.markets) {
       const sides = matchedSides(terms, root, event, m);
       if (!sides.length) continue;
-      const state = status(root, event, m, now);
-      if (criteria.shortcut === 'Settled' && state !== 'Settled') continue;
-      if (criteria.shortcut === 'Live' && state !== 'Live') continue;
       const eventTime = [m.sports.gameStartTime, event.schedule.startTime, root.schedule.startTime]
         .map(instant).find(Number.isFinite) ?? NaN;
-      const ends = [m.state.endDate, event.schedule.endDate, root.schedule.endDate].map(instant).filter(Number.isFinite);
+      // Some live sports contracts repeat kickoff as endDate. A separate
+      // deadline or an explicit closure still wins over a live event flag.
+      const playing = fixture && (event.state.live || root.state.live) && open(m);
+      const ends = [m.state.endDate, event.schedule.endDate, root.schedule.endDate]
+        .map(instant).filter(at => Number.isFinite(at) && !(playing && at === eventTime));
       const closeTime = ends.length ? Math.min(...ends) : NaN;
+      const state = status(root, event, m, now, closeTime);
+      if (criteria.shortcut === 'Settled' && state !== 'Settled') continue;
+      if (criteria.shortcut === 'Live' && state !== 'Live') continue;
       const at = Number.isFinite(eventTime) ? eventTime : closeTime;
       if (criteria.shortcut === 'Today' && Math.floor(at / 86_400_000) !== Math.floor(now.getTime() / 86_400_000)) continue;
       const fast = isFastRound(event);
