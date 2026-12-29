@@ -1,5 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
+import { useAccessDraft } from './AccessDraftSheet';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -33,6 +34,7 @@ const preview = { blocking: true, title: 'Preview only', message: 'You can revie
 
 export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
   const { width } = useWindowDimensions();
+  const openDraft = useAccessDraft();
   const [panel, setPanel] = useState<'Chart' | 'Order book'>('Chart');
   const [side, setSide] = useState(detail.initial);
   const [interval, setInterval] = useState<'5m' | '1h' | '1d'>('1h');
@@ -186,7 +188,19 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
               accessibilityState={{ disabled: !eligible }} disabled={!eligible}
               ref={node => { if (o.target) buttons.current[o.target.assetId] = node; }}
               onPress={() => {
-                if (!eligible || (deadline != null && Date.now() >= deadline)) return;
+                if (!eligible || !o.target || (deadline != null && Date.now() >= deadline)) return;
+                if (openDraft) {
+                  const button = buttons.current[o.target.assetId];
+                  openDraft({
+                    target: o.target, side: i === 0 ? 'yes' : 'no', label: o.label,
+                    price: o.price, question: detail.question, cutoff: deadline,
+                    onDismiss: () => requestAnimationFrame(() => {
+                      const handle = findNodeHandle(button);
+                      if (handle != null) AccessibilityInfo.setAccessibilityFocus(handle);
+                    }),
+                  });
+                  return;
+                }
                 setAmount('0');
                 setDraft(o.target);
               }}

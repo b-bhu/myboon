@@ -43,6 +43,15 @@ export interface OrderComposerSheetProps {
   /** Plain-language lifecycle copy for resting limit orders. */
   limitOrderNote?: string;
   onClose: () => void;
+  /** A setup action can only change access. It never calls onConfirm. */
+  access?: {
+    label: string;
+    message: string;
+    onPress?: () => void;
+    mode: ComposerMode;
+    limitPriceCents: number;
+    edit: (patch: { mode?: ComposerMode; limitPriceCents?: number }) => void;
+  };
   /** Called with the final order parameters once the user confirms. */
   onConfirm: (params: { mode: ComposerMode; limitPriceCents: number }) => void;
 }
@@ -92,19 +101,26 @@ export function OrderComposerSheet({
   quickAmounts: quickAmountsOverride,
   limitOrderNote = 'Rests until it matches. You can cancel it in Open orders.',
   onClose,
+  access,
   onConfirm,
 }: OrderComposerSheetProps) {
   const { quickAmounts: savedQuickAmounts } = usePolymarketQuickAmounts();
   const quickAmounts = quickAmountsOverride ?? savedQuickAmounts ?? DEFAULT_QUICK_AMOUNTS;
-  const [mode, setMode] = useState<ComposerMode>('market');
+  const [localMode, setMode] = useState<ComposerMode>('market');
+  const mode = access?.mode ?? localMode;
   const defaultLimitCents = useMemo(
     () => clampLimitPrice((currentPrice ?? 0.5) * 100),
     [currentPrice],
   );
-  const [limitCents, setLimitCents] = useState<number>(defaultLimitCents);
+  const [localLimit, setLocalLimit] = useState<number>(defaultLimitCents);
+  const limitCents = access?.limitPriceCents ?? localLimit;
+  const setLimitCents = (edit: (prev: number) => number) => {
+    if (access) access.edit({ limitPriceCents: edit(limitCents) });
+    else setLocalLimit(edit);
+  };
 
   useEffect(() => {
-    if (visible) setLimitCents(defaultLimitCents);
+    if (visible) setLocalLimit(defaultLimitCents);
   }, [defaultLimitCents, side, visible]);
 
   const amountNum = parseFloat(amount) || 0;
@@ -124,14 +140,14 @@ export function OrderComposerSheet({
   const hasCashLimit = availableCash !== null && Number.isFinite(availableCash);
   const exceedsCash = hasCashLimit && amountNum > (availableCash ?? 0) + 0.000001;
   const inputDisabled = disabled || submitting;
-  const confirmDisabled =
+  const confirmDisabled = access ? !access.onPress || inputDisabled :
     inputDisabled ||
     amountNum <= 0 ||
     exceedsCash ||
     effectiveGuardrail?.blocking === true ||
     review.shares === null;
 
-  const confirmText = submitting
+  const confirmText = access ? access.label : submitting
     ? submittingLabel
     : effectiveGuardrail?.blocking
       ? effectiveGuardrail.title
@@ -185,7 +201,7 @@ export function OrderComposerSheet({
                 accessibilityState={{ selected: mode === m }}
                 style={[styles.modeTab, mode === m && styles.modeTabActive]}
                 disabled={inputDisabled}
-                onPress={() => setMode(m)}>
+                onPress={() => access ? access.edit({ mode: m }) : setMode(m)}>
                 <Text style={[styles.modeTabText, mode === m && styles.modeTabTextActive]}>
                   {m === 'market' ? 'Market' : 'Limit'}
                 </Text>
@@ -299,7 +315,9 @@ export function OrderComposerSheet({
           </View>
 
           {/* Feedback line */}
-          {(effectiveGuardrail || exceedsCash) && (
+          {access ? (
+            <Text accessibilityLiveRegion="polite" style={styles.feedback}>{access.message}</Text>
+          ) : (effectiveGuardrail || exceedsCash) && (
             <Text style={[styles.feedback, (exceedsCash || effectiveGuardrail?.blocking) && styles.errorText]}>
               {effectiveGuardrail?.message ?? `Not enough cash. ${truncateUsd(availableCash)} available.`}
             </Text>
@@ -325,7 +343,11 @@ export function OrderComposerSheet({
                 confirmDisabled && styles.disabled,
               ]}
               disabled={confirmDisabled}
-              onPress={() => onConfirm({ mode, limitPriceCents: limitCents })}>
+              onPress={() => {
+                if (confirmDisabled) return;
+                if (access) access.onPress?.();
+                else onConfirm({ mode, limitPriceCents: limitCents });
+              }}>
               <Text style={styles.confirmText}>{confirmText}</Text>
             </Pressable>
           </View>

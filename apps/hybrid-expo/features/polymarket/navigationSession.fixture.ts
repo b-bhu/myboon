@@ -29,6 +29,8 @@ export function navigationFixture() {
   };
   const modules: Record<string, unknown> = {
     react: React,
+    './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
+    '@/features/polymarket/AccessDraftSheet': { useAccessDraft: () => null },
     'react-native': {
       FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent }: {
         data: unknown[]; renderItem: (input: { item: unknown }) => React.ReactNode;
