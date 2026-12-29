@@ -20,7 +20,7 @@ const waiting: OpenOrder = {
 
 // Mount the shell, venue, tab builders and accessible tab controls together.
 // Stub account reads, native hosts and all operations that require a wallet.
-export function polymarketView(realPositions = false, realCards = false) {
+export function polymarketView(realPositions = false, realCards = false, preview = false) {
   const bars: string[] = [];
   const bodies: string[] = [];
   const markets: string[] = [];
@@ -32,6 +32,10 @@ export function polymarketView(realPositions = false, realCards = false) {
     collect: async () => ({ ok: true }),
     client: { account: { wallet: 'deposit' } },
     readPositions: async (): Promise<PortfolioData> => { throw new Error('No fixture'); },
+    readCash: async (): Promise<{balance: number} | null> => ({ balance: 3 }),
+    readOrders: undefined as (() => Promise<OpenOrder[]>) | undefined,
+    emit: (_event: unknown) => {},
+    ordersFailed: false,
     quoted: [] as string[],
     account: 'ready', orders: [waiting], loading: false, error: null as string | null, reads: 0,
     deposit: 'deposit', settings: false, refreshing: false,
@@ -49,6 +53,10 @@ export function polymarketView(realPositions = false, realCards = false) {
     'expo-router': { useFocusEffect() {}, useRouter: () => ({ push: (href: string) => markets.push(href) }) },
     '@expo/vector-icons/MaterialIcons': { default: 'Icon' },
     '@/components/AppTopBar': { AppTopBarIconButton: 'Gear' },
+    '@/components/ui/ActionTray': {
+      ActionTray: (props: Props) => props.visible && React.createElement('Tray', props, props.children as React.ReactNode),
+    },
+    '@/features/polymarket/navigationSession': { isPolymarketPreviewEnabled: () => preview },
     '@/theme': { semantic: { background: {}, text: {}, border: {}, sentiment: {} }, tokens: { colors: {} } },
     '@/features/swap/swap.theme': { swapTheme: {} },
     '@/features/perps/profile/launcher': { focusOrigin() {} },
@@ -68,7 +76,11 @@ export function polymarketView(realPositions = false, realCards = false) {
       }),
     },
     '@/features/portfolio/polymarket/usePolymarketAccountSetup': {
-      usePolymarketAccountSetup: () => ({ accountState: data.account, connectSheet: {} }),
+      usePolymarketAccountSetup: () => ({
+        accountState: data.account, connectSheet: {},
+        handleConnectPolymarketAccount: () => operations.push('connect'),
+        handleReconnect: () => operations.push('reconnect'),
+      }),
     },
     '@/features/portfolio/polymarket/usePolymarketPortfolioData': {
       usePolymarketPortfolioData: () => ({
@@ -132,8 +144,11 @@ export function polymarketView(realPositions = false, realCards = false) {
   if (realPositions) {
     mocks['@/features/polymarket/polymarket.api'] = {
       fetchPortfolio: () => data.readPositions(),
-      fetchOpenOrders: async () => data.orders,
-      fetchClobBalance: async () => ({ balance: 3 }),
+      fetchOpenOrders: async () => {
+        if (data.ordersFailed) throw new Error('Orders unavailable');
+        return data.readOrders ? data.readOrders() : data.orders;
+      },
+      fetchClobBalance: () => data.readCash(),
       redeemPosition: async () => { operations.push('collect'); return data.collect(); },
       placeBet: async () => { operations.push('sell'); return { success: true }; },
     };
@@ -167,7 +182,10 @@ export function polymarketView(realPositions = false, realCards = false) {
     mocks['@/hooks/useFocusedAppStateInterval'] = {
       useFocusedAppStateInterval: (cb: () => void, ms: number) => intervals.set(ms, cb),
     };
-    mocks['@/features/polymarket/usePolymarketUserStream'] = { usePolymarketUserStream: empty };
+    mocks['@/features/polymarket/usePolymarketUserStream'] = {
+      ...require('../../polymarket/usePolymarketUserStream'),
+      usePolymarketUserStream: (_client: unknown, event: (payload: unknown) => void) => { data.emit = event; },
+    };
     mocks['@/features/polymarket/portfolio/profile-store'] = compile('../../polymarket/portfolio/profile-store.ts');
     for (const hook of ['usePolymarketPortfolioData', 'usePolymarketCashOut']) {
       mocks['@/features/portfolio/polymarket/' + hook] = compile('../../portfolio/polymarket/' + hook + '.ts');
@@ -178,6 +196,10 @@ export function polymarketView(realPositions = false, realCards = false) {
     mocks['./holding-bars'] = require('./holding-bars');
     mocks['./HoldingCards'] = compile('./HoldingCards.tsx');
     mocks['./OutcomeCards'] = compile('./OutcomeCards.tsx');
+  }
+  if (preview) {
+    mocks['./polymarket-top'] = require('./polymarket-top');
+    mocks['./PolymarketAppTop'] = compile('./PolymarketAppTop.tsx');
   }
   const venue = compile('./PolymarketAppView.tsx');
   mocks['./PolymarketAppView'] = venue;

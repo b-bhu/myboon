@@ -128,6 +128,7 @@ export function HomeWalletOverview({
   prefillMint,
   onPrefillHandled,
   openApp,
+  onReturnToMarket,
   onOpenAppHandled,
   hidden = false,
   onToggleHidden = () => {},
@@ -168,6 +169,7 @@ export function HomeWalletOverview({
   onPrefillHandled?: () => void;
   /** #866: `openApp` route param from a market screen's strip; opens that app's view once. */
   openApp?: string;
+  onReturnToMarket?: () => boolean;
   onOpenAppHandled?: () => void;
   hidden?: boolean;
   onToggleHidden?: () => void;
@@ -216,7 +218,7 @@ export function HomeWalletOverview({
   const controller = useWalletController({
     hidden, offset: () => portfolioScroll.value - holdingsOffset.value, scrollTo: scrollToHolding,
     owner, account, deposit: summaryEvm, active, walletSelected, holdings: holdingsRead.data, amountFieldRef,
-    prefillMint, onPrefillHandled, openApp, onOpenAppHandled,
+    prefillMint, onPrefillHandled, openApp, onOpenAppHandled, onReturnToMarket,
   });
   const {
     id, mode, previewing, app, asset, panel, entry, searching, busy: tradeBusy,
@@ -805,6 +807,8 @@ export function HomeWalletOverview({
           key={app === "polymarket" ? id : undefined}
           app={app}
           polymarketTab={controller.polymarketTab}
+          onPolymarketTab={controller.onPolymarketTab}
+          fromMarket={controller.fromMarket}
           solana={chainAddress("solana")}
           evm={summaryEvm}
           onBack={controller.pop}

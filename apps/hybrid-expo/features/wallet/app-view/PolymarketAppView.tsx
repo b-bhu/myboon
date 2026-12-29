@@ -35,7 +35,9 @@ import { WithdrawModal } from '@/components/polymarket/WithdrawModal';
 import { getPolymarketMarketHref } from '@/features/polymarket/polymarket.navigation';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
 import { OutcomeCards } from './OutcomeCards';
-import { PolymarketAppTop } from './PolymarketAppTop';
+import { AccountBreakdown, PolymarketAccountTop, PolymarketAppTop } from './PolymarketAppTop';
+import { projectAccountOverview } from '@/features/polymarket/accountOverview';
+import { isPolymarketPreviewEnabled } from '@/features/polymarket/navigationSession';
 import {
   buildPolymarketActivityItems,
 } from '@/features/polymarket/polymarketActivityState';
@@ -75,6 +77,7 @@ export function PolymarketAppView({
   onCompactRetry,
   cashButtonRef,
   initialTab,
+  onTabChange,
   solana,
   evm,
   onOpenMove,
@@ -84,7 +87,8 @@ export function PolymarketAppView({
   onCompactLoading?: (loading: boolean) => void;
   onCompactRetry?: () => void;
   cashButtonRef?: Ref<View>;
-  initialTab?: 'orders';
+  initialTab?: PortfolioTabKey;
+  onTabChange?: (tab: PortfolioTabKey) => void;
   solana: string | null;
   evm: string | null;
   /** #1065: the strip hands Move the Polymarket prefill; AppView passes the Wallet's open-Move path. */
@@ -92,6 +96,9 @@ export function PolymarketAppView({
 }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const preview = !compact && isPolymarketPreviewEnabled();
+  const breakdownTrigger = useRef<View>(null);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
   // Same reads as the venue screen: Solana is only a withdrawal destination —
   // Polymarket settles on Polygon, so `poly` is the source of truth.
   const { address: solanaAddress } = useWallet();
@@ -123,7 +130,9 @@ export function PolymarketAppView({
     portfolio: snapshot,
     positionsFresh,
     cashBalance,
-    openOrders,
+    openOrders: orders,
+    ordersKnown,
+    ordersFresh,
     portfolioLoading,
     activityFreshness,
     realtimeStatus,
@@ -136,14 +145,21 @@ export function PolymarketAppView({
     poly,
     walletScopedKey,
     suspended,
+    accountOverview: preview,
     isEnabled,
-    onWalletReset: () => clearCashOutPositionRef.current(),
+    onWalletReset: () => {
+      clearCashOutPositionRef.current();
+      setWithdrawOpen(false);
+      setBreakdownOpen(false);
+    },
   });
   useLayoutEffect(() => {
     if (compact) onCompactLoading?.(portfolioLoading || activityFreshness.loading || refreshing);
   }, [compact, onCompactLoading, portfolioLoading, activityFreshness.loading, refreshing]);
   const {
     accountState,
+    handleConnectPolymarketAccount,
+    handleReconnect,
     connectSheet,
     handleSheetConnected,
     handleSheetClose,
@@ -185,6 +201,7 @@ export function PolymarketAppView({
         ? 'Wallet'
         : null;
 
+  const { closeSettings } = settings;
   const handleDisconnectPolymarket = useCallback(() => {
     Alert.alert(
       'Disconnect Polymarket?',
@@ -198,7 +215,7 @@ export function PolymarketAppView({
             setBusy(true);
             poly.disable()
               .then(() => {
-                settings.closeSettings();
+                closeSettings();
                 resetWalletScopedState();
               })
               .catch((error: unknown) => {
@@ -214,7 +231,7 @@ export function PolymarketAppView({
         },
       ],
     );
-  }, [poly, resetWalletScopedState, settings.closeSettings]);
+  }, [poly, resetWalletScopedState, closeSettings]);
 
   const onRefresh = useCallback(async () => {
     if (compact) onCompactRetry?.();
@@ -229,9 +246,12 @@ export function PolymarketAppView({
 
   const [activeTab, setActiveTab] = useState<PortfolioTabKey>(initialTab ?? 'positions');
   const deposit = poly.tradingAddress?.toLowerCase();
-  const portfolio = deposit && deposit === evm?.toLowerCase() &&
+  const canRead = !preview || (!!walletAddress && (accountState === 'ready' || accountState === 'session_expired'));
+  const portfolio = canRead && deposit && deposit === evm?.toLowerCase() &&
     deposit === poly.client?.account.wallet.toLowerCase() &&
     snapshot?.address.toLowerCase() === deposit ? snapshot : null;
+  const openOrders = useMemo(() => !preview || (portfolio && ordersKnown) ? orders : [],
+    [preview, portfolio, ordersKnown, orders]);
   const {
     positions,
     redeemablePositions,
@@ -254,13 +274,33 @@ export function PolymarketAppView({
     : activityFreshness.error ? 'Could not refresh'
     : !positionsFresh || activityFreshness.stale ? 'Positions may be stale'
     : null;
-  const locked = suspended || actionsDisabled || pending || !!warning || (!compact && activeTab !== 'positions');
+  const account = useMemo(() => projectAccountOverview({
+    wallet: deposit ?? null, portfolio: preview ? portfolio : null, cashBalance,
+    openOrders: ordersKnown ? openOrders : null,
+    fresh: !suspended && !actionsDisabled && !pending && !warning && ordersFresh,
+  }), [deposit, portfolio, preview, cashBalance, ordersKnown, openOrders, suspended, actionsDisabled, pending, warning, ordersFresh]);
+  const accountWarning = !portfolio ? 'Account unavailable'
+    : account.partial ? 'Partial totals. Some positions could not be verified.'
+    : warning || !ordersFresh ? 'Balances may be out of date.'
+    : !account.complete ? 'Account totals are incomplete.' : null;
+  const unsafe = preview && account.spendableCash === null;
+  const locked = suspended || actionsDisabled || pending || !!warning || unsafe || (!compact && activeTab !== 'positions');
+  const canWithdraw = !preview || (account.spendableCash !== null && account.spendableCash > 0);
+  const actionScope = useRef<typeof account | null>(null);
+  useLayoutEffect(() => {
+    actionScope.current = account;
+    if (!canWithdraw) setWithdrawOpen(false);
+    return () => { actionScope.current = null; };
+  }, [account, canWithdraw]);
+  const sellable = useMemo(() => preview
+    ? positions.filter(position => account.freeShares.get(position.asset) === position.size)
+    : positions, [preview, account, positions]);
 
   const cashOut = usePolymarketCashOut({
     poly,
     loadPortfolio,
     actionsDisabled: locked,
-    positions,
+    positions: sellable,
     redeemablePositions,
     sellQuotes,
     setOpenOrders,
@@ -299,14 +339,18 @@ export function PolymarketAppView({
     onCollect: cashOut.collect,
     onCashOut: cashOut.handleCashOut,
     onOpenMarket: handleOpenMarket,
+    lockedShares: preview ? account.lockedShares : undefined,
   });
 
   const { orderRows, reservedTotal } = buildPolymarketOrdersTab({
     sortedOrders,
     cancellingId: cashOut.cancellingId,
     cancelError: cashOut.cancelError,
-    actionsDisabled,
-    onCancel: cashOut.handleCancel,
+    actionsDisabled: actionsDisabled || unsafe,
+    onCancel: async id => {
+      if (!preview || (!unsafe && actionScope.current === account)) await cashOut.handleCancel(id);
+    },
+    reservedCash: preview ? account.reservedCash : undefined,
   });
 
   const reservedNote = useMemo(
@@ -321,7 +365,7 @@ export function PolymarketAppView({
   );
 
   const tabs = useMemo(() => {
-    const ready = portfolioVisible && !portfolioLoading;
+    const ready = portfolioVisible && !portfolioLoading && (!preview || !!portfolio);
     const build = (rows: VenuePortfolioScreenTab['sections']): VenuePortfolioScreenTab => ({
       status: ready ? 'ready' : 'loading',
       sections: rows,
@@ -336,6 +380,8 @@ export function PolymarketAppView({
       ) : null;
 
     const unavailable = ready && warning && !redeemableRows.length && !positionRows.length;
+    const unavailableTab = { status: pending ? 'loading' as const : 'failed' as const,
+      sections: [], error: accountWarning ?? 'Read unavailable', onRetry: onRefresh };
     return {
       positions: unavailable ? {
         status: pending ? 'loading' as const : 'failed' as const, sections: [], error: warning, onRetry: onRefresh,
@@ -352,15 +398,15 @@ export function PolymarketAppView({
           : null,
         above: (
           <>
-            {warning && <Text style={polyStyles.freshNote} accessibilityRole="button" onPress={onRefresh}>
+            {warning && !preview && <Text style={polyStyles.freshNote} accessibilityRole="button" onPress={onRefresh}>
               {pending ? 'Refreshing positions…' : warning + ' · Retry'}
             </Text>}
-            {showingLabel && <Text style={polyStyles.showingNote}>{showingLabel}</Text>}
+            {showingLabel && <Text style={polyStyles.showingNote}>{preview ? showingLabel.replace(' · ', '\n') : showingLabel}</Text>}
           </>
         ),
         below: freshnessNote(),
       },
-      orders: {
+      orders: preview && !ordersFresh && !orderRows.length ? unavailableTab : {
         ...build([{ key: 'orders', label: 'Open orders', rows: orderRows }]),
         empty: ready
           ? { title: 'No open orders', message: 'Limit orders waiting to match will appear here.' }
@@ -373,7 +419,7 @@ export function PolymarketAppView({
           </>
         ),
       },
-      history: {
+      history: preview && warning && !visibleActivity.length && !closedItems.length ? unavailableTab : {
         ...build([{
           key: 'history',
           label: 'Recent market activity',
@@ -391,7 +437,7 @@ export function PolymarketAppView({
       },
     };
   }, [
-    portfolioVisible, portfolioLoading, redeemableRows, positionRows, orderRows,
+    portfolioVisible, portfolioLoading, portfolio, preview, ordersFresh, accountWarning, redeemableRows, positionRows, orderRows,
     closedItems, visibleActivity, openOrders, activityFreshness,
     realtimeStatus, showingLabel, reservedNote, handleOpenMarket, warning, pending, onRefresh,
   ]);
@@ -413,6 +459,8 @@ export function PolymarketAppView({
         ) : <Text style={polyStyles.showingNote} accessibilityRole="button" onPress={onRefresh}>{pending?'Loading…':'Positions unavailable · Retry'}</Text>
       ) : (
       <ScrollView
+        accessibilityElementsHidden={breakdownOpen}
+        importantForAccessibility={breakdownOpen ? 'no-hide-descendants' : 'auto'}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -422,12 +470,28 @@ export function PolymarketAppView({
         {/* Top block + Deposit | Withdraw strip, scrolling with the tabs (#772);
             the addresses arrive from AppView with #774. #1065: the strip's
             taps open Move prefilled instead of the app's own sheets. */}
-        <PolymarketAppTop
+        {preview ? <PolymarketAccountTop
+          account={account}
+          state={accountState}
+          pending={pending}
+          suspended={suspended}
+          warning={accountWarning}
+          trigger={breakdownTrigger}
+          onBreakdown={() => setBreakdownOpen(true)}
+          onConnect={accountState === 'session_expired' ? handleReconnect : handleConnectPolymarketAccount}
+          onRetry={onRefresh}
+          onDeposit={unsafe || !onOpenMove ? undefined : () => {
+            if (actionScope.current === account) handleOpenMoveDeposit();
+          }}
+          onWithdraw={!canWithdraw || !onOpenMove ? undefined : () => {
+            if (actionScope.current === account) handleOpenMoveWithdraw();
+          }}
+        /> : <PolymarketAppTop
           solana={solana}
           evm={evm}
           onDeposit={handleOpenMoveDeposit}
           onWithdraw={handleOpenMoveWithdraw}
-        />
+        />}
 
         {/* The Polymarket settings stay reachable from the app view (#773). */}
         <View style={styles.gearRow}>
@@ -438,18 +502,31 @@ export function PolymarketAppView({
           />
         </View>
 
-        <PortfolioTabBar tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
-        <PortfolioTabBody tabKey={activeTab} tab={tabs[activeTab]} />
+        {(!preview || (portfolioVisible && portfolio && !suspended)) && <>
+          <PortfolioTabBar tabs={tabs} activeTab={activeTab} onChange={tab => {
+            setActiveTab(tab);
+            onTabChange?.(tab);
+          }} />
+          <PortfolioTabBody tabKey={activeTab} tab={tabs[activeTab]} />
+        </>}
       </ScrollView>
       )}
 
-      {poly.polygonAddress && poly.client && solanaAddress && (
+      {preview && portfolioVisible && !suspended && (
+        <AccountBreakdown
+          account={account} trigger={breakdownTrigger} visible={breakdownOpen}
+          warning={pending ? 'Refreshing account…' : accountWarning}
+          onDismiss={() => setBreakdownOpen(false)}
+        />
+      )}
+
+      {canWithdraw && poly.polygonAddress && poly.client && solanaAddress && (
         <WithdrawModal
           isOpen={withdrawOpen}
           onClose={() => setWithdrawOpen(false)}
           client={poly.client}
           solanaAddress={solanaAddress}
-          cashBalance={cashBalance}
+          cashBalance={preview ? account.spendableCash : cashBalance}
           onSuccess={loadPortfolio}
         />
       )}
@@ -487,7 +564,10 @@ export function PolymarketAppView({
         signOutBusy={settings.signOutBusy}
         signOutError={settings.signOutError}
         handleSignOut={settings.handleSignOut}
-        handleWithdrawPress={handleWithdrawPress}
+        handleWithdrawPress={preview ? () => {
+          if (canWithdraw && actionScope.current === account) handleWithdrawPress();
+        } : handleWithdrawPress}
+        withdrawalDisabled={!canWithdraw}
         handleDisconnectPolymarket={handleDisconnectPolymarket}
         authLabel={authLabel}
         maskedIdentity={maskedIdentity}

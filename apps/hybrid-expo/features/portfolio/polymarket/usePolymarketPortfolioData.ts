@@ -16,6 +16,7 @@ import {
   fetchClobBalance,
   fetchOpenOrders,
   fetchPortfolio,
+  type OpenOrder,
   type PortfolioData,
 } from '@/features/polymarket/polymarket.api';
 import {
@@ -32,8 +33,21 @@ interface UsePolymarketPortfolioDataOptions {
   walletScopedKey: string;
   isEnabled: boolean;
   suspended?: boolean;
+  /** Keep separate evidence for cash, holdings and order reservations. */
+  accountOverview?: boolean;
   /** Invoked by `resetWalletScopedState` so sibling hooks clear their state too. */
   onWalletReset?: () => void;
+}
+
+/** Open orders can change without a trade message. Don't release a buy or
+ * sale hold against cash or positions sampled before the change. */
+function sameOrders(previous: OpenOrder[], next: OpenOrder[]) {
+  return previous.length === next.length && previous.every((order, index) => {
+    const row = next[index];
+    return order.id === row.id && order.asset_id === row.asset_id && order.side === row.side &&
+      order.status === row.status && order.price === row.price &&
+      order.original_size === row.original_size && order.size_matched === row.size_matched;
+  });
 }
 
 export function usePolymarketPortfolioData({
@@ -41,6 +55,7 @@ export function usePolymarketPortfolioData({
   walletScopedKey,
   isEnabled,
   suspended = false,
+  accountOverview = false,
   onWalletReset,
 }: UsePolymarketPortfolioDataOptions) {
   // Account data belongs to the Polymarket profile domain, not the route
@@ -77,6 +92,7 @@ export function usePolymarketPortfolioData({
   }), [poly.client, walletScopedKey, isEnabled, suspended]);
   const mounted = useRef<typeof scope | null>(null);
   const [verified, setVerified] = useState<{ scope: typeof scope; data: PortfolioData }>();
+  const [ordersRead, setOrdersRead] = useState<{ scope: typeof scope; fresh: boolean; data: OpenOrder[] }>();
   useLayoutEffect(() => {
     mounted.current = scope;
     return () => {
@@ -94,6 +110,7 @@ export function usePolymarketPortfolioData({
     scope.pending = false;
     scope.fetchingOrders = false;
     setVerified(undefined);
+    setOrdersRead(undefined);
   }, [resetProfileStore, scope]);
 
   useEffect(() => {
@@ -102,7 +119,7 @@ export function usePolymarketPortfolioData({
     if (!suspended) resetWalletScopedState();
   }, [walletScopedKey, suspended, resetWalletScopedState]);
 
-  const refresh = useCallback(async (quiet: boolean) => {
+  const refresh = useCallback(async (quiet: boolean, observed?: OpenOrder[]) => {
     const client = scope.client;
     if (!scope.enabled || !client || !poly.polygonAddress || mounted.current !== scope ||
         (quiet && scope.pending)) return;
@@ -116,7 +133,7 @@ export function usePolymarketPortfolioData({
     const [positions, balance, orderRead] = await Promise.allSettled([
       fetchPortfolio(client),
       fetchClobBalance(client),
-      quiet ? null : fetchOpenOrders(client),
+      quiet ? null : observed ?? fetchOpenOrders(client),
     ]);
     if (mounted.current !== scope || sequence !== scope.sequence) return;
     scope.pending = false;
@@ -125,11 +142,14 @@ export function usePolymarketPortfolioData({
     if (data) setPortfolio(data);
     setVerified(data ? { scope, data } : undefined);
     // Never replace the last known orders with an empty list on CLOB failure.
-    if (orders === scope.orders && funds && orderRead.status === 'fulfilled' && orderRead.value) {
+    if (orders === scope.orders && funds && (!accountOverview || data) && orderRead.status === 'fulfilled' && orderRead.value) {
       setOpenOrders(orderRead.value);
+      setOrdersRead({ scope, fresh: true, data: orderRead.value });
+    } else if (orders === scope.orders) {
+      setOrdersRead(previous => previous?.scope === scope ? { ...previous, fresh: false } : undefined);
     }
     if (funds || !quiet) {
-      setCashBalance(funds?.balance ?? null);
+      if (funds || !accountOverview) setCashBalance(funds?.balance ?? null);
       setPolymarketUnavailable(!funds);
     }
     const failed = !data || !funds || orderRead.status === 'rejected';
@@ -143,33 +163,46 @@ export function usePolymarketPortfolioData({
       markProfileLoaded();
       setPortfolioLoading(false);
     }
-  }, [scope, poly.polygonAddress, setActivityFreshness, setPortfolio, setOpenOrders,
+  }, [scope, accountOverview, poly.polygonAddress, setActivityFreshness, setPortfolio, setOpenOrders,
     setCashBalance, setPolymarketUnavailable, markProfileLoaded, setPortfolioLoading]);
 
   const loadPortfolio = useCallback(() => refresh(false), [refresh]);
   const refreshPortfolioQuietly = useCallback(() => refresh(true), [refresh]);
 
   const refreshOpenOrdersQuietly = useCallback(async () => {
-    if (!scope.enabled || !scope.client || mounted.current !== scope || scope.fetchingOrders) return;
+    if (!scope.enabled || !scope.client || mounted.current !== scope || scope.fetchingOrders ||
+      (accountOverview && scope.pending)) return;
     const request = ++scope.orders;
     scope.fetchingOrders = true;
     try {
       const orders = await fetchOpenOrders(scope.client);
-      if (mounted.current === scope && request === scope.orders) setOpenOrders(orders);
+      if (mounted.current === scope && request === scope.orders) {
+        if (accountOverview) {
+          if (!ordersRead?.fresh || ordersRead.scope !== scope || ordersRead.data !== openOrders ||
+              !sameOrders(openOrders, orders)) await refresh(false, orders);
+          return;
+        }
+        setOpenOrders(orders);
+      }
     } catch {
-      if (mounted.current === scope && request === scope.orders)
+      if (mounted.current === scope && request === scope.orders) {
+        setOrdersRead(previous => previous?.scope === scope ? { ...previous, fresh: false } : undefined);
         setActivityFreshness((prev) => ({ ...prev, stale: true, error: 'Could not refresh' }));
+      }
     } finally {
       scope.fetchingOrders = false;
     }
-  }, [scope, setActivityFreshness, setOpenOrders]);
+  }, [scope, accountOverview, ordersRead, openOrders, refresh, setActivityFreshness, setOpenOrders]);
 
   const realtimeStatus = usePolymarketUserStream(
     scope.enabled ? poly.client : null,
     (event) => {
       if (mounted.current !== scope || !scope.enabled) return;
+      // MATCHED and partial fills can arrive as order events only. Retire
+      // earlier REST generations before publishing even a provisional row.
+      if (accountOverview) void loadPortfolio();
       setOpenOrders((orders) => applyPolymarketUserEvent(orders, event));
-      if (isPolymarketTradeEvent(event)) void refreshPortfolioQuietly();
+      if (!accountOverview && isPolymarketTradeEvent(event)) void refreshPortfolioQuietly();
     },
     loadPortfolio,
   );
@@ -223,19 +256,36 @@ export function usePolymarketPortfolioData({
     resetKey: poly.polygonAddress,
   });
 
+  // A cancel can finish after sign-out or after another owner has populated
+  // the shared store. Its result must never replace that owner's reads.
+  const publishOrders = useCallback<typeof setOpenOrders>(update => {
+    if (mounted.current !== scope || !scope.enabled) return;
+    // A delayed cancel response is a signal to resync, not evidence that the
+    // newer stream or the old cash balance still matches the returned array.
+    if (accountOverview && Array.isArray(update)) void loadPortfolio();
+    else setOpenOrders(update);
+  }, [scope, accountOverview, loadPortfolio, setOpenOrders]);
+  const publishFreshness = useCallback<typeof setActivityFreshness>(update => {
+    if (mounted.current === scope && scope.enabled) setActivityFreshness(update);
+  }, [scope, setActivityFreshness]);
+
   return {
     portfolio,
+    ordersKnown: ordersRead?.scope === scope,
+    ordersFresh: ordersRead?.scope === scope && ordersRead.fresh && ordersRead.data === openOrders,
     positionsFresh: verified?.scope === scope && verified.data === portfolio,
     cashBalance,
-    openOrders,
+    // Retain the last confirmed commitment alongside its old balance while
+    // the stream change is provisional. Never display a newly freed amount.
+    openOrders: accountOverview && ordersRead?.scope === scope ? ordersRead.data : openOrders,
     portfolioLoading,
     polymarketUnavailable,
     activityFreshness,
     realtimeStatus,
     loadPortfolio,
     resetWalletScopedState,
-    setOpenOrders,
-    setActivityFreshness,
+    setOpenOrders: publishOrders,
+    setActivityFreshness: publishFreshness,
     setPolymarketUnavailable,
   };
 }

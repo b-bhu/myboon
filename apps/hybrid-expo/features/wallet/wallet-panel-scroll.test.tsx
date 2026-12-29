@@ -252,6 +252,7 @@ function loadOverview(
   TokenChartNode: React.ElementType = host("TokenChart"),
   realPosition = false,
   ReceivePanel: React.ComponentType<RenderProps> = () => null,
+  previewProfile = false,
 ) {
   const source = ts.transpileModule(
     readFileSync(new URL("./HomeWalletOverview.tsx", import.meta.url), "utf8"),
@@ -555,6 +556,7 @@ function loadOverview(
     },
     "@/features/wallet/app-view/AppView": venue,
     "@/features/home/open-app-param": require("../home/open-app-param"),
+    "@/features/polymarket/navigationSession": { isPolymarketPreviewEnabled: () => previewProfile },
     "./useWalletController": {},
     "./useVenueReturn": {},
     "@/features/chain/chain.contract": {},
@@ -2603,6 +2605,31 @@ test("Polymarket Orders restores the expanded protocol across deposit setup but 
   act(() => tree.update(render("new-deposit", "session-b")));
   assert.ok(button("Expand"));
   assert.equal(tree.root.findAllByProps({ testID: "polymarket-app-view" }).length, 0);
+  act(() => tree.unmount());
+});
+
+test("preview Profile returns to its invoking market and restores the tab after a detail push", () => {
+  const l = loadOverview(undefined, false, undefined, true);
+  const poly = polymarketView();
+  l.venue.AppView = poly.AppView;
+  let returns = 0;
+  let tree!: ReactTestRenderer;
+  const render = (changes: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, {
+    chainAddress: (chain: string) => chain === "solana" ? "solana" : "owner",
+    summaryEvm: "deposit", walletSelected: true, onReturnToMarket: () => { returns++; return true; }, ...changes,
+  }));
+  act(() => { tree = create(render({ openApp: "polymarket" })); });
+  const tabs = () => tree.root.findAllByProps({ accessibilityRole: "tab" });
+  act(() => tabs()[2].props.onPress());
+  act(() => tree.root.findByProps({ tabKey: "history" }).props.tab.sections[0].rows[0].onPress());
+  assert.deepEqual(poly.markets, ["fed"]);
+  act(() => tree.update(render({ active: false })));
+  assert.equal(tabs().length, 0);
+  act(() => tree.update(render()));
+  assert.equal(tabs()[2].props.accessibilityState.selected, true);
+  assert.ok(tree.root.findByProps({ accessibilityLabel: "Back to markets" }));
+  act(() => { assert.ok(l.pressBack()); });
+  assert.equal(returns, 1);
   act(() => tree.unmount());
 });
 

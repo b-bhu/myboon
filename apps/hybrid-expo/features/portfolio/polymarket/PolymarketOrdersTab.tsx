@@ -9,6 +9,7 @@
  */
 
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
+import { remainingOrderShares } from '@/features/polymarket/portfolio/profile-portfolio-state';
 import type { OpenOrder } from '@/features/polymarket/polymarket.api';
 import { formatAge, orderCost } from '@/features/portfolio/polymarket/polymarket.format';
 import { orderFillProgress } from '@/features/portfolio/polymarket/order-fill-progress';
@@ -21,6 +22,7 @@ export interface PolymarketOrdersTabProps {
   /** The last failed cancel, same shape as redeemError (#847); null when idle. */
   cancelError: { id: string; message: string } | null;
   actionsDisabled: boolean;
+  reservedCash?: number | null;
   onCancel: (orderId: string) => Promise<void>;
 }
 
@@ -35,10 +37,13 @@ export function buildPolymarketOrdersTab({
   cancellingId,
   cancelError,
   actionsDisabled,
+  reservedCash,
   onCancel,
 }: PolymarketOrdersTabProps): PolymarketOrdersTabRows {
   const orderRows = sortedOrders.map((order) => {
     const cost = orderCost(order);
+    const sale = reservedCash !== undefined && order.side.toUpperCase() === 'SELL';
+    const remaining = remainingOrderShares(order);
     const waitingLabel = order.status === 'cancel_requested'
       ? getPolymarketActivityStatusLabel('cancel_requested')
       : order.status === 'local-pending'
@@ -53,9 +58,10 @@ export function buildPolymarketOrdersTab({
       titleAccent: order.outcome || undefined,
       subtitle: [
         `${Math.round((Number.parseFloat(order.price) || 0) * 100)}¢`,
-        cost === null ? null : `${truncateUsd(cost)} reserved`,
+        sale && remaining !== null ? `${Number(remaining.toFixed(6))} shares locked`
+          : cost === null || reservedCash === null ? null : `${truncateUsd(cost)} reserved`,
         formatAge(order.created_at),
-      ].filter(Boolean).join(' · '),
+      ].filter(Boolean).join(reservedCash === undefined ? ' · ' : '  '),
       value: waitingLabel,
       fillPercent: fill?.percent,
       fillLabel: fill?.label,
@@ -73,7 +79,7 @@ export function buildPolymarketOrdersTab({
     };
   });
 
-  const reservedTotal = sortedOrders.length > 0
+  const reservedTotal = reservedCash !== undefined ? reservedCash || null : sortedOrders.length > 0
     ? sortedOrders.reduce((sum, order) => sum + (orderCost(order) ?? 0), 0)
     : null;
 

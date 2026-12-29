@@ -26,19 +26,165 @@
  * renders, strip included.
  */
 
-import { memo } from 'react';
+import { memo, type RefObject } from 'react';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { useWalletSummary } from '@/features/wallet/useWalletSummary';
+import { ActionTray } from '@/components/ui/ActionTray';
+import type { AccountOverview } from '@/features/polymarket/accountOverview';
+import { getPolymarketProfileSetupCopy, type PolymarketProfileAccountState } from '@/features/polymarket/portfolio/profile-state';
 import { semantic, tokens } from '@/theme';
 import { NO_DATA } from '@/lib/format';
-import { polymarketTopFigures } from './polymarket-top';
+import { polymarketTopFigures, signedUsd, usd } from './polymarket-top';
 import { appIsStale, staleAgeText } from './app-stale';
 import { AppUpdatingBanner } from './AppUpdatingBanner';
 
 /** Mock BR.polymarket: the Polymarket brand outline and label colour. */
 const POLY_BRAND = '#5B84FF';
+
+const money = (value: number | null) => value === null ? NO_DATA : usd(value);
+const pnl = (value: number | null) => value === null ? NO_DATA : signedUsd(value);
+
+/** The preview uses the same SDK read as the tabs, even during a refresh. */
+export function PolymarketAccountTop({
+  account, state, suspended, pending, warning, trigger, onBreakdown,
+  onConnect, onRetry, onDeposit, onWithdraw,
+}: {
+  account: AccountOverview;
+  state: PolymarketProfileAccountState;
+  suspended: boolean;
+  pending: boolean;
+  warning: string | null;
+  trigger: RefObject<View | null>;
+  onBreakdown: () => void;
+  onConnect: () => void;
+  onRetry: () => void;
+  onDeposit?: () => void;
+  onWithdraw?: () => void;
+}) {
+  const { width, fontScale } = useWindowDimensions();
+  const setup = getPolymarketProfileSetupCopy(state);
+  const { availableCash, reservedCash, heldValue, heldPnl, total } = account;
+  const narrow = width < 345 * fontScale;
+  const cells = [
+    { label: 'Available', value: availableCash, color: semantic.text.accent },
+    { label: 'Reserved', value: reservedCash, color: semantic.text.dim },
+    { label: 'Positions', value: heldValue, color: semantic.sentiment.positive },
+  ];
+  if (suspended) return <Text style={styles.copy}>Account paused. Return to the active Wallet to resume.</Text>;
+  return (
+    <View style={styles.overview}>
+      {state !== 'ready' && (
+        <View style={styles.root}>
+          <Text accessibilityRole="header" style={styles.title}>{setup.title}</Text>
+          <Text style={styles.copy}>{setup.description}</Text>
+          {setup.action && <Pressable accessibilityRole="button" onPress={onConnect} style={styles.primary}>
+            <Text style={styles.primaryLabel}>{setup.action}</Text>
+          </Pressable>}
+        </View>
+      )}
+      {(state === 'ready' || state === 'session_expired') && (
+        <>
+          {pending ? <Text accessibilityLiveRegion="polite" style={styles.copy}>
+            {total === null ? 'Loading account…' : 'Refreshing account…'}
+          </Text> : warning && state === 'ready' ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={warning + '. Retry'} style={styles.line} onPress={onRetry}>
+              <Text style={[styles.copy, styles.grow]}>{warning}</Text>
+              <Text style={styles.retryLabel}>Retry</Text>
+            </Pressable>
+          ) : null}
+          <Pressable ref={trigger} accessibilityRole="button" accessibilityHint="Show account value breakdown"
+            style={styles.overview} onPress={onBreakdown}>
+            <View style={[styles.line, narrow && styles.stack]}>
+              <View style={styles.root}>
+                <Text style={styles.copy}>Account value in pUSD  ›</Text>
+                <Text style={styles.total}>{money(total)}</Text>
+              </View>
+              <View style={[styles.root, !narrow && styles.alignEnd]}>
+                <Text style={styles.copy}>{account.partial ? 'Partial held P&L' : 'Held P&L'}</Text>
+                <Text style={[styles.value, !heldPnl ? null : heldPnl < 0 ? styles.valueDown : styles.valueUp]}>
+                  {pnl(heldPnl)}
+                </Text>
+              </View>
+            </View>
+            {account.complete && total !== null && total > 0 && (
+              <View style={styles.allocation}>
+                {cells.map(cell => cell.value ? <View key={cell.label} style={{ flex: 100 * cell.value / total, backgroundColor: cell.color }} /> : null)}
+              </View>
+            )}
+            <View style={[styles.line, narrow && styles.stack]}>
+              {cells.map(cell => (
+                <View key={cell.label} style={narrow ? styles.line : styles.root}>
+                  <Text style={styles.copy}>{cell.label}</Text>
+                  <Text style={styles.value}>{money(cell.value)}</Text>
+                </View>
+              ))}
+            </View>
+          </Pressable>
+          <View style={styles.strip}>
+            <Pressable accessibilityRole="button" disabled={!onDeposit} accessibilityState={{ disabled: !onDeposit }}
+              onPress={onDeposit} style={[styles.primary, styles.grow, !onDeposit && styles.held]}>
+              <Text style={styles.primaryLabel}>Deposit</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={!onWithdraw} accessibilityState={{ disabled: !onWithdraw }}
+              onPress={onWithdraw} style={[styles.primary, styles.secondary, styles.grow, !onWithdraw && styles.held]}>
+              <Text style={styles.title}>Withdraw</Text>
+            </Pressable>
+          </View>
+        </>
+      )}
+    </View>
+  );
+}
+
+export function AccountBreakdown({
+  account, visible, trigger, onDismiss, warning,
+}: {
+  account: AccountOverview;
+  visible: boolean;
+  trigger: RefObject<View | null>;
+  onDismiss: () => void;
+  warning: string | null;
+}) {
+  return (
+    <ActionTray title="Account value in pUSD" visible={visible} onDismiss={onDismiss} restoreFocusRef={trigger} scrollable>
+      <View style={styles.breakdown}>
+        {warning && <Text accessibilityLiveRegion="polite" style={styles.copy}>{warning}</Text>}
+        {[
+          ['Cash balance', money(account.grossCash)],
+          ['Available cash', money(account.availableCash)],
+          ['Reserved for buy orders', money(account.reservedCash)],
+          ['Estimated position value', money(account.heldValue)],
+          ['Ready to collect', money(account.readyToCollect)],
+          ['Account value', money(account.total)],
+        ].map(([label, value]) => (
+          <View key={label} style={styles.line}>
+            <Text style={styles.copy}>{label}</Text>
+            <Text style={styles.value}>{value}</Text>
+          </View>
+        ))}
+        <Text style={styles.copy}>
+          Cash includes buy reserves. Positions include shares listed for sale and winnings awaiting collection.
+          Collect winnings before spending them. Sale proceeds depend on bids and fees.
+        </Text>
+        <Text style={styles.title}>Trading P&amp;L</Text>
+        <View style={styles.line}>
+          <Text style={styles.copy}>{account.partial ? 'Partial held P&L' : 'Held positions'}</Text>
+          <Text style={styles.value}>{pnl(account.heldPnl)}</Text>
+        </View>
+        {account.realizedPnl !== null && <View style={styles.line}>
+          <Text style={styles.copy}>Realized on recent closed positions</Text>
+          <Text style={styles.value}>{pnl(account.realizedPnl)}</Text>
+        </View>}
+        <Text style={styles.copy}>
+          Held P&amp;L covers unrealized changes on positions still in this account.
+          Deposits and withdrawals are excluded. Closed position history may be incomplete.
+        </Text>
+      </View>
+    </ActionTray>
+  );
+}
 
 export const PolymarketAppTop = memo(function PolymarketAppTop({
   solana,
@@ -222,6 +368,19 @@ function ActionStrip({
 }
 
 const styles = StyleSheet.create({
+  overview: { gap: 16 },
+  breakdown: { padding: 18, gap: 12 },
+  copy: { fontSize: 14, lineHeight: 20, color: semantic.text.dim, flexShrink: 1 },
+  title: { fontWeight: '700', color: semantic.text.primary, fontSize: 16 },
+  total: { fontWeight: '700', fontSize: 28, fontVariant: ['tabular-nums'], color: semantic.text.primary },
+  line: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 32 },
+  grow: { flex: 1 },
+  stack: { flexDirection: 'column', alignItems: 'stretch' },
+  alignEnd: { alignItems: 'flex-end' },
+  allocation: { flexDirection: 'row', height: 4, overflow: 'hidden', borderRadius: 2 },
+  primary: { minHeight: 48, justifyContent: 'center', alignItems: 'center', borderRadius: 10, backgroundColor: semantic.text.accent },
+  primaryLabel: { fontSize: 16, fontWeight: '700', color: semantic.background.screen },
+  secondary: { backgroundColor: semantic.background.surfaceRaised },
   // Meteora's root adds marginTop for its shell mount; this block is the
   // first child of PolymarketAppView's padded, gapped content, so no margin.
   root: { gap: 8 },

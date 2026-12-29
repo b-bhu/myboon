@@ -57,6 +57,7 @@ export interface PolymarketSettingsSheetProps {
   handleSignOut: () => Promise<void>;
   /** Solana withdraw-destination entry, from usePolymarketAccountSetup. */
   handleWithdrawPress: () => void;
+  withdrawalDisabled?: boolean;
   /** The wallet view's disconnect button, owned by the screen. */
   handleDisconnectPolymarket: () => void;
   /** Identity row in the security view, derived on the screen from Privy. */
@@ -94,6 +95,7 @@ export function PolymarketSettingsSheet({
   signOutError,
   handleSignOut,
   handleWithdrawPress,
+  withdrawalDisabled,
   handleDisconnectPolymarket,
   authLabel,
   maskedIdentity,
@@ -245,7 +247,8 @@ export function PolymarketSettingsSheet({
                 </View>
                 <MaterialIcons name="chevron-right" size={18} color={semantic.text.faint} />
               </Pressable>
-              <Pressable style={styles.settingsOption} onPress={handleWithdrawPress} accessibilityRole="button" accessibilityLabel="Manage Solana withdrawal destination">
+              <Pressable style={[styles.settingsOption, withdrawalDisabled && { opacity: 0.6 }]} onPress={handleWithdrawPress}
+                disabled={withdrawalDisabled} accessibilityRole="button" accessibilityLabel="Manage Solana withdrawal destination">
                 <View style={styles.settingsOptionIcon}>
                   <MaterialIcons name="north-east" size={15} color={tokens.colors.primary} />
                 </View>

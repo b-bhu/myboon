@@ -3,6 +3,8 @@ import { BackHandler, Keyboard, Platform, type TextInput, type View } from 'reac
 import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
 import { useWalletProfileLauncher } from '@/features/perps/profile/launcher';
 import { openAppSelect } from '@/features/home/open-app-param';
+import { isPolymarketPreviewEnabled } from '@/features/polymarket/navigationSession';
+import type { PortfolioTabKey } from '@/features/portfolio/VenuePortfolioScreen';
 import type { AssetSelection } from './components/AssetTray';
 import type { SwapPrefill, WalletChartSelection } from './WalletActionPanel';
 import type { MovePrefill } from './move-prefill';
@@ -63,13 +65,14 @@ type Options = {
   amountFieldRef: RefObject<TextInput | null>;
   prefillMint?: string;
   openApp?: string;
+  onReturnToMarket?: () => boolean;
   onPrefillHandled?: () => void;
   onOpenAppHandled?: () => void;
 };
 
 export function useWalletController({
   owner, account, deposit, active, walletSelected, holdings, amountFieldRef, hidden, offset, scrollTo,
-  prefillMint, openApp, onPrefillHandled, onOpenAppHandled,
+  prefillMint, openApp, onPrefillHandled, onOpenAppHandled, onReturnToMarket,
 }: Options) {
   // A callback can run before React renders the preceding event. Publish the same
   // immutable snapshot to the next event and to React, including the lock.
@@ -83,6 +86,9 @@ export function useWalletController({
   // retires this opening before the new owner can inherit a tab or old rows.
   const openedPolymarket = useRef<{ id: number; deposit?: string } | null>(null);
   const inPolymarket = snapshot.surface.kind === 'app' && snapshot.surface.app === 'polymarket';
+  const preview = isPolymarketPreviewEnabled();
+  const marketEntry = useRef<number | null>(null);
+  const selectedTab = useRef<{ id: number; tab: PortfolioTabKey } | null>(null);
   const opening = inPolymarket && openedPolymarket.current?.id === snapshot.id ? openedPolymarket.current : null;
   const depositKey = deposit?.toLowerCase();
   const replaced = snapshot.owner !== owner ||
@@ -157,6 +163,7 @@ export function useWalletController({
   const match = matches?.length === 1 ? matches[0] : null;
   const holding = match && holdings?.items.filter(item => item.assetKey === match.assetKey).length === 1 ? match : null;
   const app = surface.kind === 'app' ? surface.app : null;
+  const fromMarket = preview && app === 'polymarket' && marketEntry.current === id;
   const selected = openAppSelect(openApp);
   const recognized = selected?.type === 'select' ? selected.app : openApp === 'swap' || openApp === 'wallet' ? openApp : undefined;
   const handled = useRef<{ mint?: string; app?: string }>({});
@@ -178,13 +185,19 @@ export function useWalletController({
       const next = destination === 'wallet' ? portfolio
         : destination && destination !== 'swap' ? { kind: 'app' as const, app: destination }
         : swap(mint);
-      if (!profile.isOpening() && transition(next, !active)) origin.current = {};
+      if (!profile.isOpening() && transition(next, !active)) {
+        origin.current = {};
+        if (preview && destination === 'polymarket') marketEntry.current = live.current.id;
+      }
       if (mint) onPrefillHandled?.();
       if (destination) onOpenAppHandled?.();
       return;
     }
     const current = live.current;
     if (current.id !== id || current.busy) return;
+    // Detail pushes temporarily blur Home. Unmount the reader while covered
+    // but retain this Wallet opening and its tab until Back or owner change.
+    if (preview && app === 'polymarket' && !active && walletSelected) return;
     if ((!active || (previewing && !foreground)) && !current.deferred && surface.kind !== 'portfolio') {
       origin.current = {};
       transition(portfolio);
@@ -271,6 +284,7 @@ export function useWalletController({
     }
   }
   function pop() {
+    if (fromMarket && current() && !live.current.busy && onReturnToMarket?.()) return;
     if (token && app) open({ kind: 'app', app });
     else open(portfolio);
   }
@@ -304,7 +318,12 @@ export function useWalletController({
     openApp: launchApp,
     openCashMove, cashDeposit: hidden ? undefined : depositKey,
     // Re-revealing a masked body must not replay this opening's link.
-    polymarketTab: surface.kind === 'app' && !opening ? surface.polymarketTab : undefined,
+    fromMarket,
+    onPolymarketTab: (tab: PortfolioTabKey) => {
+      if (preview && app === 'polymarket' && current()) selectedTab.current = { id, tab };
+    },
+    polymarketTab: preview && !hidden && selectedTab.current?.id === id ? selectedTab.current.tab
+      : surface.kind === 'app' && (!opening || (preview && !hidden)) ? surface.polymarketTab : undefined,
     openSwap: (mint: string) => open(swap(mint)),
     selectAsset: (selection: AssetSelection | null) => open(selection ? { kind: 'asset', selection } : portfolio),
     rememberTarget: (node: View | null) => {

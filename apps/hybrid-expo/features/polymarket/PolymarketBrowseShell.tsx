@@ -120,7 +120,7 @@ export function BrowseHeader({
           <MaterialIcons name="search" size={24} color={semantic.text.primary} />
         </Pressable>
         <AppProfileButton
-          onPress={() => router.navigate({ pathname: '/', params: { openApp: 'polymarket' } })}
+          onPress={() => router.push({ pathname: '/', params: { openApp: 'polymarket' } })}
           connected={connected}
           label="Open Polymarket profile"
           hint="View your Polymarket account, picks, and winnings"
