@@ -9,6 +9,8 @@ export type Destination = typeof destinations[number];
 
 export interface BrowseState {
   league: string | null;
+  sportsQuery?: string;
+  leagueCount?: number;
   localDate: string | null;
   segment: string | null;
   filters: readonly string[];
@@ -99,7 +101,12 @@ export function useNavigationSession(walletKey: string | null | undefined) {
 
   const back = useCallback(() => {
     if (walletKey === undefined || walletKey !== session.wallet) return false;
-    if (session.destination === 'Sports' && session.leagueReturn) {
+    const current = session.pages.Sports;
+    if (session.destination === 'Sports' && current?.segment) {
+      update({ segment: null, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Sports');
+    } else if (session.destination === 'Sports' && !current?.league && current?.filters.length) {
+      update({ filters: [], scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Sports');
+    } else if (session.destination === 'Sports' && session.leagueReturn) {
       const { origin, sports } = session.leagueReturn;
       publish({ ...session, destination: origin, leagueReturn: undefined, pages: { ...session.pages, Sports: sports } });
     } else if (session.pages[session.destination]?.league) {
