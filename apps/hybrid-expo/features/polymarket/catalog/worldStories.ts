@@ -3,10 +3,11 @@ import { agenda } from './calendar';
 import { civicEvents, type CivicEvent, type Country, type Region } from './civic';
 import { client } from './client';
 import { defaults } from './marketFinder';
+import type { Camera } from './worldMap';
 import { scopeTag, type SearchLine } from './universalSearch';
 
 export const worldTag = scopeTag('World')!;
-export const worldTabs = ['Overview', 'Regions', 'Topics', 'Calendar'] as const;
+export const worldTabs = ['Overview', 'Map', 'Regions', 'Topics', 'Calendar'] as const;
 export const worldSorts = ['Most active', 'Closing soon'] as const;
 
 const topicTags = {
@@ -27,6 +28,9 @@ export type WorldView = {
   topic?: WorldTopic;
   region?: Region;
   country?: string;
+  map?: Camera;
+  query?: string;
+  mapFailed?: boolean;
   trail?: { id: string; origin: Position }[];
 };
 
