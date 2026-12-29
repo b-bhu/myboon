@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest';
 import { type Cohort, type Reference, type Sample, type Frame, breadth } from './index.js';
-import { HOUR, resolveTargets, type Window } from '../windows.js';
+import { HOUR, instrumentKey, resolveTargets, type Window } from '../windows.js';
 import { detect, SHADOW } from '../detection/index.js';
 
 const frame:Frame={duration:4,close:Date.parse('2026-12-22T15:00Z'),session:null,
@@ -91,4 +91,28 @@ it('does not claim a wave below 60%, including conflicting evidence',()=>{
   const other={...samples[0],observation:{...samples[0].observation,signedPct:4}};
   const r=breadth(cohort,frame,[other,...samples]);
   expect(r.excluded[0].reason).toBe('conflicting_windows');
+});
+
+it('rejects multiple contracts that all draw from the same CoinGecko price series',()=>{
+  const market='spot';
+  const members:Reference[]=Array.from({length:10},(_,i)=>{
+    const m=ref(i);
+    const instrument={...m.target.instrument,market:'spot' as const,provider:'coingecko' as const,venue:'coingecko',
+      instrumentId:'same-coin',network:'network-'+i,contract:'contract-'+i};
+    return {...m,market,representation:'native',target:{...m.target,instrument,
+      key:[m.target.cohort,instrument.assetId,instrumentKey(instrument),instrument.baseUnit].join('|')}};
+  });
+  const cohort:Cohort={...basis,id:'crypto-usd',market,representation:'native',members,version:'v1'};
+  expect(breadth(cohort,frame,members.map(m=>reading(m,5)))).toMatchObject({expected:10,usable:0,group:null});
+});
+
+it('requires an authentic detector identifier, complete citations and a supported decision',()=>{
+  const {cohort,samples}=fixture();
+  for(const change of [{references:[]},{references:Array(48).fill('reused')},{id:'other'},{reason:'unsupported'}]) {
+    const changed=samples.map(s=>({...s,observation:{...s.observation,...change}})) as Sample[];
+    expect(breadth(cohort,frame,changed)).toMatchObject({usable:0,group:null});
+  }
+  const limited=samples.map(s=>({...s,observation:{...s.observation,reason:'insufficient_history' as const,
+    quality:'insufficient' as const,metrics:null}}));
+  expect(breadth(cohort,frame,limited)).toMatchObject({usable:10,group:{direction:'up'}});
 });

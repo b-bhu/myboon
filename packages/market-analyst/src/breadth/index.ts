@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import Decimal from 'decimal.js';
-import { INPUT_VERSION, type Observation, type Policy, SHADOW, REPLAY } from '../detection/index.js';
+import { detectionId, INPUT_VERSION, type Observation, type Policy, SHADOW, REPLAY } from '../detection/index.js';
 import { HOUR, instrumentKey, type Target } from '../windows.js';
 import { time } from '../../../entity-manager/src/market-evidence/anchors.js';
 import { verified } from '../../../entity-manager/src/market-evidence/providers.js';
@@ -51,7 +51,11 @@ function matches(o:Observation, member:Reference, f:Frame) {
     o.index===(f.session===null ? 0 : (f.close-f.session)/HOUR-1) &&
     typeof o.signedPct==='number' && Number.isFinite(o.signedPct) && o.signedPct>-100 &&
     o.direction===(o.signedPct===0?'flat':o.signedPct>0?'up':'down') &&
-    !['invalid_window','unsupported_calendar','ambiguous_input'].includes(o.reason);
+    o.id===detectionId(o.policy,o.windowId) &&
+    Array.isArray(o.references) && o.references.length===12*f.duration &&
+    o.references.every(x=>typeof x==='string' && x.trim()) &&
+    new Set(o.references.map(x=>x.trim())).size===o.references.length &&
+    ['qualified','below_move','below_turnover','insufficient_history','daily_repeat'].includes(o.reason);
 }
 
 export function breadth(cohort:Cohort, frame:Frame, samples:readonly Sample[]) {
@@ -61,7 +65,12 @@ export function breadth(cohort:Cohort, frame:Frame, samples:readonly Sample[]) {
     throw Error('Invalid breadth snapshot');
   const refs=new Map<string,Map<string,Reference>>();
   const used=new Map<string,Set<string>>();
-  const claims=(m:Reference)=>[id(m.target.instrument.assetId),instrumentKey(m.target.instrument)];
+  const claims=(m:Reference)=> {
+    const instrument=m.target.instrument;
+    // Contract metadata can describe two tokens backed by one price series.
+    // A repeated feed cannot stand in for independent market participation.
+    return [id(instrument.assetId),instrumentKey(instrument),[instrument.provider,instrument.instrumentId].join('|')];
+  };
   for (const m of cohort.members) {
     if (!time(m.verifiedAt) || m.verifiedAt>frame.asOf || (m.retiredAt!=null && m.retiredAt<=frame.asOf)) continue;
     const uid=id(m.underlyingId);
