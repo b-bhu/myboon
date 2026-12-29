@@ -1,0 +1,109 @@
+import type { PolymarketInspectionTarget as Target } from '../polymarket.navigation';
+import { questionDetail, type BinaryDetail } from './details';
+import { matchDetails } from './family';
+import { label, resolveSelection, sortMoneylines, type EventFamily, type Market, type Match } from './model';
+import { matchedSides, searchLabels, searchTerms } from './searchTerms';
+import { isFastRound } from './rounds';
+
+export type FixtureRequest = { slug?: string; id?: string; target?: Target };
+export type FixtureLine = {
+  id: string; group: string; category: string; label: string; detail: BinaryDetail; market: Market; event: Match;
+};
+export type FixtureData = { family: EventFamily; lines: FixtureLine[]; selected?: FixtureLine };
+
+export function sameContract(a: Target, b: Target) {
+  return a.rootEventId === b.rootEventId && a.eventId === b.eventId && a.marketId === b.marketId &&
+    a.side === b.side && a.version === b.version && a.assetId === b.assetId &&
+    a.conditionId.toLowerCase() === b.conditionId.toLowerCase() && !a.roundSlug && !b.roundSlug;
+}
+
+function section(m: Market, base: string) {
+  const type = m.sports.sportsMarketType || '';
+  const half = /half/.test(type);
+  const player = /player|goalscorer/.test(type);
+  const category = half ? 'Halves' : player ? 'Players' : 'Full match';
+  const name = /team_totals/.test(type) ? 'Team totals'
+    : /goalscorer/.test(type) ? 'Goalscorers'
+    : /player_goals_plus_assists/.test(type) ? 'Goals and assists'
+    : /player_goals/.test(type) ? 'Player goals'
+    : /corner|both_teams_to_score|moneyline|totals|spreads|halftime_result|first_to_score|exact_score|player/.test(type)
+      ? base : 'Other';
+  const group = (type.includes('first_half') ? 'First half ' : type.includes('second_half') ? 'Second half ' : '') + name;
+  return { group, category };
+}
+
+export function matchLine(data: FixtureData, target: Target) {
+  const resolved = resolveSelection(data.family, target.marketId, target.side);
+  if (!resolved || !sameContract(resolved, target)) return null;
+  const line = data.lines.find(item => item.id === target.marketId);
+  return line?.detail.outcomes.some(o => o.target && sameContract(o.target, target)) ? line : null;
+}
+
+export async function readFixture(request: FixtureRequest, signal?: AbortSignal, sdk?: Parameters<typeof matchDetails>[1]) {
+  const { target, slug } = request;
+  const id = target?.eventId ?? request.id;
+  if (!id && !slug) return null;
+  const family = await matchDetails(id ? { id } : { slug: slug! }, sdk, signal);
+  const { root, children, groups, requestedEventId } = family;
+  const events = [root, ...children];
+  const source = events.find(e => e.id === requestedEventId);
+  if (!source || (id && id !== source.id) || isFastRound(root) || (slug && (target
+    ? ![root.slug, source.slug, source.markets.find(m => m.id === target.marketId)?.slug].includes(slug)
+    : source.slug !== slug))) return null;
+  const owners = new Map<Market, Match>();
+  for (const event of events) for (const m of event.markets) owners.set(m, event);
+  const lines: FixtureLine[] = [];
+  for (const [base, markets] of groups) {
+    if (base === 'Winner') sortMoneylines(markets, root.title || '');
+    for (const market of markets) {
+      const event = owners.get(market)!;
+      const detail = questionDetail(market, event, root, target?.marketId === market.id ? target.side : undefined);
+      if (!detail || !market.id) continue;
+      // Sports endDate frequently means kickoff. Closure and acceptingOrders
+      // are authoritative for in-play books, separately for every contract.
+      detail.deadline = null;
+      detail.active &&= !event.state.restricted && !root.state.restricted &&
+        !(root.version && market.version !== root.version);
+      const labels = searchLabels(market);
+      const name = label(market);
+      for (const o of detail.outcomes) {
+        const text = labels[o.side === 'yes' ? 0 : 1];
+        if (!text) continue;
+        o.label = /^(yes|no)$/i.test(text) && market.groupItemTitle ? name + ' ' + text
+          : /^(over|under)$/i.test(text) && market.sports.line != null ? text + ' ' + market.sports.line : text;
+      }
+      lines.push({ id: market.id, ...section(market, base), label: name, detail, market, event });
+    }
+  }
+  const rank = (line: FixtureLine) => Number(!line.detail.active || line.detail.closed || line.detail.resolved) * 2 +
+    Number(line.group !== 'Winner');
+  lines.sort((a, b) => rank(a) - rank(b));
+  const data: FixtureData = { family, lines };
+  const selected = target ? matchLine(data, target) : source === root ? lines[0] : lines.find(l => l.event === source);
+  if (!selected && (target || source !== root)) return null;
+  data.selected = selected ?? undefined;
+  return data;
+}
+
+export function filterFixture(data: FixtureData, query: string, category: string) {
+  const input = searchTerms(query);
+  const entity = input.words.filter(w => !['yes', 'no', 'winner', 'halftime'].includes(w));
+  const namedWinner = (input.direction === 'yes' || input.direction === 'no') && entity.length &&
+    data.lines.some(line => line.group === 'Winner' && entity.join(' ') === searchTerms(line.label).words.join(' '));
+  const score = query.match(/\b(\d+)\s*[:-]\s*(\d+)\b/);
+  return data.lines.filter(line => {
+    if (category !== 'All' && line.category !== category) return false;
+    if (namedWinner && line.group !== 'Winner') return false;
+    if ((input.direction === 'yes' || input.direction === 'no') && entity.length) {
+      const own = searchTerms(line.label + ' ' + (line.group === 'Winner' ? '' : line.detail.question)).words;
+      if (!entity.every(w => own.includes(w))) return false;
+    }
+    if (score) {
+      if (line.group !== 'Exact score') return false;
+      const actual = (line.label + ' ' + line.detail.question).match(/\b(\d+)\s*[:-]\s*(\d+)\b/);
+      if (!actual || score[1] !== actual[1] || score[2] !== actual[2]) return false;
+      return matchedSides(searchTerms(query.replace(score[0], '')), data.family.root, line.event, line.market).length;
+    }
+    return matchedSides(input, data.family.root, line.event, line.market).length;
+  });
+}

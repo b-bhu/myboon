@@ -52,7 +52,7 @@ export async function inspectPreview(
       ? Object.values(lines[0].outcomes).map(o => o.label) : lines.map(label);
     if (names.some(name => !name)) return null;
     return {
-      eventTitle: event.title, marketTitle: 'Match result', outcome: names.join(' / '),
+      fixture: true, eventTitle: event.title, marketTitle: 'Match result', outcome: names.join(' / '),
       status: closed ? 'Closed' : available && lines.every(open) ? 'Open' : 'Trading unavailable',
     };
   }

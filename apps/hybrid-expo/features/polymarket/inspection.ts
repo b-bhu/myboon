@@ -13,6 +13,7 @@ export type InspectedMarket = {
   status: 'Open' | 'Closed' | 'Ended' | 'Upcoming' | 'Trading unavailable';
   round?: { start: number; end: number };
   binary?: BinaryDetail;
+  fixture?: boolean;
 };
 
 /** Inspect just the linked event and its parent, never the latest round or a sibling line. */
@@ -56,6 +57,7 @@ export async function inspectMarket(
   if (grouped && !binary) return null;
   return {
     ...(binary && { binary }),
+    ...(market.sports.sportsMarketType && !fast && { fixture: true }),
     eventTitle: event.title || root.title || event.slug || 'Polymarket',
     marketTitle: market.question || label(market),
     outcome,

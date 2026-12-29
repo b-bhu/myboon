@@ -36,7 +36,7 @@ export function binaryDetail(m: Market, event: Match | null, linked?: Side) {
   return questionDetail(m, event, event, linked);
 }
 
-function questionDetail(m: Market, event: Match | null, root: Match | null, linked?: Side) {
+export function questionDetail(m: Market, event: Match | null, root: Match | null, linked?: Side) {
   const question = m.question?.trim();
   if (!question || (event?.version && m.version && event.version !== m.version)) return null;
   const order = orderedSides(m);
