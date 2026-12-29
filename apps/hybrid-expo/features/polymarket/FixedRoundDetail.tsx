@@ -101,7 +101,7 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
   const [asset, setAsset] = useState(selected);
   const [rules, setRules] = useState(false);
   const [bookAttempt, refreshBook] = useState(0);
-  const [draft, setDraft] = useState<{ id: string; session: number; target: number | null; price: number | null }>();
+  const [draft, setDraft] = useState<{ id: string; target: number | null; price: number | null }>();
   const trigger = useRef<View>(null);
   const { now, active, session } = useRoundClock(initial.row);
   const { start, end, link } = initial.row;
@@ -131,8 +131,13 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
   const points = chart.value ?? [];
   const current = quote.current;
   const ticks = current && current.t > (points.at(-1)?.t ?? 0) ? [...points, current] : points;
-  const approved = draft && draft.session === session && draft.target === round.target && draft.id === asset &&
-    available && quote.book;
+  // A return must re-establish each source in the new foreground session.
+  // A changed target, closed book or expired window can never be resumed.
+  const awaiting = !stream.closed.length && (!active || reference.loading || spot.loading ||
+    (round.restricted && access.loading) || evidence.read === 'loading' ||
+    stream.status === 'idle' || stream.status === 'connecting');
+  const retain = draft && phase === 'during' && draft.target === round.target && draft.id === asset &&
+    (available || awaiting);
   const close = () => {
     setDraft(undefined);
     requestAnimationFrame(() => {
@@ -142,8 +147,8 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
     });
   };
   useEffect(() => {
-    if (draft && !approved) close();
-  }, [approved, draft]);
+    if (draft && !retain) close();
+  }, [retain, draft]);
   const state = roundState(round.row, now);
   const stale = reference.failed || (phase === 'during' && (!quote.verified || !quote.current));
   const live = state === 'Live' && !stale && !!quote.book;
@@ -265,14 +270,14 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
       onPress={() => {
         const { price, resting } = quoteFor(asset, Math.max(now, Date.now()));
         if (!evidence.allow(Date.now()) || (price == null && !resting)) return;
-        setDraft({ id: asset, session, target: round.target, price });
+        setDraft({ id: asset, target: round.target, price });
       }}>
       <Text style={[s.label, available && s.dark]}>
         {quote.resting ? 'Limit buy ' + side : quote.price == null ? 'Entry paused' : 'Buy ' + side + '   ' + percent(quote.price) + '¢'}
       </Text>
     </Pressable>}
-    {!!approved && draft && round.version && <AccessDraftSheet close={close} request={{
-      inspection: { book: approved }, rules: round.evidence, question: round.question, cutoff: end,
+    {retain && draft && round.version && <AccessDraftSheet close={close} request={{
+      inspection: { book: available ? quote.book : null }, rules: round.evidence, question: round.question, cutoff: end,
       side: side === 'Up' ? 'yes' : 'no', label: side, price: draft.price,
       target: {
         rootEventId: round.row.id, eventId: round.row.id, marketId: round.marketId, version: round.version,

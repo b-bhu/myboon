@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { inertDraft } from '../marketBuy.fixture';
+import { inertDraft, setupDraft } from '../marketBuy.fixture';
 import test, { type TestContext } from 'node:test';
 import { createPublicClient, type SecureClient } from '@polymarket/client';
 import React from 'react';
@@ -156,7 +156,7 @@ test('spot history reads only the selected window and never moves an after-end t
   ]);
 });
 
-async function mount(t: TestContext, now: number, restricted = false) {
+async function mount(t: TestContext, now: number, restricted = false, enabled = false) {
   const f = navigationFixture();
   const original = fixedRound(await read(raw({}, { restricted })))!;
   const next = fixedRound(await read(nextEvent))!;
@@ -200,6 +200,8 @@ async function mount(t: TestContext, now: number, restricted = false) {
       ] };
     },
   } as unknown as SecureClient;
+  const setup = enabled ? setupDraft(f, 'Sheet', original.evidence, clock) : undefined;
+  const draft = setup?.api ?? inertDraft(f, 'Sheet', clock);
   const screen = f.load('FixedRoundDetail.tsx', {
     './MarketRules': {
       useRuleEvidence: () => ({
@@ -239,19 +241,20 @@ async function mount(t: TestContext, now: number, restricted = false) {
     },
     './usePolymarketMarketStream': { usePolymarketMarketStream: (ids: string[]) => {
       assert.equal(ids.join(), '302,301');
-      return stream();
+      return f.screenFocused ? stream() : emptyMarketState();
     } },
     './components/OddsHistory': mountedOdds(f, async () => [
       { timeMs: start - 1, value: .7 }, { timeMs: start, value: .45 }, { timeMs: end, value: .6 },
     ], clock).component,
     '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({
-      client: wallet, tradingAddress: owner, enable: forbidden, connect: forbidden,
+      client: wallet, tradingAddress: setup ? setup.state.wallet : owner, enable: forbidden, connect: forbidden,
     }) },
     './components/CycleChart': { CycleChart: 'Underlying' },
-    './AccessDraftSheet': inertDraft(f, 'Sheet', clock),
+    './AccessDraftSheet': draft,
     './components/OrderbookView': { OrderbookView: 'Book' },
   }, clock);
   const { PolymarketInspectionScreen } = f.load('PolymarketInspectionScreen.tsx', {
+    './AccessDraftSheet': draft,
     './FixedRoundDetail': screen, './inspection': inspection, './polymarket.navigation': navigation,
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
     './navigationSession': { isPolymarketPreviewEnabled: () => true },
@@ -262,7 +265,8 @@ async function mount(t: TestContext, now: number, restricted = false) {
   const routes: unknown[] = [];
   f.router.push = value => { routes.push(JSON.parse(JSON.stringify(value))); };
   let tree!: ReactTestRenderer;
-  await act(async () => { tree = create(React.createElement(PolymarketInspectionScreen, { params: target })); });
+  const element = () => React.createElement(PolymarketInspectionScreen, { params: target });
+  await act(async () => { tree = create(element()); });
   t.after(async () => {
     await act(async () => tree.unmount());
     assert.equal(state.actions, 0);
@@ -275,11 +279,73 @@ async function mount(t: TestContext, now: number, restricted = false) {
     for (const [id, timer] of [...timers]) if (timer.at <= now && timers.delete(id)) timer.run();
   });
   return {
-    state, tree, routes, text, press, advance, next,
+    state, tree, routes, text, press, advance, next, setup: setup?.state,
+    update: (focused = true) => act(async () => {
+      if (setup?.state.wallet && !f.wallet) f.wallet = '0x' + '1'.repeat(40);
+      f.screenFocused = focused;
+      tree.update(element());
+    }),
     app: (status: string) => act(async () => appChange(status)),
     sheets: () => tree.root.findAllByType('Sheet' as never),
   };
 }
+
+test('signed-in provisioning and credited Wallet return keep only the exact live Down window', async t => {
+  const h = await mount(t, start, false, true);
+  const state = h.setup!;
+  state.user = 'email';
+  await h.update();
+  await h.press('Buy Down 46¢');
+  const ticket = () => h.sheets()[0].props;
+  await act(async () => ticket().onAmountChange('3'));
+  assert.equal(ticket().access.label, 'Connect wallet');
+  await act(async () => ticket().access.onPress());
+  await h.update();
+  assert.equal(ticket().access.label, 'Enable trading');
+  await act(async () => ticket().access.onPress());
+  await h.update();
+  assert.equal(state.setup, 1);
+  assert.match(h.text(), /Down   6 shares/);
+  assert.equal(ticket().access.label, 'Add funds');
+  await act(async () => ticket().access.onPress());
+  await h.update(false);
+  assert.equal(ticket().visible, false);
+  assert.equal(ticket().selectedDepth.book, null);
+  const reads = state.reads;
+  let ready!: () => void;
+  h.state.delay = new Promise<void>(resolve => { ready = resolve; });
+  state.funds = 4;
+  await h.update();
+  assert.equal(ticket().access.confirm, undefined);
+  assert.equal(ticket().selectedDepth.book, null);
+  await act(async () => ready());
+  assert.ok(state.reads > reads);
+  assert.equal(ticket().amount, '3');
+  assert.equal(ticket().buy.target.assetId, '301');
+  assert.equal(ticket().buy.target.roundSlug, target.roundSlug);
+  assert.equal(ticket().buy.target.side, 'yes', 'Down is first on this market');
+  assert.equal(typeof ticket().access.confirm, 'function');
+  state.wallet = '0x' + '2'.repeat(40);
+  await h.update();
+  assert.equal(h.sheets().length, 0);
+  assert.doesNotMatch(h.text(), /Down   6 shares/);
+});
+
+test('Wallet return after rollover cannot revive the previous round', async t => {
+  const h = await mount(t, start, false, true);
+  Object.assign(h.setup!, { user: 'owner', wallet: owner });
+  await h.update();
+  await h.press('Buy Down 46¢');
+  const ticket = () => h.sheets()[0].props;
+  await act(async () => ticket().onAmountChange('3'));
+  assert.equal(ticket().access.label, 'Add funds');
+  await act(async () => ticket().access.onPress());
+  await h.update(false);
+  await h.advance(end);
+  h.setup!.funds = 5;
+  await h.update();
+  assert.equal(h.sheets().length, 0);
+});
 
 test('a deliberate exact price tap alone opens an inert sheet and no setup, sign, submit or credit is possible', async t => {
   const h = await mount(t, start - 1);
