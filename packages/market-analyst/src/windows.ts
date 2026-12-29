@@ -1,3 +1,4 @@
+import Decimal from 'decimal.js';
 import { HOUR, MINUTE, positive, time, type Instrument, type Point } from '../../entity-manager/src/market-evidence/anchors.js';
 import { exactMapping, instrumentKey, type Range } from '../../entity-manager/src/market-evidence/providers.js';
 
@@ -93,7 +94,7 @@ export function collect(target: Target, slots: Slot[], points: Point[], now: num
         bars.push(p);
       }
       if (bars.length !== duration * 12) continue;
-      const turnover = bars.reduce((sum,p)=>sum+p.candle!.volume!,0);
+      const turnover = bars.reduce((sum,p)=>sum.plus(p.candle!.volume!),new Decimal(0)).toNumber();
       if (!Number.isFinite(turnover)) continue;
       windows.push({ ...slot, start, duration, id: [target.key, duration, slot.close].join('|'),
         price: bars.at(-1)!.price, open: bars[0].candle!.open!, turnover, unit: target.instrument.baseUnit,

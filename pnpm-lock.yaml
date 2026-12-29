@@ -547,6 +547,9 @@ importers:
       '@myboon/entity-manager':
         specifier: workspace:*
         version: link:../entity-manager
+      decimal.js:
+        specifier: ^10.6.0
+        version: 10.6.0
       pg:
         specifier: 8.16.3
         version: 8.16.3
