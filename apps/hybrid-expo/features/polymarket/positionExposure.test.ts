@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { createPublicClient, PositionFilterType, PositionStatus, type Activity, type Position } from '@polymarket/client';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -12,6 +12,7 @@ import * as quotes from './orderbookQuote';
 import * as nav from './polymarket.navigation';
 import * as projection from './position/exposure';
 import * as links from './position/positionLink';
+import { isPolymarketTradeEvent } from './usePolymarketUserStream';
 import type { OpenOrder } from './polymarket.api';
 
 const owner = '0x' + 'a'.repeat(40);
@@ -27,10 +28,19 @@ function market(id: string, negRisk = false) {
     conditionId: cid(id), outcomes: labels, positionIds: [id + '1', id + '2'], clobTokenIds: ['91', '92'],
   };
 }
-function sdk(exclusive = false) {
+type Example = 'plain' | 'fast' | 'sports' | 'restricted';
+function sdk(exclusive = false, example: Example = 'plain') {
   const markets = [market('1', exclusive), market('2', exclusive)];
+  if (example === 'sports') Object.assign(markets[0], { sportsMarketType: 'moneyline' });
+  if (example === 'fast') {
+    markets.pop();
+    markets[0].outcomes = ['Up', 'Down'];
+  }
   const event = { id: '90', title: 'Election', description: 'Only one candidate can win.', slug: 'election',
-    active: true, closed: false, negRisk: exclusive, markets };
+    active: true, closed: false, negRisk: exclusive, markets, restricted: example === 'restricted',
+    ...(example === 'fast' ? { slug: 'btc-updown-5m-123', startTime: new Date(Date.now() - 5_000).toISOString(),
+      endDate: new Date(Date.now() + 295_000).toISOString() } : {}),
+  };
   return createPublicClient({ fetch: async input => {
     const path = new URL(input instanceof Request ? input.url : input).pathname;
     if (path === '/events/90') return Response.json(event);
@@ -128,9 +138,10 @@ test('a verified winner slate accounts for complementary No shares and excludes 
   assert.equal(projection.exposure(selected, owner, [lifetime, another, yes], [], [...fills, ...earlier], true), null);
 });
 
-async function setup() {
+async function setup(example: Example = 'plain') {
   const state = {
-    holdings: [yes, no, another], closed: [] as Position[], fills, more: false, bids: [{ price: .55, size: 4 }],
+    holdings: example === 'fast' ? [position('12', 6, { outcome: 'Down' })] : [yes, no, another],
+    closed: [] as Position[], fills, more: false, bids: [{ price: .55, size: 4 }], orders,
     fail: false, pending: null as Promise<void> | null,
   };
   const secure = {
@@ -151,12 +162,13 @@ async function setup() {
   const reads = f.load('position/readExposure.ts', {
     '@polymarket/client': { PositionStatus, PositionFilterType },
     '../accountOverview': overview,
-    '../catalog/client': { client: sdk(), protocolVersions: () => ['v1', 'v2'] },
+    '../catalog/client': { client: sdk(false, example), protocolVersions: () => ['v1', 'v2'] },
+    '../catalog/rounds': await import('./catalog/rounds'),
     '../catalog/model': model, '../orderbookQuote': quotes, './exposure': projection,
     '../catalog/reads': { fetchOrderbook: async (assetId: string) => ({
       assetId, conditionId: cid('1'), bids: state.bids, asks: [{ price: .6, size: 12 }],
     }) },
-    '../polymarket.api': { fetchOpenOrders: async () => orders },
+    '../polymarket.api': { fetchOpenOrders: async () => state.orders },
   });
   const read = () => reads.readExposure(secure, owner, target, new AbortController().signal);
   return { state, secure, read, reads, f };
@@ -189,13 +201,14 @@ test('missing liquidity, incomplete history, settlement and a sold position keep
   assert.equal(await h.read(), null);
 });
 
-test('mounted position refresh keeps stale context, restores exact navigation and clears data on owner change', async t => {
-  const { state, secure, f, reads } = await setup();
+async function mount(t: TestContext, example: Example = 'plain') {
+  const { state, secure, f, reads } = await setup(example);
   const routes: unknown[] = [];
   const drafts: { target: nav.PolymarketInspectionTarget; price: number }[] = [];
   f.router.push = href => { routes.push(href); };
   let wallet = owner;
   let refresh!: () => Promise<void>;
+  let emit!: (event: unknown) => void;
   const { PositionOverview } = f.load('position/PositionOverview.tsx', {
     '../AccessDraftSheet': { useAccessDraft: () => (draft: typeof drafts[number]) => drafts.push(draft) },
     '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({ client: secure, tradingAddress: wallet }) },
@@ -204,7 +217,9 @@ test('mounted position refresh keeps stale context, restores exact navigation an
       React.useEffect(() => { void load(); }, [load]);
     } },
     '../useDetailBack': { useDetailBack: () => f.router.back },
-    '../usePolymarketUserStream': { usePolymarketUserStream() {} },
+    '../usePolymarketUserStream': {
+      isPolymarketTradeEvent, usePolymarketUserStream(_: unknown, receive: typeof emit) { emit = receive; },
+    },
     '../polymarket.navigation': nav, './positionLink': links, './readExposure': reads, './exposure': projection,
   });
   const render = () => React.createElement(PositionOverview, { target, key: wallet });
@@ -213,6 +228,57 @@ test('mounted position refresh keeps stale context, restores exact navigation an
   t.after(async () => { await act(() => tree.unmount()); });
   const visible = () => tree.root.findAllByType('Text' as never).map(node => node.props.children).flat().join('|');
   const press = (label: string) => tree.root.findByProps({ accessibilityLabel: label }).props.onPress();
+  return {
+    state, visible, routes, drafts, press, tree,
+    emit: (event: unknown) => act(async () => emit(event)), refresh: () => refresh(),
+    change: () => act(async () => { wallet = other; tree.update(render()); }),
+  };
+}
+
+for (const example of ['fast', 'sports', 'restricted'] as const) {
+  test(example + ' position stays inspection-only even with a live ask and no official round reference', async t => {
+    const h = await mount(t, example);
+    assert.match(h.visible(), /View only/);
+    assert.doesNotMatch(h.visible(), /Add to pick/);
+    await act(() => h.press('View market'));
+    assert.deepEqual(h.routes, [nav.getPolymarketInspectionHref({
+      rootEventId: '90', eventId: '90', marketId: '1', conditionId: cid('1'), assetId: '12', side: 'no', version: 'v2',
+      ...(example === 'fast' ? { roundSlug: 'btc-updown-5m-123' } : {}),
+    })]);
+    assert.deepEqual(h.drafts, []);
+  });
+}
+
+test('order changes invalidate free shares and bids immediately, including MATCHED without trade', async t => {
+  const h = await mount(t);
+  const add = h.tree.root.findByProps({ accessibilityLabel: 'Add to pick' }).props.onPress;
+  assert.match(h.visible(), /Free shares\|4\|Locked for sale\|2/);
+  let delayed!: () => void;
+  h.state.pending = new Promise(resolve => { delayed = resolve; });
+  await h.emit({ type: 'order', payload: { orderEventType: 'PLACEMENT' } });
+  assert.match(h.visible(), /Free shares\|Unavailable\|Locked for sale\|Unavailable/);
+  assert.doesNotMatch(h.visible(), /Free shares at current bids|Add to pick/);
+  await act(() => add());
+  assert.deepEqual(h.drafts, []);
+  h.state.pending = null;
+  h.state.orders = [{ ...orders[0], original_size: '5.5' }];
+  await h.emit({ type: 'order', payload: { orderEventType: 'UPDATE' } });
+  assert.match(h.visible(), /Free shares\|2\|Locked for sale\|4/);
+  await act(async () => delayed());
+  assert.match(h.visible(), /Free shares\|2\|Locked for sale\|4/);
+  h.state.fail = true;
+  await h.emit({ type: 'order', payload: { status: 'MATCHED' } });
+  assert.match(h.visible(), /out of date/);
+  assert.match(h.visible(), /Free shares\|Unavailable\|Locked for sale\|Unavailable/);
+  assert.doesNotMatch(h.visible(), /Free shares at current bids|Add to pick/);
+  h.state.fail = false;
+  h.state.holdings = [yes];
+  await h.emit({ type: 'trade' });
+  assert.match(h.visible(), /No shares held on this side/);
+});
+
+test('mounted position refresh keeps stale context, restores exact navigation and clears data on owner change', async t => {
+  const { state, visible, tree, routes, drafts, refresh, change, press } = await mount(t);
   assert.match(visible(), /Marked value/);
   assert.match(visible(), /Free shares at current bids/);
   const add = tree.root.findByProps({ accessibilityLabel: 'Add to pick' }).props.onPress;
@@ -249,8 +315,7 @@ test('mounted position refresh keeps stale context, restores exact navigation an
   state.pending = new Promise(resolve => { finish = resolve; });
   let late!: Promise<void>;
   await act(async () => { late = refresh(); });
-  wallet = other;
-  await act(async () => tree.update(render()));
+  await change();
   await act(async () => { finish(); await late; });
   assert.match(visible(), /unavailable for this account/);
   assert.doesNotMatch(visible(), /Election|History for this side|Sold 4 shares/);

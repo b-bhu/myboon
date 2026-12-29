@@ -38,7 +38,7 @@ function Pick({ data, fresh, current }: { data: PositionSnapshot; fresh: boolean
   const state = position?.status === 'Open' ? positionStatus(selected, position.holding, Date.now()) : position?.status;
   const open = fresh && state === 'Open';
   const add = () => {
-    if (!openDraft || !current() || !open || position?.ask == null || Date.now() - position.at >= 30_000 ||
+    if (selected.readOnly || !openDraft || !current() || !open || position?.ask == null || Date.now() - position.at >= 30_000 ||
       positionStatus(selected, position.holding, Date.now()) !== 'Open') return;
     openDraft({
       target: selected.link, label: selected.label, question: selected.line.question || selected.event.title || selected.label,
@@ -63,8 +63,8 @@ function Pick({ data, fresh, current }: { data: PositionSnapshot; fresh: boolean
     </> : <>
       <Text style={s.value}>{fresh ? state : 'Last verified holding'}</Text>
       <Stat label="Shares held" value={String(position.shares)} />
-      <Stat label="Free shares" value={position.inventory ? String(position.inventory.free) : 'Unavailable'} />
-      <Stat label="Locked for sale" value={position.inventory ? String(position.inventory.locked) : 'Unavailable'} />
+      <Stat label="Free shares" value={fresh && position.inventory ? String(position.inventory.free) : 'Unavailable'} />
+      <Stat label="Locked for sale" value={fresh && position.inventory ? String(position.inventory.locked) : 'Unavailable'} />
       <Stat label="Average entry" value={money(position.holding.avgPrice)} />
       <Stat label="Remaining basis before fees" value={money(basis)} />
       <Stat label="Marked value" value={money(position.holding.currentValue)} />
@@ -78,7 +78,8 @@ function Pick({ data, fresh, current }: { data: PositionSnapshot; fresh: boolean
           : 'Estimated proceeds before sale fees. The mark is not a sell quote.'}</Text>
         <Stat label="Payout if correct" value={money(position.shares)} />
         <Stat label="Remaining basis at risk" value={money(basis)} />
-        {openDraft && position.ask != null ? <Pressable ref={trigger} accessibilityRole="button"
+        {selected.readOnly ? <Text style={s.note}>View only. Open the market to inspect this pick.</Text>
+          : openDraft && position.ask != null ? <Pressable ref={trigger} accessibilityRole="button"
           accessibilityLabel="Add to pick" style={s.link} onPress={add}>
           <Text style={s.action}>Add to pick</Text>
         </Pressable> : <Text style={s.note}>No verified offer to add shares. Refresh to check again.</Text>}
@@ -151,7 +152,11 @@ export function PositionOverview({ target }: { target: PositionLink | null }) {
   }, []));
   useFocusedAppStateInterval(load, 30_000, { resetKey: load, runImmediately: true });
   usePolymarketUserStream(client, event => {
-    if (isPolymarketTradeEvent(event)) void load();
+    // MATCHED can be delivered without a subsequent trade. Invalidate both
+    // inventory and bids before the replacement account reads start.
+    if (isPolymarketTradeEvent(event) || (event && typeof event === 'object' && 'type' in event && event.type === 'order')) {
+      void load();
+    }
   }, () => { if (controller.current && !controller.current.signal.aborted && status !== 'loading') return load(); });
   const allowed = !!target && !!client && !!tradingAddress &&
     client.account.wallet.toLowerCase() === tradingAddress.toLowerCase() &&

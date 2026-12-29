@@ -1,12 +1,22 @@
 import { PositionFilterType, PositionStatus, type SecureClient } from '@polymarket/client';
 import { sharesAvailable } from '../accountOverview';
 import { client, protocolVersions } from '../catalog/client';
-import { assetId, kickoff } from '../catalog/model';
+import { assetId, kickoff, type Match } from '../catalog/model';
+import { isFastRound } from '../catalog/rounds';
 import { fetchOrderbook } from '../catalog/reads';
 import { buildExecutableSellQuote, getBestAsk } from '../orderbookQuote';
 import { fetchOpenOrders } from '../polymarket.api';
 import { decimal, exposure, ordinaryTrade, owns, positionMarket, positionStatus } from './exposure';
 import type { PositionLink } from './positionLink';
+
+// Fast rounds require their own verified reference. Sports only supports
+// inspection here. A holding or even a current ask cannot bypass either gate.
+function inspectOnly(event: Match) {
+  return event.state.restricted === true || isFastRound(event) || !!event.sports.sport ||
+    !!event.sports.gameId || !!event.sports.sportsradarMatchId || !!event.sports.teams.length ||
+    event.category?.toLowerCase() === 'sports' || event.tags.some(tag => tag.slug === 'sports') ||
+    event.markets.some(line => !!line.sports.sportsMarketType || !!line.sports.gameId);
+}
 
 async function verifyMarket(target: PositionLink, signal: AbortSignal) {
   const page = await client.listMarkets({
@@ -23,7 +33,16 @@ async function verifyMarket(target: PositionLink, signal: AbortSignal) {
     market.outcomes[selected.side].label !== selected.label) return null;
   const directEnd = kickoff(market.state.endDate);
   const cutoff = Number.isFinite(directEnd) ? Math.min(selected.cutoff ?? directEnd, directEnd) : selected.cutoff;
-  return { ...selected, cutoff, direct: market };
+  const root = event.parentEventId ? await client.fetchEvent({ id: event.parentEventId }, { signal }) : event;
+  if (root.id !== selected.link.rootEventId || root.parentEventId) return null;
+  const readOnly = !!selected.link.roundSlug || inspectOnly(event) || inspectOnly(root) ||
+    !!market.sports.sportsMarketType || !root.state.active || root.state.closed !== false ||
+    root.state.ended === true || root.state.archived === true;
+  const deadline = kickoff(root.schedule.endDate);
+  return {
+    ...selected, readOnly, direct: market,
+    cutoff: Number.isFinite(deadline) ? Math.min(cutoff ?? deadline, deadline) : cutoff,
+  };
 }
 
 export async function readExposure(secure: SecureClient, owner: string, target: PositionLink, signal: AbortSignal) {
@@ -80,7 +99,7 @@ export async function readExposure(secure: SecureClient, owner: string, target: 
   const net = status === 'Open' && exposure(selected, owner, held.items, closed?.items ?? [],
     activity?.items ?? [], historyComplete && !partial);
   return { ...context, position: {
-    holding, shares, inventory, linked, status, net, ask: getBestAsk(verified), at,
+    holding, shares, inventory, linked, status, net, ask: selected.readOnly ? null : getBestAsk(verified), at,
     exit: quote?.executable ? quote.estimatedProceeds : null,
   } };
 }
