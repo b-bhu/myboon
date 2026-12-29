@@ -4,12 +4,18 @@
  * migration (including #683's atlas.entity_markets + entities.markets_checked_at) and the pass
  * runs on a pool connecting as entity_worker, so the #683 grants are proven on every statement.
  */
+import { join } from 'node:path';
+
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import pg from 'pg';
 
-import { createThrowawayDatabase, type ThrowawayDatabase } from '../../atlas-schema/src/index.js';
-import type { Llm } from './clients.js';
-import { loadMarketCandidates, runMarketsPass, writeMarkets, type MarketsPassSummary } from './markets-worker.js';
+import { applySqlFile, createThrowawayDatabase, MIGRATIONS_DIR, type ThrowawayDatabase } from '../../atlas-schema/src/index.js';
+import type { Jev, Llm } from './clients.js';
+import {
+  loadMarketCandidates, runMarketsPass, writeMarkets, type MarketsPassSummary,
+  readItemMarketHistory, readItemMarkets, runItemMarketsPass, type ItemMarketsDeps,
+} from './markets-worker.js';
+import { runOnce } from './worker.js';
 
 const ADMIN_URL = process.env.EM_TEST_ADMIN_URL?.trim() ?? '';
 const LIVE = async () => new Set(['BTC', 'ETH', 'SOL', 'XRP', 'xyz:CL', 'xyz:GOLD', 'xyz:BRENTOIL']);
@@ -205,5 +211,252 @@ describe.skipIf(ADMIN_URL === '')('#690 entity markets (local Postgres)', () => 
     const sum: MarketsPassSummary = await runMarketsPass({ pool: worker, llm: replyFor({}), limit: 10, list: failing, log: () => {} });
     expect(sum).toEqual({ checked: 0, linked: 0, none: 0, retry: 0 });
     expect((await admin.query<{ c: boolean }>('select markets_checked_at is null c from atlas.entities where id = $1', [id])).rows[0].c).toBe(true);
+  });
+});
+
+describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
+  const migration = '20261230020000_atlas_item_assets.sql';
+  let db: ThrowawayDatabase;
+  let admin: pg.Pool;
+  let worker: pg.Pool;
+  let entityId: string;
+  const [primary, a, b, c] = [1, 2, 3, 4].map(n => `00000000-0000-4000-8000-00000000000${n}`);
+  const hour = 3_600_000;
+  const anchor = Date.now() - 4 * hour;
+  const at = (hours: number, offset = 0) => new Date(anchor + hours * hour + offset).toISOString();
+  const clock = () => new Date(Date.now() + 1000);
+  const read = (cutoff: string | Date = clock()) => readItemMarkets(worker, entityId, cutoff);
+  const ids = async (cutoff?: string) => (await read(cutoff))?.secondary.map(row => row.assetId);
+  const run = (candidates: string[], jev: Jev, deps: Partial<ItemMarketsDeps> = {}) =>
+    runItemMarketsPass({ pool: worker, limit: 10, candidates: () => candidates, jev, clock, log: () => {}, ...deps });
+  const choose = (choice: string): Jev => async (_, __, choices) =>
+    ({ choice: choices.includes('keep') ? 'keep' : choice, probabilities: {} });
+
+  beforeAll(async () => {
+    db = await createThrowawayDatabase(ADMIN_URL, { before: migration });
+    admin = new pg.Pool({ connectionString: db.url, max: 2 });
+    worker = new pg.Pool({ connectionString: db.url, max: 2, options: '-c role=entity_worker' });
+    // Local stand-in only, before applying the real migration and its registry FK.
+    await admin.query(`
+      create table atlas.assets (id uuid primary key, name text, symbol text, type text);
+      alter table atlas.entities add column primary_asset_id uuid references atlas.assets(id)`);
+    await applySqlFile(db.url, join(MIGRATIONS_DIR, migration));
+    await admin.query(`insert into atlas.assets values ($1,'Issuer','ABC','equity'),
+      ($2,'ABC spot','ABC','spot'),($3,'ABC wrapped','xABC','spot'),($4,'ABC perp','ABC','perpetual')`,
+    [primary, a, b, c]);
+  });
+
+  afterAll(async () => {
+    await worker?.end();
+    await admin?.end();
+    await db?.drop();
+  });
+
+  beforeEach(async () => {
+    await admin.query('truncate atlas.entities,atlas.signals cascade');
+    entityId = (await admin.query(`insert into atlas.entities (slug,name,type,primary_asset_id,markets_checked_at)
+      values ('issuer','Issuer','organization',$1,now()) returning id`, [primary])).rows[0].id;
+  });
+
+  let seq = 0;
+  /** Real claim, story insert, origin and finish. Only the model reply is synthetic. */
+  async function story(eventAt: string | null, readerValue = true) {
+    const sid = `story-${++seq}`;
+    const handoff = {
+      schema_version: 1, analyst_version: 'analyst-567-v1', signal_id: sid, decision: 'keep', reason: 'kept',
+      signal: {
+        signal_id: sid, schema_version: 1, source: 'tokens_xyz', source_id: sid, type: 'news', priority: 0,
+        occurred_at: eventAt, fetched_at: eventAt ?? at(0), text: 'A licensing agreement', numbers: {},
+        link: `https://example.test/${sid}`, raw_ids: {}, unusual_score: null, excerpt: null, raw_hash: null, created_at: eventAt ?? at(0),
+      },
+      entity: { slug: 'issuer', type: 'organization', angle: 'new_story', note: 'n' },
+    };
+    await admin.query(`insert into atlas.signals(signal_id,schema_version,source,source_id,type,text,occurred_at)
+      values ($1,1,'tokens_xyz',$1,'news','test',$2)`, [sid, eventAt]);
+    await admin.query(`insert into atlas.decisions(schema_version,signal_id,analyst_version,decision,reason,targets,handoff,em_status)
+      values (1,$1,'a','keep','test','[]',$2,'pending')`, [sid, handoff]);
+    const result = await runOnce({
+      pool: worker, worker: 'test', limit: 1, approvals: [], log: () => {},
+      llm: async () => JSON.stringify({ decision: 'story', title: sid, summary: 'Issuer signed a license ' + sid,
+        readerValue, readerReason: 'fixture' }),
+    });
+    expect(result.story).toBe(1);
+    return (await admin.query('select id from atlas.entity_items where signal_id=$1', [sid])).rows[0].id as string;
+  }
+
+  it('keeps pins, primary and history, rotates ties and expires each category exactly without another write', async () => {
+    await admin.query(`insert into atlas.entity_markets(entity_id,symbol,rank,set_by,pinned)
+      values ($1,'XYZ',1,'manual',true)`, [entityId]);
+    await admin.query(`insert into atlas.entity_assets(entity_id,asset_key,rank,set_by,pinned,reason)
+      values ($1,'issuer',1,'manual',true,'reviewed')`, [entityId]);
+    const legacy = async () => (await admin.query(`select e.primary_asset_id,e.markets_checked_at,e.assets_revision,m.*,a.*
+      from atlas.entities e join atlas.entity_markets m on m.entity_id=e.id
+      join atlas.entity_assets a on a.entity_id=e.id where e.id=$1`, [entityId])).rows;
+    const before = await legacy();
+    const direct = await story(at(0));
+    expect(await run([primary, b, a], async state => {
+      const { candidate } = state as { candidate: { id: string } };
+      expect(candidate.id).not.toBe(primary);
+      return { choice: candidate.id === a ? 'technical' : 'commercial', probabilities: {} };
+    })).toMatchObject({ completed: 1, retry: 0 });
+    expect(await ids()).toEqual([a, b]);
+    const reaction = await story(at(-1));
+    const observed = {
+      itemId: reaction, revision: '1', assetId: c, reference: 'snapshot:4', observedAt: at(0), changePercent: 5,
+    };
+    expect(await run([c], choose('reaction'), { observations: async input => {
+      expect(input).toMatchObject({ itemId: reaction, revision: '1', candidateIds: [c], primaryAssetId: primary });
+      return [observed];
+    } })).toMatchObject({ completed: 1 });
+    expect(await read()).toMatchObject({ primaryAssetId: primary, secondary: [
+      { itemId: reaction, assetId: c, category: 'reaction', marketReference: 'snapshot:4' },
+      { itemId: direct, assetId: a, category: 'technical', marketReference: null },
+    ] });
+    expect(await ids(at(48, -1))).toEqual([c, a]);
+    expect(await ids(at(48))).toEqual([a, b]);
+    expect(await ids(at(72, -1))).toEqual([a, b]);
+    expect(await ids(at(72))).toEqual([b]);
+    expect(await ids(at(168, -1))).toEqual([b]);
+    expect(await ids(at(168))).toEqual([]);
+    expect(await ids(at(1))).toEqual([]); // event happened, recording not available yet
+    expect(await readItemMarketHistory(worker, entityId, direct, at(1))).toEqual([]);
+    expect(await readItemMarketHistory(worker, entityId, direct, at(168))).toMatchObject([
+      { assetId: a, category: 'technical' }, { assetId: b, category: 'commercial' },
+    ]);
+    expect(await ids()).toEqual([c, a]);
+    expect(await legacy()).toEqual(before);
+    expect((await admin.query('select * from atlas.item_asset_evidence')).rowCount).toBe(3);
+  });
+
+  it('missing primary leaves two slots, keeps displaced evidence and converges on concurrent deliveries', async () => {
+    await admin.query('update atlas.entities set primary_asset_id=null where id=$1', [entityId]);
+    await story(at(0));
+    let release!: () => void;
+    const bothWorkers = new Promise<void>(resolve => { release = resolve; });
+    let count = 0;
+    const jev: Jev = async () => {
+      if (++count === 2) release();
+      await bothWorkers;
+      return { choice: 'commercial', probabilities: {} };
+    };
+    const result = await Promise.all([run([c, a, b], jev), run([b, c, a], jev)]);
+    expect(result.map(r => r.completed).sort()).toEqual([0, 1]);
+    expect(result.map(r => r.skipped).sort()).toEqual([0, 1]);
+    expect(await run([c], choose('technical'))).toEqual({ completed: 0, retry: 0, skipped: 0 });
+    expect((await read())?.primaryAssetId).toBeNull();
+    expect(await ids()).toEqual([a, b]);
+    expect((await admin.query('select * from atlas.item_asset_evidence')).rowCount).toBe(3);
+    expect((await admin.query('select * from atlas.item_asset_runs')).rowCount).toBe(1);
+  });
+
+  it('keeps the newer independent evidence after a late contradiction of an older source, in either delivery order', async () => {
+    const newest = await story(at(2));
+    await run([a], choose('technical'));
+    const older = await story(at(0));
+    await run([a], choose('commercial'));
+    const other = await story(at(0));
+    await run([b], choose('commercial'));
+    const previous = (await admin.query("select to_char(clock_timestamp() at time zone 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') as cutoff")).rows[0].cutoff;
+    expect(await ids()).toEqual([a, b]);
+    const correction = await story(at(1));
+    const focused: string[] = [];
+    const result = await run([], async state => {
+      const { evidence } = state as { evidence: { itemId: string } };
+      focused.push(evidence.itemId);
+      return { choice: evidence.itemId === older ? 'invalidate' : 'keep', probabilities: {} };
+    });
+    expect(result.completed).toBe(1);
+    expect(focused).toEqual([older, other]); // never offer newer support as an invalidation target
+    expect((await read())?.secondary[0].itemId).toBe(newest);
+    expect(await ids(at(75))).toEqual([b]); // without contradiction, older commercial support would return
+    const history = await admin.query(`select x.item_id as correction,v.item_id as support,x.reason
+      from atlas.item_asset_invalidations x join atlas.item_asset_evidence v on v.id=x.evidence_id`);
+    expect(history.rows).toEqual([{ correction, support: older, reason: expect.stringContaining('Issuer signed') }]);
+    expect(await readItemMarketHistory(worker, entityId, older, previous)).toMatchObject([{ invalidations: [] }]);
+    expect(await readItemMarketHistory(worker, entityId, older, clock())).toMatchObject([
+      { assetId: a, invalidations: [{ itemId: correction, revision: '1' }] },
+    ]);
+    await admin.query("select atlas.review_story($1,1,'override',false,'withdraw correction')", [correction]);
+    expect(await ids(at(75))).toEqual([a, b]);
+  });
+
+  it('leaves evidence untouched on model/provider errors, bad answers, an unrelated story and a successful empty retry', async () => {
+    await story(at(0));
+    await run([a], choose('technical'));
+    const existing = await read();
+    const next = await story(at(1));
+    const logs: Record<string, unknown>[] = [];
+    const log = (event: Record<string, unknown>) => logs.push(event);
+    const fail = async (): Promise<never> => { throw new Error('provider-secret and source text'); };
+    for (const [diagnostic, attempt] of [
+      ['provider', () => run([b], choose('technical'), { log, observations: fail })],
+      ['model', () => run([b], fail, { log })],
+      ['invalid_choice', () => run([b], choose('reaction'), { log })],
+    ] as const) {
+      expect(await attempt()).toMatchObject({ retry: 1 });
+      expect(logs.at(-1)).toMatchObject({ itemId: next, diagnostic });
+      expect(await read()).toEqual(existing);
+      expect((await admin.query('select status,diagnostic from atlas.item_asset_runs where item_id=$1', [next])).rows)
+        .toEqual([{ status: 'retry', diagnostic }]);
+    }
+    expect(JSON.stringify(logs)).not.toContain('provider-secret');
+    expect(await run([b], choose('none'))).toEqual({ completed: 1, retry: 0, skipped: 0 });
+    expect((await admin.query('select status,diagnostic from atlas.item_asset_runs where item_id=$1', [next])).rows)
+      .toEqual([{ status: 'completed', diagnostic: null }]);
+    expect(await read()).toEqual(existing);
+    expect(await ids(at(72))).toEqual([]);
+    await story(at(-200));
+    await run([c], choose('commercial'));
+    expect(await read()).toEqual(existing);
+    expect((await admin.query('select * from atlas.item_asset_evidence')).rowCount).toBe(1);
+  });
+
+  it('rechecks visibility while Jev is running and again at display, including merged, withdrawn and moved sources', async () => {
+    const original = await story(at(0));
+    await run([a], choose('technical'));
+    const pending = await story(at(1));
+    const result = await run([b], async (_, __, choices) => {
+      if (choices.includes('keep')) return { choice: 'keep', probabilities: {} };
+      await admin.query("select atlas.review_story($1,1,'override',false,'hidden')", [pending]);
+      return { choice: 'technical', probabilities: {} };
+    });
+    expect(result.skipped).toBe(1);
+    expect(await ids()).toEqual([a]);
+    await admin.query("update atlas.entity_items set status='merged',merged_into_id=$1 where id=$2", [pending, original]);
+    expect(await ids()).toEqual([]);
+    const moved = await story(at(2));
+    await run([b], choose('commercial'));
+    const other = (await admin.query(`insert into atlas.entities(slug,name,type)
+      values ('target','Target','organization') returning id`)).rows[0].id;
+    await admin.query('update atlas.entity_items set main_entity_id=$1 where id=$2', [other, moved]);
+    await admin.query("select atlas.review_story($1,2,'override',true,'moved')", [moved]);
+    expect(await ids()).toEqual([]);
+    expect((await readItemMarkets(worker, other, clock()))?.secondary).toEqual([]);
+    expect(await readItemMarketHistory(worker, other, moved, clock())).toEqual([]);
+    expect(await readItemMarketHistory(worker, entityId, moved, clock())).toMatchObject([
+      { entityId, itemId: moved, assetId: b, revision: '1', signalId: expect.stringMatching(/^story-/) },
+    ]);
+  });
+
+  it('excludes hidden, replayed, duplicate and parked sources and keeps evidence out of public grants', async () => {
+    await story(at(0), false);
+    await story(null); // V4 publishes with ingestion time. V5 cannot date the evidence.
+    const historical = await story(at(0));
+    await admin.query("update atlas.entity_items set created_at=now()-interval '2 days' where id=$1", [historical]);
+    const parked = await story(at(0));
+    await admin.query(`update atlas.decisions set em_status='parked'
+      where signal_id=(select signal_id from atlas.entity_items where id=$1)`, [parked]);
+    const duplicate = await story(at(0));
+    await admin.query(`update atlas.decisions set em_status='duplicate',em_duplicate_of=$2
+      where signal_id=(select signal_id from atlas.entity_items where id=$1)`, [duplicate, parked]);
+    expect(await run([a], choose('commercial'))).toEqual({ completed: 0, retry: 0, skipped: 0 });
+    expect(await ids()).toEqual([]);
+    const grants = await admin.query(`select role,has_table_privilege(role,'atlas.item_asset_evidence','select') as raw,
+      has_function_privilege(role,'atlas.item_asset_context(uuid,timestamptz,uuid[])','execute') as reader
+      from unnest(array['anon','authenticated','service_role','atlas_analyst','entity_worker']) as role`);
+    for (const row of grants.rows) {
+      expect(row.raw).toBe(false);
+      expect(row.reader).toBe(row.role === 'entity_worker');
+    }
   });
 });

@@ -7,10 +7,14 @@
  */
 import type pg from 'pg';
 
-import type { Llm } from './clients.js';
+import type { Jev, Llm } from './clients.js';
+import { utcCutoff } from './profile.js';
+import { verifiedCandidateIds } from './verified-candidates.js';
 import { parseJsonReply, type RecentItem } from './decide.js';
 import { fetchHyperliquidMarkets } from './hyperliquid.js';
 import {
+  chooseItemMarkets, InvalidItemMarketChoice, projectItemMarkets,
+  type ActiveEvidence, type ItemMarketContext, type ItemMarketDecision, type ItemMarketObservation, type ItemMarketSource,
   MARKETS_SYSTEM_PROMPT,
   marketsUserMessage,
   validateMarkets,
@@ -176,4 +180,104 @@ export async function runMarketsPass(deps: MarketsPassDeps): Promise<MarketsPass
   }
   log({ event: 'em_markets', checked: sum.checked, linked: sum.linked, none: sum.none, retry: sum.retry, skipped: null });
   return sum;
+}
+
+/** #1691. The source view includes committed live public items only. It never
+ * touches markets_checked_at or needs a second story claim to retry. */
+export type ObservationInput = Pick<ItemMarketSource, 'entityId' | 'itemId' | 'revision' | 'eventAt'> & {
+  cutoff: string; primaryAssetId: string | null; candidateIds: string[];
+};
+export type ItemMarketsDeps = {
+  pool: Q; jev: Jev; limit: number;
+  clock?: () => Date;
+  candidates?: typeof verifiedCandidateIds;
+  observations?: (input: ObservationInput) => Promise<readonly ItemMarketObservation[]>;
+  log?: (e: Record<string, unknown>) => void;
+};
+
+async function itemMarketContext(db: Q, entityId: string, cutoff: string, candidates: readonly string[]) {
+  const result = await db.query<{ context: ItemMarketContext | null }>(
+    'select atlas.item_asset_context($1, $2, $3::uuid[]) as context', [entityId, cutoff, candidates],
+  );
+  return result.rows[0]?.context ?? null;
+}
+
+/** Recalculate at the caller's cutoff, including recording time and current
+ * source visibility. Never serve a cached projection when an item expires. */
+export async function readItemMarkets(db: Q, entityId: string, asOf: Date | string) {
+  const cutoff = utcCutoff(asOf);
+  if (!cutoff) throw new Error('Invalid market cutoff');
+  const context = await itemMarketContext(db, entityId, cutoff, []);
+  return context && projectItemMarkets(context);
+}
+
+type HistoricalEvidence = ActiveEvidence & {
+  entityId: string; signalId: string; eventAt: string; recordedAt: string; policyVersion: string;
+  invalidations: { itemId: string; revision: string; effectiveAt: string; recordedAt: string; reason: string }[];
+};
+
+/** Internal attribution audit only. Includes retained evidence after withdrawal
+ * and expiry, so display callers must use readItemMarkets instead. */
+export async function readItemMarketHistory(db: Q, entityId: string, itemId: string, asOf: Date | string) {
+  const cutoff = utcCutoff(asOf);
+  if (!cutoff) throw new Error('Invalid market cutoff');
+  const result = await db.query<{ evidence: HistoricalEvidence[] }>(
+    'select atlas.item_asset_history($1,$2,$3) as evidence', [entityId, itemId, cutoff],
+  );
+  return result.rows[0]!.evidence;
+}
+
+type ItemDiagnostic = 'model' | 'invalid_choice' | 'provider' | 'storage';
+type ItemOutcome = 'completed' | 'retry' | 'skipped';
+
+async function processItemMarkets(deps: ItemMarketsDeps, item: ItemMarketSource) {
+  const cutoff = utcCutoff((deps.clock ?? (() => new Date()))());
+  if (!cutoff) throw new Error('Invalid market clock');
+  const { entityId, itemId, eventAt, revision, signalId } = item;
+  const ids = (deps.candidates ?? verifiedCandidateIds)(entityId, signalId);
+  const context = await itemMarketContext(deps.pool, entityId, cutoff, ids);
+  if (!context) return { status: 'skipped' as const };
+  const { primaryAssetId, candidates } = context;
+  let decision: ItemMarketDecision = { picks: [], contradictions: [] };
+  let diagnostic: ItemDiagnostic | null = null;
+  let stage: ItemDiagnostic = 'provider';
+  try {
+    const observations = candidates.length && deps.observations ? await deps.observations({
+      entityId, itemId, revision, eventAt, cutoff, primaryAssetId, candidateIds: candidates.map(a => a.id),
+    }) : [];
+    if (!Array.isArray(observations)) throw new Error('Invalid observations');
+    stage = 'model';
+    decision = await chooseItemMarkets(item, context, cutoff, deps.jev, observations);
+  } catch (error) {
+    // Never save part of a decision after a failure or include source text,
+    // model output, provider payloads or credentials in retry diagnostics.
+    diagnostic = error instanceof InvalidItemMarketChoice ? 'invalid_choice' : stage;
+  }
+  const result = await deps.pool.query<{ status: ItemOutcome }>(
+    'select atlas.record_item_assets($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8) as status',
+    [entityId, itemId, revision, primaryAssetId, cutoff,
+      JSON.stringify(decision.picks), JSON.stringify(decision.contradictions), diagnostic],
+  );
+  return { status: result.rows[0]!.status, diagnostic };
+}
+
+export async function runItemMarketsPass(deps: ItemMarketsDeps) {
+  const log = deps.log ?? ((e: Record<string, unknown>) => console.log(JSON.stringify(e)));
+  const summary = { completed: 0, retry: 0, skipped: 0 };
+  const sources = await deps.pool.query<ItemMarketSource>(
+    `select s.entity_id as "entityId",s.name,s.type,s.item_id as "itemId",s.revision::text,
+            s.signal_id as "signalId",s.title,s.summary,
+            to_char(s.occurred_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "eventAt"
+       from atlas.pending_item_assets($1) s`, [deps.limit],
+  );
+  for (const item of sources.rows) {
+    const result = await processItemMarkets(deps, item).catch(() => ({
+      status: 'retry' as const, diagnostic: 'storage' as const,
+    }));
+    summary[result.status]++;
+    if (result.status === 'retry') {
+      log({ event: 'em_item_assets_retry', itemId: item.itemId, revision: item.revision, diagnostic: result.diagnostic });
+    }
+  }
+  return summary;
 }

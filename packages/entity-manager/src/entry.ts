@@ -7,7 +7,7 @@ import { createJev, createOllamaLlm, type Jev, type Llm } from './clients.js';
 import type { MarketsRunConfig, RunConfig } from './config.js';
 import { runAssetsPass } from './assets-worker.js';
 import { marketsConfig, assetsConfig } from './config.js';
-import { runMarketsPass } from './markets-worker.js';
+import { runItemMarketsPass, runMarketsPass, type ItemMarketsDeps } from './markets-worker.js';
 import { createPool, lagWarning, oldestReadyEntityAgeMinutes, runOnce } from './worker.js';
 
 const need = (k: string) => {
@@ -21,6 +21,7 @@ export type EntityManagerDeps = {
   pool?: pg.Pool;
   llm?: Llm;
   jev?: Jev;
+  observations?: ItemMarketsDeps['observations'];
   runOnceImpl?: typeof runOnce;
   runMarketsPassImpl?: typeof runMarketsPass;
   /** marketsConfig() normally reads the env; tests set it directly. */
@@ -33,10 +34,11 @@ export async function runEntityManager(cfg: RunConfig, event: string, workerSuff
   try {
     // inside the try so a missing OLLAMA_API_KEY still lands in the finally's pool.end() (as before #690).
     const llm = deps.llm ?? createOllamaLlm({ apiKey: need('OLLAMA_API_KEY'), model: process.env.ENTITY_MANAGER_LLM_MODEL?.trim() || 'glm-5.3-flash' });
+    const jev = deps.jev ?? (jevToken ? createJev({ apiToken: jevToken }) : undefined);
     const summary = await (deps.runOnceImpl ?? runOnce)({
       pool,
       llm,
-      jev: jevToken ? createJev({ apiToken: jevToken }) : undefined,
+      jev,
       worker: `${process.env.ENTITY_MANAGER_WORKER?.trim() || `${os.hostname()}:${process.pid}`}${workerSuffix}`,
       limit: cfg.limit,
       scope: cfg.scope,
@@ -54,6 +56,14 @@ export async function runEntityManager(cfg: RunConfig, event: string, workerSuff
     console.log(JSON.stringify({ event, scope: cfg.scope ?? 'all', limit: cfg.limit, ...summary, ...(lag !== undefined ? { oldest_ready_entity_age_min: lag } : {}) }));
     const warn = lag === undefined ? null : lagWarning(lag, Number(process.env.ENTITY_MANAGER_LAG_WARN_MINUTES ?? 120));
     if (warn) console.warn(JSON.stringify(warn));
+    // #1691: only committed items, independent of V4 flags and claim retries.
+    if (!workerSuffix && jev) {
+      try {
+        await runItemMarketsPass({ pool, jev, limit: cfg.limit, observations: deps.observations });
+      } catch {
+        console.error(JSON.stringify({ event: 'em_item_assets_retry', diagnostic: 'storage' }));
+      }
+    }
     // #690 entity markets pass, main run only and only when the flag is on: each main run checks up
     // to the configured batch of never-checked entities and writes their 0-3 Hyperliquid links. Its
     // own try/catch: a markets failure never fails the run, never calls em_fail and never changes
