@@ -63,6 +63,8 @@ import {
   type MoveStep,
 } from './move-plan';
 import type { MoveQuote } from './move-quote';
+import { creditedAmount, predictionDirection, sameWallet, transferIntent,
+  type MoveReview, type MoveSession, type TransferAuthorization } from '@/features/polymarket/moveTransfer';
 import { loadMoveRuns, removeMoveRun, saveMoveRun } from './move-runs';
 import { depositToPacifica, depositToPhoenix, withdrawFromPacifica, withdrawFromPhoenix, type MoveLegConnection } from './legs/perps';
 import {
@@ -104,6 +106,11 @@ export interface MoveRunToken {
 
 /** Wallet and API surfaces the runner and checks need, built fresh per session by the hook. */
 export interface MoveRunContext {
+  /** Only the live native hold supplies review. Restored runs are check-only. */
+  prediction?: MoveSession;
+  review?: MoveReview;
+  authorization?: TransferAuthorization;
+  preview?: boolean;
   solanaAddress: string;
   connection: Connection;
   signTransaction: ((transaction: unknown) => Promise<unknown>) | null;
@@ -321,6 +328,50 @@ export async function startMoveRunFromPanel(
   if (plan.steps.some(step => step.kind === 'withdraw' && step.app === 'pacifica')) {
     run.pacificaOwner = context.solanaAddress;
   }
+  const direction = predictionDirection(plan);
+  if (direction && context.preview) {
+    const { prediction, review } = context;
+    const terms = quote.polymarket;
+    if (!prediction || !review || !terms || !review.current() || !prediction.current() ||
+        (direction === 'withdraw' && amountUi !== terms.amount) ||
+        context.polymarketDepositWalletAddress?.toLowerCase() !== prediction.owner.wallet.toLowerCase()) return false;
+    const { guard, owner } = prediction;
+    const ready = () => prediction.current() && context.solanaAddress === requestedOwner;
+    const result = await guard.start(transferIntent(owner), review.reviewedId, ready, async attempt => {
+      const valid = () => attempt.current() && resolved.now() < review.expires;
+      if (!valid() || !review.current() || !(await review.verify()) || !valid() || !review.current() ||
+          state.run || drivingRunId || checking) return 'failed';
+      run.polymarket = {
+        owner, attemptId: attempt.id, direction, phase: 'preparing', expected: terms.received,
+        amount: terms.amount, feeEstimate: terms.cost, minimum: terms.minimum, impact: terms.impact,
+        expectedUnit: direction === 'deposit' ? 'pUSD' : 'USDC',
+        destination: direction === 'deposit' ? owner.wallet : context.solanaAddress,
+      };
+      await resolved.save(run);
+      if (!valid() || !review.current() || state.run || checking || drivingRunId) {
+        run.polymarket.phase = 'failed';
+        run.cancelledAt = 0;
+        await resolved.save(run);
+        await resolved.remove(run.id);
+        return 'failed';
+      }
+      await attempt.beforeDispatch({ runId: run.id });
+      if (!valid() || !review.current() || state.run || checking || drivingRunId) {
+        run.polymarket.phase = 'failed';
+        run.cancelledAt = 0;
+        await resolved.save(run);
+        await resolved.remove(run.id);
+        return 'failed';
+      }
+      review.opened?.(run.id);
+      publish({ run, phase: 'running', error: null, feesUsd: quote.fees.totalUsd, doneAt: null, ranMs: null });
+      await driveRun(run, { ...context, authorization: { attempt, valid } }, resolved);
+      if (run.unknownAt != null) return 'pending';
+      if (run.failedAt != null || run.cancelledAt != null) return 'failed';
+      return run.polymarket.phase === 'credited' && run.completed === run.steps.length ? 'completed' : 'pending';
+    });
+    return !!result && (result.state !== 'failed' || state.run != null);
+  }
   publish({ run, phase: 'running', error: null, feesUsd: quote.fees.totalUsd, doneAt: null, ranMs: null });
   try {
     await resolved.save(run);
@@ -338,11 +389,23 @@ export async function retryMoveRun(context: MoveRunContext | null, deps: MoveRun
   const run = state.run;
   if (run?.needsOutputReview || !run?.solanaOwner || run.solanaOwner !== context?.solanaAddress || run.solanaOwner !== requestedOwner) return;
   const resolved = resolveDeps(deps);
+  if (run.polymarket && (!sameWallet(run.polymarket.owner, context.prediction?.owner) ||
+      !context.prediction?.current())) return;
   if (run.unknownAt != null) {
     checking = true;
-    try { await checkUnknownStep(run, context, resolved); } finally { checking = false; resumePendingLoad(); }
+    try {
+      await checkUnknownStep(run, context, resolved);
+      const updated = state.run;
+      if (run.polymarket && updated?.id === run.id && updated.unknownAt == null && context.prediction) {
+        const { guard, owner, current } = context.prediction;
+        await guard.check(transferIntent(owner), run.polymarket.attemptId, current, async row =>
+          row.runId !== updated.id ? 'pending' : updated.failedAt != null || updated.polymarket?.phase === 'failed'
+            ? 'failed' : updated.polymarket?.phase === 'credited' ? 'completed' : 'pending');
+      }
+    } finally { checking = false; resumePendingLoad(); }
     return;
   }
+  if (run.polymarket || (context.preview && predictionDirection(run))) return;
   if (needsNewPhoenixHold(run) || (run.failedAt == null && run.cancelledAt == null)) return;
   retryRun(run);
   run.failedMessage = undefined;
@@ -362,7 +425,7 @@ export async function retryMoveRun(context: MoveRunContext | null, deps: MoveRun
 export async function dismissMoveRun(deps: MoveRunDependencies = {}): Promise<void> {
   const run = state.run;
   if (!run || run.solanaOwner !== requestedOwner || checking || drivingRunId || state.dismissal === 'pending') return;
-  const eligible = run.unknownAt != null ? run.nothingToCheck : state.phase === 'done' || state.phase === 'failed';
+  const eligible = run.unknownAt != null ? !run.polymarket && run.nothingToCheck : state.phase === 'done' || state.phase === 'failed';
   if (!eligible) return;
   publish({ dismissal: 'pending' });
   try {
@@ -387,7 +450,22 @@ let loading: Promise<MoveRun[]> | undefined;
 // Never resume an unsigned boundary or retry an ownerless failed leg.
 async function ownedMove(runs: MoveRun[], context: MoveRunContext): Promise<MoveRun | undefined> {
   const owner = context.solanaAddress;
-  const saved = runs.find(run => run.solanaOwner === owner);
+  const saved = runs.find(run => run.solanaOwner === owner &&
+    (!run.polymarket || sameWallet(run.polymarket.owner, context.prediction?.owner)));
+  // A process can exit between the shared ACK checkpoint and saving the
+  // expanded Wallet receipt. Restore only the exact attempt and original run.
+  if (saved?.polymarket?.withdrawal && saved.unknownAt != null && !saved.stepResults[saved.unknownAt] &&
+      context.prediction?.current()) {
+    const transfer = saved.polymarket;
+    const rows = await context.prediction.guard.list(transfer.owner);
+    const receipt = rows.find(row => row.kind === 'move' && row.id === transfer.attemptId && row.runId === saved.id);
+    if (receipt?.transactionId && transfer.withdrawal && !transfer.withdrawal.transactionId) {
+      saved.stepResults[saved.unknownAt] = receipt.transactionId;
+      transfer.withdrawal = { ...transfer.withdrawal, transactionId: receipt.transactionId,
+        transactionHash: receipt.transactionHash ?? null, status: 'SUBMITTED' };
+      transfer.phase = 'accepted';
+    }
+  }
   if (saved) return saved;
   for (const run of runs) {
     const index = run.unknownAt;
@@ -415,11 +493,13 @@ export async function ensureMoveRunsLoaded(context: MoveRunContext | null, deps:
     pendingLoad = () => ensureMoveRunsLoaded(context, deps);
     return;
   }
-  if (state.run?.solanaOwner && state.run.solanaOwner !== context.solanaAddress) {
+  const loadKey = JSON.stringify([context.solanaAddress, context.prediction?.owner]);
+  if (state.run?.solanaOwner && (state.run.solanaOwner !== context.solanaAddress ||
+      (state.run.polymarket && !sameWallet(state.run.polymarket.owner, context.prediction?.owner)))) {
     publish({ run: null, phase: 'ready', error: null, doneAt: null, ranMs: null });
     loadedOwner = undefined;
   }
-  if (state.run === null && loadedOwner !== context.solanaAddress) {
+  if (state.run === null && loadedOwner !== loadKey) {
     loading ??= resolved.load().finally(() => { loading = undefined; });
     let saved: MoveRun | undefined;
     try {
@@ -430,10 +510,31 @@ export async function ensureMoveRunsLoaded(context: MoveRunContext | null, deps:
       }
       throw error;
     }
-    if (requestedOwner !== context.solanaAddress) return;
-    loadedOwner = context.solanaAddress;
+    if (requestedOwner !== context.solanaAddress || (context.prediction && !context.prediction.current())) return;
+    loadedOwner = loadKey;
     if (!state.run && !saved && state.error) publish({ phase: 'ready', error: null });
     if (state.run === null && saved) {
+      // A restored attempt never carries permission to continue, even with
+      // the preview disabled after the original send.
+      if (saved.polymarket || (context.preview && predictionDirection(saved))) {
+        const interrupted = saved.steps[saved.completed];
+        if (saved.polymarket?.phase === 'preparing' && interrupted?.kind !== 'swap' &&
+            interrupted?.app === 'polymarket' && !saved.stepResults[saved.completed]) {
+          // Both protected legs persist 'sending' before any possible send.
+          saved.polymarket.phase = 'failed';
+          saved.cancelledAt = saved.completed;
+          saved.unknownAt = null;
+          await resolved.save(saved);
+          if (!context.prediction?.current() || state.run || requestedOwner !== context.solanaAddress) return;
+        }
+        if (saved.unknownAt == null && saved.failedAt == null && saved.cancelledAt == null) {
+          saved.needsOutputReview = true;
+          saved.failedAt = saved.completed;
+          saved.failedMessage = 'Review the remaining steps before moving funds again.';
+        }
+        publish({ run: saved, phase: 'failed', error: null, feesUsd: null });
+        return;
+      }
       if (needsNewPhoenixHold(saved) && saved.failedAt == null && saved.cancelledAt == null) {
         if (saved.stepResults[0]) saved.unknownAt = 0;
         else {
@@ -451,6 +552,7 @@ export async function ensureMoveRunsLoaded(context: MoveRunContext | null, deps:
   if (run?.needsOutputReview || !run?.solanaOwner || run.solanaOwner !== context.solanaAddress) return;
   // Reopening a receipt before its reset must not recheck a finished run.
   if (run.completed >= run.steps.length) return;
+  if (run.polymarket || (context.preview && predictionDirection(run))) return;
   // Only a new confirmation can enter the first Phoenix withdrawal step.
   if (needsNewPhoenixHold(run)) return;
   // Other step boundaries (nothing in flight, no outcome) continue.
@@ -571,6 +673,7 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
           await deps.save(run);
         }
         if (requestedOwner !== run.solanaOwner) throw new MoveStepCancelled();
+        if (run.polymarket && !context.authorization?.valid()) throw new MoveStepCancelled();
         const settled = await executeStep(run, index, arrivedAtomic, before, context, deps);
         completeStep(run, settled.key, settled.held ?? undefined);
         // What the next step spends: the exact atomic output when the step
@@ -593,7 +696,7 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
         }
       } catch (error) {
         if (error instanceof MoveStepCancelled) {
-          if (index === 0) {
+          if (index === 0 && !run.polymarket) {
             // Nothing changed: the run is discarded and the panel goes back
             // to ready with no message.
             await deps.remove(run.id);
@@ -601,6 +704,7 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
             return;
           }
           cancelStep(run);
+          if (run.polymarket) run.polymarket.phase = 'failed';
           await deps.save(run);
           publish({ phase: 'failed', error: null });
           return;
@@ -621,6 +725,7 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
         }
         const message = error instanceof MoveStepFailed ? error.message : UNSPECIFIED_STEP_FAILURE;
         failStep(run);
+        if (run.polymarket) run.polymarket.phase = 'failed';
         // The leg's plain message rides the record: a reopened run keeps its error line.
         run.failedMessage = message;
         await deps.save(run);
@@ -657,6 +762,23 @@ function nextArrivedAtomic(settled: MoveStepSettled, run: MoveRun): string | nul
   return atomic === '0' ? null : atomic;
 }
 
+function requireAuthorization(context: MoveRunContext) {
+  if (context.authorization && (!context.authorization.valid() || requestedOwner !== context.solanaAddress)) {
+    throw new MoveStepCancelled();
+  }
+}
+
+// A local signer cannot send. Check both sides of its prompt so an old
+// account or expired review never hands signed bytes to the next adapter.
+function reviewedSigner<T, R>(context: MoveRunContext, sign: (input: T) => Promise<R>) {
+  return async (input: T) => {
+    requireAuthorization(context);
+    const result = await sign(input);
+    requireAuthorization(context);
+    return result;
+  };
+}
+
 /**
  * The send the perps legs act through (#1061): the wallet's own
  * `signAndSendTransaction`, or — a Privy embedded wallet exposes none — one
@@ -668,6 +790,7 @@ function nextArrivedAtomic(settled: MoveStepSettled, run: MoveRun): string | nul
 function contextSignAndSend(context: MoveRunContext, saveSignature: (signature: string, lastValidBlockHeight?: number) => Promise<void>) {
   const walletSend = context.signAndSendTransaction;
   if (walletSend) return async (transaction: unknown) => {
+    requireAuthorization(context);
     // The running step is already durable. The wallet can broadcast before
     // returning a receipt, so only a clear user cancellation permits retry.
     let signature: string;
@@ -688,11 +811,12 @@ function contextSignAndSend(context: MoveRunContext, saveSignature: (signature: 
   if (!sign) return null;
   return async (transaction: unknown) => {
     const { recentBlockhash, lastValidBlockHeight } = transaction as { recentBlockhash?: string; lastValidBlockHeight?: number };
-    const signed = (await sign(transaction)) as { signature: Uint8Array; recentBlockhash?: string; serialize(): Uint8Array };
+    const signed = (await reviewedSigner(context, sign)(transaction)) as { signature: Uint8Array; recentBlockhash?: string; serialize(): Uint8Array };
     const wire = signed.serialize();
     if (signed.signature?.length !== 64) throw new Error('Missing signature');
     const signature = bs58.encode(signed.signature);
     await saveSignature(signature, recentBlockhash && signed.recentBlockhash === recentBlockhash ? lastValidBlockHeight : undefined);
+    requireAuthorization(context);
     try {
       await boundedSolanaRpc(context.connection.sendRawTransaction(wire));
     } catch {
@@ -725,7 +849,22 @@ async function executeStep(
       const amountUi = run.amountUi;
       if (step.app === 'polymarket') {
         if (!context.polymarketClient) throw new MoveStepFailed('withdraw', POLYMARKET_NOT_CONNECTED);
+        const authorization = context.authorization;
         const result = await deps.withdrawPolymarketToSolana({
+          protectedMove: run.polymarket && authorization ? {
+            transfer: run.polymarket,
+            current: authorization.valid,
+            beforeSubmit: async () => {
+              if (!authorization.valid() || !(await context.review?.verify())) return false;
+              await deps.save(run);
+              return authorization.valid();
+            },
+            accepted: async ids => {
+              run.stepResults[index] = ids.transactionId ?? '';
+              await authorization.attempt.recordIds(ids);
+              await deps.save(run);
+            },
+          } : undefined,
           client: context.polymarketClient as never,
           amountUsd: amountUi,
           solanaAddress: context.solanaAddress,
@@ -748,7 +887,7 @@ async function executeStep(
         amountUi,
         wallet,
         // The Pacifica withdrawal's prompt is the message signer: gate it too.
-        signMessage: signPromptGate(context.signMessage),
+        signMessage: signPromptGate(reviewedSigner(context, context.signMessage)),
         connection: legConnection(context),
       });
       return { outputAtomic: null, ...(await walletArrival(String(requestedAt), before, context)) };
@@ -762,14 +901,18 @@ async function executeStep(
       if (BigInt(amountAtomic) <= 0n) throw new MoveStepFailed('swap', NOTHING_ARRIVED);
       if (context.signTransaction == null) throw new MoveStepFailed('swap', UNSUPPORTED_WALLET);
       const result = await deps.runSwapStep({
-        beforeSubmit: saveSignature,
+        beforeSubmit: async (signature, height) => {
+          requireAuthorization(context);
+          await saveSignature(signature, height);
+          requireAuthorization(context);
+        },
         inputMint: input.address,
         outputMint: output.address,
         amountAtomic,
         wallet: {
           address: context.solanaAddress,
           // The wallet prompt opens inside this call: the panel shows Confirming.
-          signTransaction: signPromptGate(context.signTransaction) as (transaction: VersionedTransaction) => Promise<VersionedTransaction>,
+          signTransaction: signPromptGate(reviewedSigner(context, context.signTransaction)) as (transaction: VersionedTransaction) => Promise<VersionedTransaction>,
         },
         connection: context.connection,
       });
@@ -789,17 +932,37 @@ async function executeStep(
         if (context.polymarketDepositWalletAddress == null || context.signTransaction == null) {
           throw new MoveStepFailed('deposit', POLYMARKET_NOT_CONNECTED);
         }
+        if (run.polymarket) {
+          const baseline = await context.prediction?.credit();
+          if (baseline == null || !Number.isFinite(baseline) || baseline < 0 || !context.authorization?.valid() ||
+              amountUi !== run.polymarket.amount || !(await context.review?.verify()) ||
+              !context.authorization.valid()) throw new MoveStepCancelled();
+          if (BigInt(toAtomic(before.get(USDC_MINT) ?? 0, USDC_DECIMALS)) < BigInt(amountAtomic)) {
+            throw new MoveStepFailed('deposit', 'USDC balance changed. Review a smaller transfer.');
+          }
+          run.polymarket.depositBalance = baseline;
+        }
         const result = await deps.depositSolanaToPolymarket({
+          protectedMove: run.polymarket,
           depositWalletAddress: context.polymarketDepositWalletAddress,
           beforeBroadcast: async (signature, bridge, height) => {
             run.bridge = bridge;
+            if (run.polymarket) {
+              run.polymarket.phase = 'sending';
+              run.polymarket.destination = context.polymarketDepositWalletAddress!;
+              if (!context.authorization?.valid()) throw new MoveStepCancelled();
+            }
             await saveSignature(signature, height);
+            if (run.polymarket) {
+              await context.authorization!.attempt.recordIds({ transactionHash: signature });
+              if (!context.authorization?.valid()) throw new MoveStepCancelled();
+            }
           },
           amountAtomic,
           balanceAtomic: toAtomic(before.get(USDC_MINT) ?? 0, USDC_DECIMALS),
           wallet: {
             address: context.solanaAddress,
-            signTransaction: signPromptGate(context.signTransaction) as SendUsdcSignTransaction,
+            signTransaction: signPromptGate(reviewedSigner(context, context.signTransaction)) as SendUsdcSignTransaction,
           },
           connection: context.connection,
         });
@@ -929,7 +1092,8 @@ async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null
   const index = current.unknownAt;
   if (index == null) return;
   // completeStep writes into stepResults. Stage both until storage succeeds.
-  const run = { ...current, stepResults: [...current.stepResults] };
+  const run = { ...current, stepResults: [...current.stepResults],
+    ...(current.polymarket && { polymarket: { ...current.polymarket } }) };
   if (restored.has(current)) restored.add(run);
   const step = run.steps[index];
   const tracked = run.stepResults[index] ?? '';
@@ -941,6 +1105,7 @@ async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null
   // A signature without a baseline cannot establish the output to spend.
   // A bridge deposit without a signature cannot be matched by amount alone.
   if (!pacifica && !tracked) {
+    if (run.polymarket) return;
     if (!run.nothingToCheck) await showNothingToCheck(run, deps);
     return;
   }
@@ -950,12 +1115,18 @@ async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null
     if (step.kind === 'withdraw') {
       outcome = !context?.polymarketClient || !tracked
         ? 'pending'
-        : await deps.checkPolymarketWithdrawal({ client: context.polymarketClient as never, transactionId: tracked });
+        : await deps.checkPolymarketWithdrawal({ client: context.polymarketClient as never, transactionId: tracked,
+          transfer: run.polymarket });
       // A confirmed withdraw must measurably have landed (#1059): a failed
       // arrival read or a flat wallet keeps the step checking.
-      if (outcome === 'confirmed' && before && context && index + 1 === run.steps.length) {
+      if (outcome === 'confirmed' && before && context && (run.polymarket || index + 1 === run.steps.length)) {
         try {
           arrival = (await walletArrival(tracked, before, context)).held;
+          if (run.polymarket) {
+            const amount = creditedAmount(run.polymarket, arrival.amountUi);
+            if (amount === null) outcome = 'pending';
+            else arrival = { amountUi: amount, symbol: 'USDC' };
+          }
         } catch (readError) {
           console.warn('[move][check] arrival read failed:', readError);
           outcome = 'pending';
@@ -966,6 +1137,7 @@ async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null
       outcome = !context?.polymarketDepositWalletAddress
         ? 'pending'
         : await deps.checkPolymarketDeposit({
+          transfer: run.polymarket,
           depositWalletAddress: context.polymarketDepositWalletAddress,
           signature: tracked,
           lastValidBlockHeight: run.lastValidBlockHeight,
@@ -975,6 +1147,14 @@ async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null
           intendedAmountUi: run.heldAmountUi,
           startedAt: run.createdAt,
         });
+      if (outcome === 'confirmed' && run.polymarket) {
+        run.polymarket.phase = 'bridging';
+        const balance = await context?.prediction?.credit().catch(() => null);
+        const baseline = run.polymarket.depositBalance;
+        const amount = balance == null || baseline == null ? null : creditedAmount(run.polymarket, balance - baseline);
+        if (amount === null) outcome = 'pending';
+        else arrival = { amountUi: amount, symbol: 'pUSD' };
+      }
     }
   } else if (step.kind === 'withdraw' && step.app === 'pacifica') {
     // Pacifica has no chain signature for the request. Never credit a pre-existing
@@ -1002,7 +1182,7 @@ async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null
     // timeout or an RPC outage into the money-safe Failed, whose Retry sends
     // the step again.
     try {
-      const status = run.lastValidBlockHeight
+      const status = run.lastValidBlockHeight && !run.polymarket
         ? await checkSavedSend(context.connection, { signature: tracked, lastValidBlockHeight: run.lastValidBlockHeight })
         : await statusOf(context.connection, tracked);
       outcome = status === 'failed' || status === 'confirmed' ? status : 'pending';
@@ -1028,12 +1208,19 @@ async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null
     outcome = 'pending';
   }
 
-  if (outcome === 'pending') return;
+  if (run.polymarket && !context?.prediction?.current()) return;
+  if (outcome === 'pending') {
+    if (run.polymarket && (run.polymarket.phase !== current.polymarket?.phase ||
+        run.polymarket.truncated !== current.polymarket?.truncated) && await saveCheck(run, deps))
+      publish({ run });
+    return;
+  }
   run.nothingToCheck = undefined;
   if (outcome === 'failed') {
     run.unknownAt = null;
     if (run.runningStep == null) run.runningStep = index;
     failStep(run);
+    if (run.polymarket) run.polymarket.phase = 'failed';
     run.failedMessage = CHECK_FAILED_MESSAGE;
     run.runningStep = null;
     if (await saveCheck(run, deps)) {
@@ -1041,6 +1228,7 @@ async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null
     }
     return;
   }
+  if (run.polymarket && step.kind !== 'swap' && step.app === 'polymarket' && !arrival) return;
   if (step.kind !== 'deposit' && !arrival && index + 1 === run.steps.length) {
     // Only a settled receipt can be dismissed when its exact output is
     // unavailable. A missing status never grants permission to move again.
@@ -1052,6 +1240,20 @@ async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null
   if (run.runningStep == null) run.runningStep = index;
   restored.add(run);
   completeStep(run, tracked, arrival ?? undefined);
+  if (run.polymarket && step.kind !== 'swap' && step.app === 'polymarket') {
+    run.polymarket.phase = 'credited';
+    run.polymarket.paid = arrival?.amountUi;
+  }
+  if ((run.polymarket || (context?.preview && predictionDirection(run))) && run.completed < run.steps.length) {
+    // A background check can establish arrival. It cannot authorize a new leg.
+    run.needsOutputReview = true;
+    if (run.polymarket && run.polymarket.phase !== 'credited') {
+      run.polymarket.phase = 'failed';
+      run.failedMessage = 'The source step settled. No Polymarket transfer was sent.';
+    }
+    if (await saveCheck(run, deps)) publish({ run, phase: 'failed', error: null, refreshTick: state.refreshTick + 1 });
+    return;
+  }
   if (!await saveCheck(run, deps)) return;
   const refreshTick = state.refreshTick + 1;
   if (run.completed >= run.steps.length) {

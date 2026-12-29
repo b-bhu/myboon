@@ -247,6 +247,7 @@ function buildSteps(from: MovePlace, to: MoveDestination): MoveStep[] {
 
 /** The saved run record: where the money is after each step, in plain numbers. */
 export interface MoveRun {
+  polymarket?: import('@/features/polymarket/moveTransfer').Transfer;
   solanaOwner?: string;
   lastValidBlockHeight?: number;
   needsOutputReview?: boolean;

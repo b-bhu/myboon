@@ -11,6 +11,7 @@ import * as sendState from './send-panel.state';
 import * as math from '../swap/swap.math';
 import * as prefill from './move-prefill';
 import * as planModule from './move/move-plan';
+import * as moveTransfer from '../polymarket/moveTransfer';
 import * as review from './move/move-review';
 import { withdrawalImpactError } from '../polymarket/withdraw-impact';
 import { formatTokenNumber, formatUsd } from '../swap/swap.format';
@@ -93,6 +94,7 @@ function renderMovePanel(
     walletToken?: prefill.WalletTokenPrefill;
     balances?: () => Promise<unknown>;
     quoteHook?: unknown;
+    previewTransfer?: { available: number; enabled: boolean };
     collision?: boolean;
     poly?: boolean;
     signerMissing?: boolean;
@@ -164,6 +166,11 @@ function renderMovePanel(
     },
   );
   let moveRun = {
+    transfer: screen?.previewTransfer && {
+      preview: true, identity: 'poly-a', minimum: 2, previous: null,
+      get available() { return screen?.previewTransfer?.available; },
+      get enabled() { return screen?.previewTransfer?.enabled; },
+    },
     run: null as planModule.MoveRun | null,
     phase: 'ready',
     start: (...args: unknown[]) => {
@@ -390,7 +397,7 @@ function renderMovePanel(
       onEntryChange: setEntry,
       amountFieldRef: amountRef,
       profileEntry: walletEntry ? undefined : integration,
-      prefill: screen?.walletToken
+      prefill: screen?.previewTransfer ? { from: 'polymarket' } : screen?.walletToken
         ? { fromWalletToken: screen.walletToken }
         : screen && !integration
           ? undefined
@@ -509,6 +516,7 @@ function profileHarness(records: unknown[], options: {
     },
   });
   const store = load('move-run-store', {
+    '@/features/polymarket/moveTransfer': moveTransfer,
     './move-runs': persistence,
     './move-plan': planModule,
     './move-errors': load('move-errors', {}),
@@ -516,6 +524,8 @@ function profileHarness(records: unknown[], options: {
     './legs/perps': { withdrawFromPhoenix: forbidden, depositToPhoenix: forbidden },
   }) as typeof import('./move/move-run-store');
   const hook = load('useMoveRun', {
+    '@/features/polymarket/moveTransfer': moveTransfer,
+    '@/features/polymarket/usePolymarketMove': { usePolymarketMove: () => ({ preview: false }) },
     './move-run-store': store,
     '@/features/wallet/wallet.balance-client': { walletBalanceClient: { getWalletBalances: forbidden } },
   });
@@ -1867,4 +1877,35 @@ test('Move requests native hide while the search is mounted and waits before sho
     assert.equal(keypad().length, 0);
     f.close();
   }
+});
+
+test('preview withdrawal sizes against free pUSD, honors the release switch and invalidates stale holds', async () => {
+  const previewTransfer = { available: 3, enabled: false };
+  const f = await assembled({ width: 360, height: 640, poly: true, previewTransfer,
+    quoteHook: (_: unknown, amount: string, deps: { reviewPolymarket: boolean }) => {
+      assert.ok(deps.reviewPolymarket);
+      return { expires: Date.now() + 10_000, refreshing: false, error: null,
+        quote: { receiveUi: 2.9, receiveSymbol: 'USDC', timeSeconds: 120,
+          polymarket: { minimum: 2.8, amount: Number(amount) },
+          fees: { networkUsd: 0.02, appUsd: 0.08, swapUsd: 0, totalUsd: 0.10 } } };
+    } });
+  assert.equal(f.available(), 'Available 3 pUSD');
+  f.enter('3');
+  assert.match(f.spoken(), /Transfers are disabled/);
+  assert.equal(f.hold(), undefined);
+  previewTransfer.enabled = true;
+  f.refresh();
+  assert.equal(f.hold().eligible, true);
+  const retired = f.hold().onConfirm;
+  previewTransfer.available = 2;
+  f.refresh();
+  act(() => retired());
+  assert.equal(f.moveStarts.length, 0);
+  f.enter('2');
+  assert.equal(f.hold().eligible, true);
+  const submit = f.hold().onConfirm;
+  act(() => { submit(); submit(); });
+  assert.equal(f.moveStarts.length, 1);
+  assert.equal((f.moveStarts[0][5] as { current(): boolean }).current(), true);
+  f.close();
 });

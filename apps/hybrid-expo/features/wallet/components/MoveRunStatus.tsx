@@ -189,11 +189,16 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
     sliderBody = (
       <MoveRunSlider
         kind="pending"
-        small={`Step ${run.unknownAt + 1} of ${total} · checking`}
+        small={!run.polymarket ? `Step ${run.unknownAt + 1} of ${total} · checking`
+          : run.polymarket.phase === 'accepted' ? 'Source accepted'
+          : run.polymarket.phase === 'bridging' ? 'Waiting for destination balance' : 'Awaiting confirmation'}
         strong="Tap to check again"
         onPress={retry}
       />
     );
+  } else if (run.polymarket && (run.failedAt != null || run.cancelledAt != null)) {
+    sliderBody = <MoveSliderOff small={run.failedAt != null ? 'Transfer failed' : 'Transfer canceled'}
+      strong="Dismiss to review a new move" />;
   } else if (needsNewPhoenixHold(run) && (run.failedAt != null || run.cancelledAt != null)) {
     sliderBody = (
       <MoveSliderOff
@@ -225,6 +230,12 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
   return (
     <View style={{ gap: 12 }} testID="move-run">
       <Text style={styles.runReceiptValue}>{run.steps.map((step) => step.name).join(' → ')}</Text>
+      {run.polymarket && !hidden && (
+        <Text selectable style={styles.runReceiptValue}>Destination {run.polymarket.destination}{'\n'}Reference {run.id}</Text>
+      )}
+      {run.polymarket?.truncated && run.unknownAt != null && (
+        <Text style={styles.runReceiptValue}>Only recent transfers are visible. Check again before moving more.</Text>
+      )}
       {mover.phase === 'done' ? (
         // The chips become a one-line receipt (mock "Done (receipt)").
         <Text
@@ -242,7 +253,11 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
       ) : run.needsOutputReview ? (
         <View style={styles.runMoney}>
           <Text style={styles.runErrorLine}>
-            Could not verify the amount received. Check {money.where} before moving again.
+            {run.polymarket?.phase === 'credited'
+              ? 'USDC arrived in your Solana wallet. Review any onward move separately.'
+              : run.polymarket?.phase === 'failed' && run.failedMessage
+                ? run.failedMessage
+                : 'Could not verify the amount received. Check ' + money.where + ' before moving again.'}
           </Text>
         </View>
       ) : run.unknownAt == null && (run.failedAt != null || run.cancelledAt != null) ? (
