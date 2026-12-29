@@ -106,6 +106,8 @@ function Group({ group, now, stale, remember }: {
 export function CryptoHub({ session, bottom, remember }: {
   session: ReturnType<typeof useNavigationSession>; bottom: number; remember: Remember;
 }) {
+  const router = useRouter();
+  const rounds = useRef<View>(null);
   const { state, update } = session;
   const format = formats.find(f => f === state.segment) ?? formats[0];
   const asset = format === 'Pre-market' ? undefined : state.filters[0];
@@ -158,6 +160,16 @@ export function CryptoHub({ session, bottom, remember }: {
       ) : null}
     </View>
   ) }];
+  if (format === 'Fast markets') rows.push({ id: 'rounds', content: (
+    <Pressable ref={rounds} accessibilityRole="button" style={styles.notice}
+      accessibilityLabel={asset ? 'Browse ' + asset + ' rounds' : 'Browse rounds by asset and interval'} onPress={() => {
+      remember(rounds);
+      router.push({ pathname: '/markets/polymarket/updown', params: { fastAsset: asset ?? 'All' } });
+    }}>
+      <Text style={styles.link}>{asset ? 'Browse ' + asset + ' rounds' : 'Browse rounds by asset and interval'}</Text>
+      <Text style={styles.secondary}>Live, upcoming and past</Text>
+    </Pressable>
+  ) });
   if (stale && page.items.length) rows.push({ id: 'stale', content: (
     <Pressable accessibilityRole="button" style={styles.notice} onPress={() => void load()}>
       <Text style={styles.link}>Prices may be stale. Refresh markets</Text>

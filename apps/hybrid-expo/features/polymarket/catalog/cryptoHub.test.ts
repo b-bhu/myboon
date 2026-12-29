@@ -159,6 +159,11 @@ test('mounted filters restore the exact target and reset the asset on Pre-market
   assert.equal(reads, 3);
   await act(async () => button('Ranges').props.onPress());
   assert.equal(button('BTC').props.accessibilityState.selected, true);
+  await act(async () => button('Fast markets').props.onPress());
+  await act(async () => button('Browse BTC rounds').props.onPress());
+  assert.deepEqual(JSON.parse(JSON.stringify(href)), {
+    pathname: '/markets/polymarket/updown', params: { fastAsset: 'BTC' },
+  });
   await act(async () => button('Pre-market').props.onPress());
   assert.equal(button('BTC'), undefined);
   await act(async () => button('Targets').props.onPress());

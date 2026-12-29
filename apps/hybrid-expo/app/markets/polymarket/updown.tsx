@@ -1,5 +1,7 @@
 import { useDetailBack } from '@/features/polymarket/useDetailBack';
 import { DetailSession } from '@/features/polymarket/DetailSession';
+import { FastRoundsScreen } from '@/features/polymarket/FastRoundsScreen';
+import { isPolymarketPreviewEnabled } from '@/features/polymarket/navigationSession';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { PolymarketInspectionScreen } from '@/features/polymarket/PolymarketInspectionScreen';
 import { hasInspectionParams } from '@/features/polymarket/polymarket.navigation';
@@ -203,6 +205,13 @@ function CompactBook({ books, loading }: { books: BooksState; loading: boolean }
 
 export default function PolymarketUpDownRoute() {
   const params = useLocalSearchParams();
+  if (params.seriesSlug !== undefined || params.fastAsset !== undefined) {
+    if (!isPolymarketPreviewEnabled() || Object.keys(params).length !== 1 ||
+      typeof (params.seriesSlug ?? params.fastAsset) !== 'string') {
+      return <PolymarketInspectionScreen params={{}} />;
+    }
+    return <DetailSession><FastRoundsScreen key={JSON.stringify(params)} params={params} /></DetailSession>;
+  }
   if (hasInspectionParams(params)) return <PolymarketInspectionScreen params={params} />;
   return <DetailSession><PolymarketUpDownScreen /></DetailSession>;
 }

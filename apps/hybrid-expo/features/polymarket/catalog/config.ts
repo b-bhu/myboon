@@ -37,6 +37,21 @@ export const cryptoSeries = {
   eth: { hourly: 10117, daily: 40 },
 } as const;
 
+// Exact SDK series slugs. Solana uses two different prefixes. Individual
+// event slugs and series IDs always come from the venue, never this table.
+export const fastIntervals = { '5m': 5, '15m': 15, '1h': 60, '4h': 240, '1d': 1440 } as const;
+export const fastAssets = { BTC: 'Bitcoin', ETH: 'Ethereum', SOL: 'Solana', XRP: 'XRP' } as const;
+export const fastSeriesSlugs = {
+  BTC: { '5m': 'btc-up-or-down-5m', '15m': 'btc-up-or-down-15m', '1h': 'btc-up-or-down-hourly',
+    '4h': 'btc-up-or-down-4h', '1d': 'btc-up-or-down-daily' },
+  ETH: { '5m': 'eth-up-or-down-5m', '15m': 'eth-up-or-down-15m', '1h': 'eth-up-or-down-hourly',
+    '4h': 'eth-up-or-down-4h', '1d': 'eth-up-or-down-daily' },
+  SOL: { '5m': 'sol-up-or-down-5m', '15m': 'sol-up-or-down-15m', '1h': 'solana-up-or-down-hourly',
+    '4h': 'sol-up-or-down-4h', '1d': 'solana-up-or-down-daily' },
+  XRP: { '5m': 'xrp-up-or-down-5m', '15m': 'xrp-up-or-down-15m', '1h': 'xrp-up-or-down-hourly',
+    '4h': 'xrp-up-or-down-4h', '1d': 'xrp-up-or-down-daily' },
+} satisfies Record<keyof typeof fastAssets, Record<keyof typeof fastIntervals, string>>;
+
 export const shortcutFilters = {
   assets: ['Bitcoin', 'Ethereum', 'Solana'],
   minimumLeadMs: 4 * 60 * 60 * 1000,

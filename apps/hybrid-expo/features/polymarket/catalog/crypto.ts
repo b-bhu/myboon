@@ -1,8 +1,80 @@
 import { fetchWithTimeout } from '../../../lib/api';
+import { parseRoundLink } from '../inspection';
 import type { UpDownHistory, UpDownRound, UpDownRounds } from '../polymarket.api';
 import { client } from './client';
-import { cryptoSeries } from './config';
-import { assetId, isCurrentRound, listCatalogEvents, open, type Match } from './catalog';
+import { cryptoSeries, fastIntervals } from './config';
+import { assetId, collect, isCurrentRound, kickoff, listCatalogEvents, open, type Match } from './catalog';
+import { fastPairs, type FastSeries, type RoundWindow } from './rounds';
+
+export async function fetchFastSeries(signal?: AbortSignal): Promise<FastSeries[]> {
+  const rows = await collect(client.listSeries({
+    slug: fastPairs.map(pair => pair.slug), excludeEvents: true, pageSize: fastPairs.length,
+  }, { signal }));
+  return fastPairs.flatMap(pair => {
+    const matches = rows.filter(row => row.slug === pair.slug && row.recurrence === pair.recurrence &&
+      row.active && row.closed === false && !row.archived);
+    const id = Number(matches[0]?.id);
+    return matches.length === 1 && Number.isSafeInteger(id) && id > 0 ? [{ ...pair, id }] : [];
+  });
+}
+
+/** A dated window is never reconstructed from the device clock or a series slug. */
+export function verifiedWindow(event: Match, series: FastSeries): RoundWindow | null {
+  const source = event.series.find(s => Number(s.id) === series.id && s.slug === series.slug);
+  if (!source || event.parentEventId || event.markets.length !== 1) return null;
+  const market = event.markets[0];
+  if (event.version && event.version !== market.version) return null;
+  const start = kickoff(event.schedule.startTime);
+  const end = kickoff(event.schedule.endDate);
+  if (end - start !== fastIntervals[series.interval] * 60_000) return null;
+  const sides = ['yes', 'no'] as const;
+  const up = sides.find(side => /^(up|higher)$/i.test(market.outcomes[side].label));
+  const down = sides.find(side => /^(down|lower)$/i.test(market.outcomes[side].label));
+  if (!up || !down) return null;
+  const link = parseRoundLink({
+    roundSlug: event.slug, conditionId: market.conditionId, upId: assetId(market, up), downId: assetId(market, down),
+  });
+  if (!link) return null;
+  const resolved = market.resolution.resolutionStatus === 'resolved' ||
+    ['resolved', 'settled'].includes(market.resolution.umaResolutionStatus ?? '');
+  const a = numeric(market.outcomes[up].price);
+  const b = numeric(market.outcomes[down].price);
+  const result = resolved ? a === 1 && b === 0 ? 'Up' : a === 0 && b === 1 ? 'Down' : undefined : undefined;
+  // A published future window may have its book switched off until start.
+  // A schedule alone is never evidence that the round is live.
+  const scheduled = source.active === true && source.closed === false && !source.archived &&
+    event.state.active === true && event.state.closed === false && !event.state.archived && !event.state.ended &&
+    market.state.closed === false && !market.state.archived &&
+    !resolved && !market.resolution.umaResolutionStatus && !market.state.closedTime &&
+    !(kickoff(market.state.endDate) < end);
+  return { id: event.id, start, end, link, scheduled, active: scheduled && open(market), result };
+}
+
+type Cursor = Parameters<ReturnType<typeof listCatalogEvents>['from']>[0];
+export type RoundPage = { rows: RoundWindow[]; cursor?: Cursor; anchor: number };
+
+// Retain the original time filter with every SDK cursor. A moving boundary
+// changes the keyset fingerprint and can skip a round when the clock ticks.
+export async function fetchRoundPage(
+  series: FastSeries, past: boolean, signal: AbortSignal, previous?: RoundPage, now = Date.now(),
+): Promise<RoundPage> {
+  const anchor = previous?.anchor ?? now;
+  const listing = listCatalogEvents({
+    seriesIds: [series.id], closed: 'any', order: 'endDate', ascending: !past, pageSize: 8,
+    ...(past ? { endDateMax: new Date(anchor) } : { endDateMin: new Date(anchor) }),
+  }, { signal });
+  const page = await (previous?.cursor ? listing.from(previous.cursor) : listing).firstPage();
+  if (page.hasMore && (!page.nextCursor || page.nextCursor === previous?.cursor || page.limitReached)) {
+    throw Error('Cannot continue the round list');
+  }
+  const byId = new Map(previous?.rows.map(row => [row.id, row]));
+  for (const event of page.items) {
+    const row = verifiedWindow(event, series);
+    if (row && (row.end <= anchor) === past) byId.set(row.id, row);
+  }
+  const rows = [...byId.values()].sort((a, b) => past ? b.start - a.start : a.start - b.start);
+  return { rows, anchor, cursor: page.hasMore ? page.nextCursor : undefined };
+}
 
 type Asset = UpDownRound['asset'];
 type Duration = UpDownRound['duration'];
