@@ -6,6 +6,9 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { polymarketView } from '../wallet/app-view/polymarket-view.fixture';
 import * as access from './accessReturn';
 import * as account from './accountOverview';
+import * as model from './catalog/model';
+import * as rounds from './catalog/rounds';
+import * as quotes from './orderbookQuote';
 import { navigationFixture } from './navigationSession.fixture';
 import * as operations from './operationGuard';
 import * as recovery from './operationRecovery';
@@ -161,7 +164,34 @@ function simulated(t: TestContext) {
       return { ok: true, orderId: 'sale-1' };
     },
   } as unknown as sdk.SecureClient;
-  const selected = { event: { id: target.eventId }, link: target, label: 'Under', side: 'no', cutoff: null };
+  const kickoff = '2001-01-01T00:00:00Z';
+  const fixture = {
+    startTime: kickoff, endDate: kickoff, live: true, gameStatus: 'In Progress', active: true,
+    closed: false, title: 'Liverpool v Everton', slug: 'live',
+  };
+  const line = {
+    id: target.marketId, active: true, closed: false, acceptingOrders: true, question: snapshot.question,
+    slug: 'totals', version: 'v2', conditionId: target.conditionId, outcomes: ['Over', 'Under'],
+    positionIds: ['111', '222'], sportsMarketType: 'totals', gameStartTime: kickoff, endDate: kickoff,
+  };
+  const parent = { ...fixture, id: '20', markets: [] };
+  const child = { ...fixture, id: '21', parentEventId: 20, slug: 'live-goals', markets: [line] };
+  const direct = { ...line, events: [{ id: '21' }] };
+  const venue = sdk.createPublicClient({ fetch: async input => {
+    const path = new URL(input instanceof Request ? input.url : input).pathname;
+    if (path === '/events/21') return Response.json(child);
+    if (path === '/events/20') return Response.json(parent);
+    assert.equal(path, '/markets/keyset');
+    return Response.json({ markets: [direct] });
+  } });
+  const exposureReads = f.load('position/readExposure.ts', {
+    '@polymarket/client': sdk, '../accountOverview': account,
+    '../catalog/client': { client: venue, protocolVersions: () => ['v1', 'v2'] },
+    '../catalog/model': model, '../catalog/rounds': rounds, '../orderbookQuote': quotes, './exposure': exposure,
+    '../catalog/reads': {}, '../polymarket.api': {},
+  });
+  const select = () => exposureReads.verifyMarket({ conditionId: target.conditionId, heldAsset: target.assetId },
+    new AbortController().signal);
   const reads = f.load('position/readSale.ts', {
     '@polymarket/client': sdk,
     '@polymarket/client/actions': { fetchBalanceAllowance: async (_: unknown, params: { assetType: string; assetId: string }) => {
@@ -176,9 +206,9 @@ function simulated(t: TestContext) {
     '../accessReturn': access, '../accountOverview': account, '../operationGuard': operations,
     '../operationRecovery': recovery, '../orderUnits': amounts, './sellReview': sale,
     '../catalog/reads': { fetchOrderbook: async () => state.book },
-    './exposure': { ...exposure, positionStatus: () => 'Open' },
+    './exposure': exposure,
     '../tradePermissions': { missingSalePermissions: async () => state.approved ? [] : [{ standard: 'erc1155' }] },
-    './readExposure': { verifyMarket: async () => selected },
+    './readExposure': exposureReads,
     '../polymarket.api': {
       postReviewedOrder: api(t).postReviewedOrder,
       fetchOpenOrders: async () => Object.assign(state.locked === '0' ? [] : [
@@ -197,8 +227,33 @@ function simulated(t: TestContext) {
     const review = valid(fresh, input, Date.now());
     return journal.start(intent, null, () => true, ctx => reads.submitSale(client, owner, review, input, ctx));
   };
-  return { state, run, read, client, f, reads, journal, disk, selected };
+  return { state, run, read, client, f, reads, journal, disk, select, direct, line, parent, child };
 }
+
+test('Liverpool live kickoff is not settlement, while exact finals and any genuine deadline block the sale', async t => {
+  const h = simulated(t);
+  const row = h.state.held[0] as unknown as sdk.Position;
+  const selected = await h.select();
+  assert.equal(selected.cutoff, null);
+  assert.equal(exposure.positionStatus(selected, row, Date.now()), 'Open');
+  assert.equal((await h.read())?.cutoff, null);
+  const kickoff = h.child.startTime;
+  for (const source of [h.parent, h.child, h.line, h.direct]) {
+    source.endDate = '2001-01-01T02:00:00Z';
+    assert.equal((await h.select()).cutoff, Date.parse(source.endDate));
+    await assert.rejects(h.read());
+    source.endDate = kickoff;
+  }
+  for (const source of [h.child, h.parent]) {
+    source.gameStatus = 'FT';
+    assert.equal(exposure.positionStatus(await h.select(), row, Date.now()), 'Awaiting settlement');
+    await assert.rejects(h.read());
+    source.gameStatus = 'In Progress';
+  }
+  h.direct.endDate = '2100-01-02T12:00:00Z';
+  h.parent.endDate = '2100-01-01T12:00:00Z';
+  assert.equal((await h.read())?.cutoff, Date.parse(h.parent.endDate));
+});
 
 test('the guarded SDK sends exactly the free shares chosen, and a resting GTC keeps its unfilled shares locked', async t => {
   for (const [input, expected] of [[{ ...market, shares: '3' }, { shares: 3, minPrice: .5, orderType: 'FOK' }],
@@ -410,18 +465,17 @@ test('expanded sport and generic questions route the exact held side to the same
   await h.press('Manage Under shares');
   const href = links.ownedPositionHref({ asset: '222', proxyWallet: owner.wallet, conditionId: target.conditionId });
   assert.deepEqual(routes, [href]);
-  const selected = { ...h.selected, link: target, event: { title: 'Liverpool vs Everton' }, readOnly: true,
-    line: { question: 'Total goals' } };
+  const selected = await h.select();
   const held = { holding: h.state.held[0], status: 'Open', inventory: snapshot.inventory, linked: [], shares: 8 };
   const { PositionOverview } = h.f.load('position/PositionOverview.tsx', {
     ...h.hosts, '../useDetailBack': { useDetailBack: () => h.f.router.back },
     '../AccessDraftSheet': { useAccessDraft: () => null }, '../polymarket.navigation': nav,
-    './positionLink': links, './exposure': { ...exposure, positionStatus: () => 'Open' },
+    './positionLink': links, './exposure': exposure,
     './readExposure': { readExposure: async () => ({ selected, position: held, history: [] }) },
   });
   await act(async () => h.tree.update(React.createElement(PositionOverview, { target: links.parsePositionLink(href.params) })));
   await h.press('Sell shares');
-  assert.equal(h.all('SellReviewSheet')[0].props.target, target);
+  assert.equal(access.sameTarget(h.all('SellReviewSheet')[0].props.target, target), true);
   assert.equal(h.all('SellReviewSheet')[0].props.wallet, owner.wallet);
 });
 
@@ -472,12 +526,13 @@ test('the close-only sale setup reviews one outcome operator and rechecks it wit
     './accessReturn': access, './limitBuy': {}, './marketBuy': {},
     './OperationConfirm': { OperationConfirm: 'Approve' }, './operationGuard': operations,
     './operationRecovery': { ...recovery, approveTrading: async (_c: unknown, _o: unknown, subject: string, _a: unknown,
-      allowed: () => Promise<boolean>) => {
+      allowed: () => Promise<boolean>, selected: unknown) => {
       assert.equal(subject, 'erc1155:token:exchange');
+      assert.equal(selected, target);
       return allowed();
     } },
     './tradePermissions': {
-      missingPermissions: () => assert.fail('must not request a cash permission'),
+      missingBuyPermissions: () => assert.fail('must not request a cash permission'),
       missingSalePermissions: async () => [{ standard: 'erc1155', subject: 'erc1155:token:exchange' }],
     },
     './orderUnits': amounts, './polymarket.api': {},
@@ -486,6 +541,7 @@ test('the close-only sale setup reviews one outcome operator and rechecks it wit
   await act(async () => { setup = create(React.createElement(SetupConfirmation, props)); });
   t.after(async () => { await act(() => setup.unmount()); });
   const approval = setup.root.findByType('Approve' as never).props;
+  assert.equal(approval.intent.target, target);
   assert.equal(await approval.dispatch(), true);
   h.state.approved = true;
   assert.equal(await approval.dispatch(), false);
