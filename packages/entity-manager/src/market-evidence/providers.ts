@@ -8,7 +8,8 @@ export type Adapters = Record<Instrument['provider'], Adapter>;
 const key = (x: unknown): x is string => typeof x === 'string' && /^[A-Za-z0-9][\w.:-]{0,119}$/.test(x);
 
 export function verified(m: Instrument): boolean {
-  if (!m || m.verified !== true || !isEntityId(m.assetId) || !key(m.instrumentId) || !key(m.baseUnit) ||
+  if (!m || m.verified !== true || !isEntityId(m.assetId) || m.assetId !== m.assetId.toLowerCase() ||
+      !key(m.instrumentId) || !key(m.baseUnit) ||
       !key(m.venue) || !key(m.currency) || !['bitcoin','crypto','other'].includes(m.kind) ||
       !validSchedule(m.schedule)) return false;
   if (m.provider === 'hyperliquid') return m.venue === 'hyperliquid' && m.market === 'perp' &&
@@ -22,7 +23,10 @@ export const instrumentKey = (m: Omit<Instrument, 'kind' | 'schedule' | 'verifie
   [m.provider, m.venue, m.market, m.instrumentId, m.currency, m.network ?? '', m.contract ?? ''].join('|');
 
 export function exactMapping(assetId: string, registry: Instrument[]): Instrument | undefined {
-  const matches = registry.filter(m => m?.assetId === assetId);
+  // PostgreSQL treats UUID case variants as one key. Count aliases before
+  // validating the single canonical mapping so none can shadow another.
+  if (!isEntityId(assetId) || assetId !== assetId.toLowerCase()) return;
+  const matches = registry.filter(m => isEntityId(m?.assetId) && m.assetId.toLowerCase() === assetId);
   if (matches.length !== 1 || !verified(matches[0])) return;
   const [m] = matches;
   if (registry.some(other => other !== m && other?.provider === m.provider && other.instrumentId === m.instrumentId)) return;

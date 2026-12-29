@@ -85,10 +85,10 @@ export async function captureItemMarketEvidence(input: Capture): Promise<Snapsho
     }
     return result;
   }
-  return Promise.all([...new Set(input.assetIds)].map(async (id, i) => {
+  return Promise.all([...new Set(input.assetIds.map(id => id.toLowerCase()))].map(async (id, i) => {
     const m = exactMapping(id, registry);
     if (!valid || !m || i >= 8) return evidence(item, id, m, { points: [], failure: !valid ? 'invalid_time' :
-      i >= 8 ? 'budget' : registry.some(r => r?.assetId === id) ? 'ambiguous_mapping' : 'no_mapping' });
+      i >= 8 ? 'budget' : registry.some(r => typeof r?.assetId === 'string' && r.assetId.toLowerCase() === id) ? 'ambiguous_mapping' : 'no_mapping' });
     const peers = m.kind === 'crypto' ? registry.filter(b => b?.kind === 'bitcoin' &&
       b.market === m.market && b.provider === m.provider && b.currency === m.currency && exactMapping(b.assetId, registry)) : [];
     const btc = peers.length === 1 ? peers[0] : null;

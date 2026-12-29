@@ -1,6 +1,6 @@
 import { it, expect, vi } from 'vitest';
 import { captureItemMarketEvidence } from './capture.js';
-import { marketAdapters, exactMapping } from './providers.js';
+import { marketAdapters, exactMapping, verified } from './providers.js';
 import { perp, btc, spot, item, cutoff, assetId, point } from './fixtures.js';
 import { evidenceOptions } from '../config.js';
 
@@ -26,6 +26,28 @@ it('requires exact mappings, excludes incomplete hours and never treats rolling 
   expect(exactMapping(spot.assetId,[{...spot,network:'network'}])).toBeUndefined();
   expect(evidenceOptions({})).toBeUndefined();
   expect(evidenceOptions({ENTITY_MANAGER_MARKET_EVIDENCE:'true',ENTITY_MANAGER_VERIFIED_INSTRUMENTS:'invalid'})).toBeUndefined();
+});
+
+it('rejects UUID case aliases before selecting either instrument or making a provider request', async () => {
+  const id = 'abcdef00-0000-4000-8000-000000000001';
+  const canonical = { ...spot, assetId: id, instrumentId: 'token-one' };
+  const alias = { ...spot, assetId: id.toUpperCase(), instrumentId: 'token-two' };
+  expect(verified(alias)).toBe(false);
+  expect(exactMapping(id, [canonical])).toBe(canonical);
+  expect(exactMapping(alias.assetId, [canonical])).toBeUndefined();
+  const registry = [alias, canonical];
+  for (const mapping of registry) expect(exactMapping(mapping.assetId, registry)).toBeUndefined();
+  const request = vi.fn(async () => [point(cutoff, 10)]);
+  const input = { item, assetIds: [alias.assetId, id], registry, clock: () => cutoff + 1000,
+    adapters: { hyperliquid: request, coingecko: request } };
+  expect(await captureItemMarketEvidence(input)).toMatchObject([
+    { assetId: id, instrument: undefined, end: { reason: 'ambiguous_mapping' } },
+  ]);
+  expect(request).not.toHaveBeenCalled();
+  expect(await captureItemMarketEvidence({ ...input, registry: [canonical] })).toMatchObject([
+    { assetId: id, instrument: { assetId: id, instrumentId: 'token-one' } },
+  ]);
+  expect(request).toHaveBeenCalledOnce();
 });
 
 it('bounds hung providers, isolates rate limits and never calls on invalid time',async()=>{

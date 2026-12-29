@@ -38,6 +38,7 @@ create function atlas.item_asset_candidates(
 ) returns uuid[] language plpgsql stable security definer set search_path = '' as $$
 declare
   report text;
+  normalized_report text;
   coin_ids text;
   primary_id uuid;
 begin
@@ -71,11 +72,14 @@ begin
   if report ~* '\m(wrapped|bridged|staked|synthetic|tokeni[sz]ed|perpetuals?|perps?|futures?)\M' then
     return '{}';
   end if;
+  normalized_report := ' ' || atlas.norm_alias(report) || ' ';
   return array(
     with mentions as (
-      select distinct words[1] as label
+      -- Require the start of the report or an intact lowercase word before
+      -- the name. Never resume inside a prefixed or mixed-case phrase.
+      select distinct words[1] as label, ' ' || atlas.norm_alias(words[1]) || ' ' as token
         from regexp_matches(report collate "C",
-          '(?:^|[[:space:]"(])([A-Z][A-Za-z0-9]*(?: [A-Z][A-Za-z0-9]*)*)(?![[:space:]]+[A-Z])(?=$|[[:space:]]|[.,;!?")](?:$|[[:space:]]))',
+          '(?:^|(?:^|[[:space:]])[a-z]+[[:space:]]+)["(]?([A-Z][A-Za-z0-9]*(?: [A-Z][A-Za-z0-9]*)*)(?![[:space:]]+[A-Z])(?=$|[[:space:]]|[.,;!?")](?:$|[[:space:]]))',
           'g') words
     )
     select distinct a.id from mentions m
@@ -83,14 +87,20 @@ begin
       join atlas.assets a on a.id = bound.primary_asset_id and a.name = m.label
      where a.id is distinct from primary_id and m.label ~ '[a-z]'
        and trim(a.symbol) <> '' and trim(a.type::text) <> ''
-       and not exists (select 1 from atlas.assets other
-         where lower(other.symbol) = lower(m.label)
-            or (other.id <> a.id and atlas.norm_alias(other.name) = atlas.norm_alias(m.label)))
-       and not exists (select 1 from atlas.entities other where other.id <> bound.id and other.status = 'active'
-         and atlas.norm_alias(other.name) = atlas.norm_alias(m.label))
-       and not exists (select 1 from atlas.entity_candidates_any(array[m.label]) candidate where candidate.entity_id <> bound.id)
-       and not exists (select 1 from atlas.entity_alias_conflicts conflict
-         where conflict.norm_alias = atlas.norm_alias(m.label) and conflict.resolved_at is null)
+       and not exists (select 1 from atlas.assets other where lower(other.symbol) = lower(m.label))
+       -- A registered name can include punctuation or lowercase words which
+       -- split the expression above. Reject fragments and exact collisions.
+       and not exists (
+         select 1 from (
+           select atlas.norm_alias(name) as label from atlas.assets where id <> a.id
+           union all select atlas.norm_alias(name) from atlas.entities where id <> bound.id and status = 'active'
+           union all select x.norm_alias from atlas.entity_aliases x join atlas.entities e on e.id = x.entity_id
+                       where e.id <> bound.id and e.status = 'active'
+           union all select norm_alias from atlas.entity_alias_conflicts where resolved_at is null
+         ) other
+         where strpos(' ' || other.label || ' ',m.token) > 0
+           and strpos(normalized_report,' ' || other.label || ' ') > 0
+       )
      order by a.id
   );
 end $$;

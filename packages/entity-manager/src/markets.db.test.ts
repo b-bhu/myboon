@@ -226,7 +226,7 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
   let admin: pg.Pool;
   let worker: pg.Pool;
   let entityId: string;
-  const [primary, a, b, c] = [1, 2, 3, 4].map(n => `00000000-0000-4000-8000-00000000000${n}`);
+  const [primary, a, b, c] = [1, 2, 3, 4].map(n => `abcdef00-0000-4000-8000-00000000000${n}`);
   const hour = 3_600_000;
   const anchor = Date.now() - 4 * hour;
   const at = (hours: number, offset = 0) => new Date(anchor + hours * hour + offset).toISOString();
@@ -357,6 +357,26 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     }
   });
 
+  it('rejects suffixes and fragments of longer instrument names on the same registry', async () => {
+    await bind();
+    await admin.query(`with extra as (
+      insert into atlas.assets (id,name,symbol,type)
+        select atlas.uuidv7(),label,symbol,'spot' from (values
+          ('Cash','CSH'), ('Bitcoin Cash','BCH'), ('iShares Amber Protocol','IAP'),
+          ('Amber Protocol, Inc','API'), ('Amber Protocol labs','APL')) t(label,symbol)
+        returning id,name,symbol
+    ) insert into atlas.entities(slug,name,type,primary_asset_id) select lower(symbol),name,'asset',id from extra`);
+    for (const text of ['Issuer lists xBitcoin Cash.', 'Issuer licensed technology from iShares Amber Protocol.',
+      'Issuer licenses Amber Protocol, Inc.', 'Issuer licenses Amber Protocol labs.', 'Issuer lists xyz:Bitcoin Cash.',
+      'Issuer licenses Amber Protocol.']) {
+      const itemId = await story(at(0), true, text);
+      const signalId = (await admin.query('select signal_id from atlas.entity_items where id=$1', [itemId])).rows[0].signal_id;
+      const result = await resolveItemCandidateIds(worker, { entityId, itemId, revision: '1', signalId },
+        { candidateMappings: '[]' });
+      expect(result, text).toEqual(text === 'Issuer licenses Amber Protocol.' ? [a] : []);
+    }
+  });
+
   it('requires an active unique primary binding on the exact public origin and rejects an ambiguous alias', async () => {
     const itemId = await story(at(0), true, 'Issuer licenses Amber Protocol.');
     const signalId = (await admin.query('select signal_id from atlas.entity_items where id=$1', [itemId])).rows[0].signal_id;
@@ -382,7 +402,8 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     const item = { entityId, itemId, revision: '1', signalId };
     const unique = { ...spot, assetId: a };
     for (const raw of [[], [{ ...unique, instrumentId: 'other' }], [{ ...unique, verified: false }],
-      [unique, { ...unique, assetId: b }], [unique, { ...unique, instrumentId: 'other' }]]) {
+      [unique, { ...unique, assetId: b }], [unique, { ...unique, instrumentId: 'other' }],
+      [unique, { ...unique, assetId: a.toUpperCase(), instrumentId: 'token-two' }]]) {
       const registry = instrumentRegistry({ ENTITY_MANAGER_VERIFIED_INSTRUMENTS: JSON.stringify(raw) });
       expect(await resolveItemCandidateIds(worker, item, { registry, candidateMappings: '[]' })).toEqual([]);
     }
