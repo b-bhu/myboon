@@ -4,10 +4,11 @@ import { sizeOrder } from '../minimumOrderSize';
 
 test('sized orders use SDK dollars for FOK and outcome shares for GTD and GTC', async (t) => {
   // Avoid importing the native wallet and React Native runtime into node.
-  for (const name of ['@/lib/api', '../polymarket.signing']) {
+  for (const name of ['@/lib/api', '../polymarket.signing', '@react-native-async-storage/async-storage']) {
     const id = require.resolve(name);
     const previous = require.cache[id];
-    require.cache[id] = { loaded: true, exports: { POLYMARKET_BUILDER_CODE: 'fixture' } } as NodeModule;
+    require.cache[id] = { loaded: true, exports: { POLYMARKET_BUILDER_CODE: 'fixture',
+      default: { getItem: async () => null } } } as NodeModule;
     t.after(() => {
       if (previous) require.cache[id] = previous;
       else delete require.cache[id];
@@ -21,6 +22,7 @@ test('sized orders use SDK dollars for FOK and outcome shares for GTD and GTC', 
     return { ok: true, status: 'matched', makingAmount: 1.4, takingAmount: 5 };
   };
   const client = {
+    account: { signer: 'signer', wallet: 'wallet' },
     estimateMarketPrice: async () => 0.28,
     placeMarketOrder: record,
     placeLimitOrder: record,

@@ -35,6 +35,7 @@ function load(file, mocks = {}) {
 }
 
 const api = load('polymarket.api', {
+  './legacyDispatch': { legacyAllowed: async () => true },
   './catalog/search': {},
   './catalog/feed': {},
   './catalog/crypto': {},
@@ -105,6 +106,7 @@ test('order estimate, placement, open orders and account trades all use the same
   const submitted = [];
   const row = { id: 'order', assetId: '123', conditionId: condition, sizeMatched: '2', makerOrders: [] };
   const client = {
+    account: { signer: owner, wallet: owner },
     estimateMarketPrice: async params => { submitted.push(params); return 0.5; },
     placeMarketOrder: async params => {
       submitted.push(params);
@@ -129,6 +131,7 @@ test('order estimate, placement, open orders and account trades all use the same
 
 test('cancellation at placement is a definitive no-fill without a resting order', async () => {
   const client = {
+    account: { signer: owner, wallet: owner },
     placeLimitOrder: async () => ({
       ok: false, code: sdk.OrderResponseErrorCode.CANCELED, message: 'Order canceled at placement',
     }),

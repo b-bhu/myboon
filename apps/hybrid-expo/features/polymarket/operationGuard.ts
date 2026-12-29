@@ -107,12 +107,15 @@ const orderRevisions = new Map<string, number>();
 export function orderRevision(owner: OperationOwner) {
   return orderRevisions.get(operationKey(owner)) ?? 0;
 }
+
+export async function readOperationJournal(storage: Pick<Storage, 'getItem'>, owner: OperationOwner) {
+  const key = operationKey(owner);
+  await writers.get(key);
+  return parse(await storage.getItem(key), key);
+}
+
 export function createOperationGuard(storage: Storage, enabled: () => boolean) {
-  async function list(owner: OperationOwner) {
-    const key = operationKey(owner);
-    await writers.get(key);
-    return parse(await storage.getItem(key), key);
-  }
+  const list = (owner: OperationOwner) => readOperationJournal(storage, owner);
   function subscribe(owner: OperationOwner, refresh: () => void) {
     const key = operationKey(owner);
     const notify = (next: string) => { if (key === next) refresh(); };

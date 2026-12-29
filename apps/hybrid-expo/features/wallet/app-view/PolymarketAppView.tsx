@@ -523,8 +523,9 @@ export function PolymarketAppView({
           onWithdraw={handleOpenMoveWithdraw}
         />}
 
-        {preview && !suspended && accountState === 'ready' && walletAddress && deposit && poly.client &&
-          <ProfileOperations key={walletScopedKey} owner={{ signer: walletAddress, wallet: deposit }} client={poly.client} />}
+        {!compact && !suspended && accountState === 'ready' && walletAddress && deposit && poly.client &&
+          <ProfileOperations key={walletScopedKey} owner={{ signer: walletAddress, wallet: deposit }}
+            client={poly.client} recoveryOnly={!preview} />}
         {/* The Polymarket settings stay reachable from the app view (#773). */}
         <View style={styles.gearRow}>
           <AppTopBarIconButton

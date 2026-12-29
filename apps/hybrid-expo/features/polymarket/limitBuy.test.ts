@@ -124,10 +124,11 @@ test('crossing offers preview only eligible levels and require matching fresh ca
 });
 
 test('SDK rejects missing deadlines without GTC fallback and preserves GTD metadata, actual fills and cancellation', async t => {
-  for (const name of ['@/lib/api', './polymarket.signing']) {
+  for (const name of ['@/lib/api', './polymarket.signing', '@react-native-async-storage/async-storage']) {
     const id = require.resolve(name);
     const previous = require.cache[id];
-    require.cache[id] = { loaded: true, exports: { POLYMARKET_BUILDER_CODE: 'fixture' } } as NodeModule;
+    require.cache[id] = { loaded: true, exports: { POLYMARKET_BUILDER_CODE: 'fixture',
+      default: { getItem: async () => null } } } as NodeModule;
     t.after(() => {
       if (previous) require.cache[id] = previous;
       else delete require.cache[id];
@@ -142,6 +143,7 @@ test('SDK rejects missing deadlines without GTC fallback and preserves GTD metad
   let indexed = true;
   let matched = '5';
   const client = {
+    account: { signer: 'signer', wallet: 'wallet' },
     placeLimitOrder: async (request: unknown) => {
       calls.push(request);
       return { ok: true, orderId: 'order', status: 'matched', makingAmount: '1.43', takingAmount: '5' };

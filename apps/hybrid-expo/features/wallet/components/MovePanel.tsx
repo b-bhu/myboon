@@ -469,7 +469,8 @@ function MoveComposer({
 
   const fromOption = sources.find((row) => samePlace(row.place, fromPick.place));
   const withdrawal = idOf(fromPick.place) === 'polymarket';
-  const guarded = !!transfer?.preview && (withdrawal || idOf(toPick.place) === 'polymarket');
+  const prediction = withdrawal || idOf(toPick.place) === 'polymarket';
+  const guarded = !!transfer?.preview && prediction;
   const toOption = destinations.find((row) => samePlace(row.place, toPick.place));
   const fromHolding = fromOption?.place.kind === 'token' ? fromOption.place.token : null;
   const missing =
@@ -980,8 +981,10 @@ function MoveComposer({
       return action('Balances unavailable · Retry', retryBalances);
     if (dataLoading) return <MoveSliderOff small="Loading balances…" strong="" />;
     if (guarded && transfer.loading) return <MoveSliderOff small="Checking cash and limits…" strong="" />;
-    if (guarded && transfer.sourceDebitRisk)
+    if (prediction && transfer?.sourceDebitRisk)
       return <MoveSliderOff small="Bridge failed. Refund unverified." strong="Do not send again" />;
+    if (prediction && !guarded && transfer?.error && transfer.identity)
+      return action(transfer.error + '. Retry', transfer.retry);
     if (guarded && transfer.error) return action(transfer.error + '. Retry', transfer.retry);
     if (guarded && withdrawal && protectedCash == null) return action('Could not verify available cash. Retry', transfer.retry);
     if (guarded && withdrawal && protectedCash === 0) return <MoveSliderOff small="No available pUSD" strong="Open orders reserve cash" />;

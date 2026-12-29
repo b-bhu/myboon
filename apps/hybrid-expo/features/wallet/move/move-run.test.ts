@@ -33,6 +33,7 @@ import assert from 'node:assert/strict';
 import type { Connection } from '@solana/web3.js';
 import type { MovePlace, MoveRun, MoveStep } from './move-plan';
 import type { MoveRunContext, MoveRunDependencies } from './move-run-store';
+import { createOperationGuard } from '@/features/polymarket/operationGuard';
 import { moneyLocation } from './move-plan';
 import { MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from './move-errors';
 
@@ -115,6 +116,8 @@ function context(readBalances?: MoveRunContext['readBalances']): MoveRunContext 
     signMessage: async (message: Uint8Array) => message,
     polymarketClient: { kind: 'client' },
     polymarketDepositWalletAddress: '0xdw',
+    prediction: { owner: { signer: '0xaa', wallet: '0xdw' }, current: () => true, credit: async () => null,
+      guard: createOperationGuard({ getItem: async () => null, setItem: async () => assert.fail() }, () => false) },
     readBalances: readBalances ?? (async () => new Map(balances)),
   };
 }

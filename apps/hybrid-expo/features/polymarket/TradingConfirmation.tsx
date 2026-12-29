@@ -13,7 +13,7 @@ import { approveTrading, matchesOwner, recoverApproval, recoverOrder } from './o
 import { missingBuyPermissions, type PermissionScope } from './tradePermissions';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
 import { units } from './orderUnits';
-import { fetchOrderbook, postReviewedOrder } from './polymarket.api';
+import { fetchOrderbook, postReviewedOrder, reconciledOrders } from './polymarket.api';
 import { OrderReceipts, useOrderReceipt } from './OrderReceiptSheet';
 
 export { operationsEnabled } from './OperationConfirm';
@@ -27,6 +27,12 @@ type Buy = Account & {
 function status({ client, owner }: Account) {
   return async (row: OperationAttempt, current: () => boolean) => {
     const valid = () => current() && matchesOwner(client, owner);
+    if (row.kind === 'cancel') {
+      if (!valid() || !row.orderId || row.orderId !== row.subject) return 'pending';
+      const snapshot = await reconciledOrders(client);
+      return valid() && snapshot.current?.() && snapshot.closedOrders?.some(item => item.id === row.orderId && !item.unverified)
+        ? 'completed' : 'pending';
+    }
     if (row.kind !== 'setup') return recoverOrder(client, owner, row, valid);
     return recoverApproval(client, owner, row, current);
   };
@@ -128,20 +134,24 @@ export function SetupConfirmation({ client, owner, refresh, scope, target }: Set
   </View>;
 }
 
-export function ProfileOperations({ client, owner }: Account) {
+export function ProfileOperations({ client, owner, recoveryOnly = false }: Account & { recoveryOnly?: boolean }) {
   const { rows, error, retry } = useOperations(owner);
   if (!matchesOwner(client, owner)) return null;
-  const unresolved = rows?.filter(row => ['buy', 'sell', 'setup'].includes(row.kind) &&
+  const unresolved = rows?.filter(row => (['buy', 'sell', 'setup'].includes(row.kind) || recoveryOnly) &&
     (row.state === 'prepared' || row.state === 'pending'));
   return <>
     {error && <CheckAction label="Couldn’t load pending operations. Retry" onPress={retry} />}
-    {rows && <OrderReceipts client={client} owner={owner} rows={rows} />}
+    {rows && <OrderReceipts client={client} owner={owner} rows={rows} recoveryOnly={recoveryOnly} />}
     {unresolved?.map(({ id, kind, subject, target, orderId, createdAt }) => <View key={id} style={styles.section}>
-      <Text style={styles.text}>{kind === 'setup' ? 'Trading approval' : kind === 'buy' ? 'Buy' : 'Sell'}
+      <Text style={styles.text}>{{ setup: 'Trading approval', buy: 'Buy', sell: 'Sell', cancel: 'Cancellation',
+        move: 'Transfer', claim: 'Claim' }[kind]}
         {target && ' / ' + target.marketId + ' / ' + target.side.toUpperCase()} / {new Date(createdAt).toUTCString()}</Text>
       {!!orderId && <Text style={styles.text}>Order {orderId}</Text>}
-      <OperationConfirm intent={{ owner, subject, kind, target }} reviewKey={id} eligible={false}
-        label="" secondaryText="" verify={status({ client, owner })} />
+      {kind === 'move' || kind === 'claim' ?
+        <Text style={styles.text}>{kind === 'move' ? 'Check the original transfer in Wallet Move.' :
+          'Claim pending verification. Do not submit again.'}</Text> :
+        <OperationConfirm intent={{ owner, subject, kind, target }} reviewKey={id} eligible={false}
+          label="" secondaryText="" verify={status({ client, owner })} />}
     </View>)}
   </>;
 }

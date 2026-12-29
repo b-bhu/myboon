@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm';
 import React from 'react';
 import ts from 'typescript';
 import { semantic, tokens } from '@/theme';
+import * as legacy from './legacyDispatch';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -29,6 +30,7 @@ export function navigationFixture() {
   };
   const modules: Record<string, unknown> = {
     react: React,
+    './legacyDispatch': legacy,
     '@/components/ui/AmountInput': { AmountInput: 'AmountInput' },
     './usePolymarketUserStream': { usePolymarketUserStream() {} },
     './fundingReturn': { beginFunding: () => ({ cancel() {}, credited: () => true }) },
