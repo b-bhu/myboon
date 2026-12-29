@@ -21,13 +21,13 @@ const atlasEntityIds = [
   '01a17278-acb3-7ccd-8ec1-4a9d8baf6732',
 ]
 
-function app(fetchImpl: typeof fetch, prices?: HyperliquidQuotes) {
+function app(fetchImpl: typeof fetch, prices?: HyperliquidQuotes, replay = true) {
   return createStoryRoutes({
     supabaseUrl: 'https://project.supabase.co',
     serviceRoleKey: 'service-role-test-key',
     ...(prices ? { prices } : {}),
     fetch: (input,init) => new URL(String(input)).pathname.endsWith('/story_switch')
-      ? Promise.resolve(jsonResponse([{reviewed:false}])) : fetchImpl(input,init),
+      ? Promise.resolve(jsonResponse([{reviewed:false,...(replay ? {replay_isolated:true} : {})}])) : fetchImpl(input,init),
     now: () => ATLAS_NOW,
     legacyDiscovery: true,
   })
@@ -221,6 +221,21 @@ test('Story Atlas list selects eligible active entities by latest development an
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/entities')).length, 1)
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/public_story_items') && !isWindowRead(url)).length, 6)
   assert.equal(requests.filter(({ url }) => isWindowRead(url)).length, 1)
+  for (const { url } of requests.filter(({ url }) => url.pathname.endsWith('/public_story_items'))) {
+    assert.equal(url.searchParams.get('is_replay'), 'eq.false')
+  }
+})
+
+test('legacy discovery tolerates a pre-replay schema and never retries a failed isolated read unfiltered', async () => {
+  const checks: Array<string|null> = []
+  const request: typeof fetch = async input => {
+    const url = new URL(String(input))
+    checks.push(url.searchParams.get('is_replay'))
+    return checks.length === 1 ? jsonResponse([]) : new Response('unavailable', {status:503})
+  }
+  assert.equal((await app(request,undefined,false).request('/')).status,200)
+  assert.ok((await app(request).request('/')).status >= 500)
+  assert.deepEqual(checks,[null,'eq.false'])
 })
 
 test('Story Atlas list returns an entity with a production UUIDv7 id', async () => {

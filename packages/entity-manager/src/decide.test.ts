@@ -84,6 +84,13 @@ describe('validateDecision', () => {
 });
 
 describe('decide', () => {
+  it('keeps live reader review pending when a negative verdict has no explanation', async () => {
+    const llm = async () => JSON.stringify({ decision: 'story', title: 'T', summary: 'S', readerValue: false });
+    const result = await decide(entity, items, handoff(), { llm });
+    expect(result.decision).toBe('story');
+    expect(result).not.toHaveProperty('readerValue');
+    expect(result).not.toHaveProperty('readerReason');
+  });
   const profile: EntityProfile = {
     fields: {
       purpose: {
