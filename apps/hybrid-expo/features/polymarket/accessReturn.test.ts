@@ -77,10 +77,10 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
   let feeReads = 0;
   const secure = {
     account: { wallet: '0xbb' }, fetchClosedOnlyMode: async () => restricted,
-    fetchTradingApprovalsState: async () => ({ isFullyApproved: approval }),
+    fetchTradingApprovalsState: async () => assert.fail('The bulk grant list is not a buy permission check'),
   };
   const { readDraft, resolveDraftSelection, readVenueAccess } = navigationFixture().load('accessReads.ts', {
-    './tradePermissions': { missingPermissions: async () => approval ? [] : ['test'] },
+    './tradePermissions': { missingBuyPermissions: async () => approval ? [] : ['test'] },
     '@polymarket/client/actions': {
       fetchMarketInfo: async () => { feeReads++; return { negRisk: true, tokens: [{ assetId: '102' }], tickSize: .01,
         feeInfo: { rate: .05, exponent: 1 } }; },
@@ -107,7 +107,8 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
   assert.equal((await readVenueAccess(secure, '0xbb')).venue, 'close-only');
   assert.equal((await readVenueAccess(secure, '0xCC')).venue, 'unknown');
   restricted = false;
-  assert.equal((await readVenueAccess(secure, '0xBB')).approved, false);
+  assert.equal((await readVenueAccess(secure, '0xBB')).approved, null);
+  assert.equal((await readVenueAccess(secure, '0xBB', 'v2')).approved, false);
   approval = true;
   const result = await readDraft(target, secure, '0xbb');
   assert.equal(result.permissionScope, 'v2', 'V2 needs neither a Gamma risk flag nor a CTF token lookup');
@@ -159,7 +160,7 @@ test('V1 grants require matching Gamma, CLOB market and token risk before readin
   } });
   const { readDraft } = navigationFixture().load('accessReads.ts', {
     '@polymarket/client/actions': { fetchMarketInfo, fetchNegRisk, fetchBuilderFeeRates: async () => null },
-    './tradePermissions': { missingPermissions: async (_: string, scope: string) => { scopes.push(scope); return ['grant']; } },
+    './tradePermissions': { missingBuyPermissions: async (_: string, scope: string) => { scopes.push(scope); return ['grant']; } },
     '@/lib/api': { fetchWithTimeout: async () => Response.json({ blocked: false }) },
     './accountOverview': {}, './polymarket.api': {}, './polymarket.signing': {}, './position/buyExposure': {},
     './catalog/client': { client: sdk }, './catalog/model': model, './catalog/rounds': rounds,
