@@ -1,5 +1,6 @@
 import type { MarketPoint } from '@/features/charts';
 import { normalizeMarketPoints } from '@/features/charts/market-chart.normalization';
+import type { BinaryDetail } from './details';
 
 // The SDK accepts at most 15 days per request, at least 60s per bucket.
 // There is no verified starting timestamp for "All".
@@ -13,6 +14,15 @@ export type OddsRange = keyof typeof ranges;
 export const oddsRanges = Object.keys(ranges) as OddsRange[];
 export type RoundBounds = { start: number; end: number };
 export type OddsWindow = { from: number; through: number; bucketMs: number };
+
+export type HistoryTiming = Pick<BinaryDetail, 'observedEnd' | 'deadline' | 'closed' | 'resolved'>;
+
+// Only use the detail's vetted cutoff, after the fixture reader has removed
+// kickoff-equivalent deadlines. Losing access is not evidence of market closure.
+export function historicalEnd(timing?: HistoryTiming) {
+  if (!timing || (!timing.closed && !timing.resolved)) return undefined;
+  return timing.observedEnd ?? timing.deadline ?? undefined;
+}
 
 export function oddsWindow(range: OddsRange, now: number, round?: RoundBounds, settledAt?: number | null): OddsWindow {
   if (round) return {

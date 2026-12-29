@@ -100,7 +100,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
     : !inspected.book.asks.length ? 'No asks available for ' + inspected.label + '.' : null;
   const sides = outcomes.flatMap((o, i) => o.target ? [{
     ...o.target, label: o.label, color: i === 0 ? semantic.sentiment.positive : semantic.sentiment.negative,
-    live: status === 'Open', historyEnd: status === 'Open' ? undefined : detail.historyEnd,
+    live: status === 'Open', timing: detail,
   }] : []);
   const winners = row?.winners?.some(o => o.assetId === inspected.target?.assetId) ? row.winners : undefined;
   const comparison = winners ?? sides;

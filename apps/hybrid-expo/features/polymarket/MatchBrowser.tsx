@@ -126,7 +126,7 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
     const side = line.detail.outcomes[0];
     if (line.group !== 'Winner' || !side?.target || !/^yes$/i.test(line.market.outcomes[side.side].label.trim())) return [];
     return [{ ...side.target, label: line.label, live: line.detail.active && !line.detail.closed && !line.detail.resolved,
-      historyEnd: line.detail.historyEnd }];
+      timing: line.detail }];
   }).map((asset, i) => ({ ...asset, color: [tokens.colors.accent, tokens.colors.viridian, tokens.colors.vermillion][i] }));
   const categories = [...new Set(lines.map(l => l.category))];
   const active = category ?? current?.category;

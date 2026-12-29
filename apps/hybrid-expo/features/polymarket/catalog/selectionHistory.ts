@@ -5,7 +5,7 @@ import type { MarketPoint } from '@/features/charts';
 import type { PricePoint } from '../polymarket.types';
 import { fetchOddsHistory, fetchPriceHistory } from './reads';
 import { withLivePoint } from './selection';
-import { appendObservation, oddsSamples, oddsWindow, type OddsRange, type RoundBounds } from './oddsAdapter';
+import { appendObservation, historicalEnd, oddsSamples, oddsWindow, type HistoryTiming, type OddsRange, type RoundBounds } from './oddsAdapter';
 import type { MarketState } from './stream';
 
 type History = { key: string; lines: PricePoint[][]; failed: boolean };
@@ -59,7 +59,7 @@ type Observations = { key: string; lines: MarketPoint[][] };
 type Snapshot = Observations & { revision: string; loading: boolean; failed: boolean; paused: boolean };
 export type OddsAsset = {
   assetId: string; version: string | null | undefined; conditionId: string;
-  label: string; color: string; live: boolean; historyEnd?: number;
+  label: string; color: string; live: boolean; timing?: HistoryTiming;
 };
 export type OddsStream = MarketState & { priceTimes?: Record<string, number> };
 
@@ -73,8 +73,8 @@ export function useOddsHistory(
   const ids = assets.map(a => a.assetId).join(',');
   const start = round?.start;
   const end = round?.end;
-  const settledAt = assets.length && assets.every(a => !a.live && a.historyEnd)
-    ? Math.max(...assets.map(a => a.historyEnd!)) : undefined;
+  const ends = assets.map(a => historicalEnd(a.timing));
+  const settledAt = ends.length && ends.every((end): end is number => end != null) ? Math.max(...ends) : undefined;
   const key = JSON.stringify([range, start, end, settledAt, assets.map(a => [a.version, a.conditionId, a.assetId])]);
   const bounds = useCallback(() => oddsWindow(range, Date.now(),
     start != null && end != null ? { start, end } : undefined, settledAt), [range, start, end, settledAt]);

@@ -60,9 +60,8 @@ export function questionDetail(m: Market, event: Match | null, root: Match | nul
     category: m.category || event?.category, image: m.image || m.icon || event?.image || event?.icon,
     terms: m.description || event?.description || root?.description,
     source: m.resolution.source || event?.resolution.source || root?.resolution.source,
-    historyEnd: [m.state.closedTime, event?.schedule.finishedAt, root?.schedule.finishedAt,
-      event?.schedule.closedTime, root?.schedule.closedTime].map(kickoff).find(Number.isFinite)
-      ?? (deadlines.length ? Math.min(...deadlines) : undefined),
+    observedEnd: [m.state.closedTime, event?.schedule.finishedAt, root?.schedule.finishedAt,
+      event?.schedule.closedTime, root?.schedule.closedTime].map(kickoff).find(Number.isFinite),
     volume: volume !== null && volume >= 0 ? volume : null,
     deadline: deadlines.length ? Math.min(...deadlines) : null,
     resolved: resolutionStatus === 'resolved' || umaResolutionStatus === 'resolved' || umaResolutionStatus === 'settled',
@@ -178,6 +177,7 @@ export async function fetchBinaryDetail(
     : latest.deadline == null ? detail.deadline : Math.min(detail.deadline, latest.deadline);
   const verified = {
     ...detail, outcomes: latest.outcomes, deadline, active: detail.active && latest.active, closed: detail.closed || latest.closed,
+    observedEnd: detail.observedEnd ?? latest.observedEnd,
     resolved: detail.resolved || latest.resolved,
   };
   if (latest.grouped) {

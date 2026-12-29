@@ -8,6 +8,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { navigationFixture } from '../navigationSession.fixture';
 import { mountedOdds } from './oddsAdapter.fixture';
+import { historicalEnd, oddsWindow } from './oddsAdapter';
 import { inspectMarket, inspectPreview } from '../inspection';
 import { buildExecutableBuyQuote } from '../orderbookQuote';
 import * as browser from './matchBrowser';
@@ -100,6 +101,30 @@ test('two- and three-way matches preserve named sides, child-only links and clos
   const three = { ...pair, markets: ['New Zealand', 'Australia', 'Draw'].map((name, n) => market(71 + n, name, 'moneyline')) };
   assert.deepEqual((await browser.readFixture({ id: '10' }, undefined, sdk(three, [])))?.lines.map(l => l.label),
     ['Australia', 'Draw', 'New Zealand']);
+});
+
+test('restricted live and FT without a finish timestamp retain in-play odds after the published kickoff', async () => {
+  const startTime = '2026-12-10T12:00:00Z';
+  const match = { ...root, startTime, endDate: startTime, markets: root.markets.map(m =>
+    ({ ...m, endDate: startTime, gameStartTime: startTime })) };
+  const access = async () => ({ venue: 'restricted', fresh: true });
+  for (const [gameStatus, restricted, at] of [['In Progress', true, 13], ['FT', false, 14]] as const) {
+    const parent = { ...match, restricted, gameStatus, live: restricted };
+    const fixture = await browser.readFixture({ id: parent.id }, undefined, sdk(parent, []), access);
+    const now = Date.UTC(2026, 11, 10, at);
+    assert.equal(fixture?.lines.length, 3);
+    for (const { detail } of fixture!.lines) {
+      assert.equal(detail.active, false);
+      assert.equal(detail.closed, !restricted);
+      assert.equal(historicalEnd(detail), undefined);
+      assert.equal(oddsWindow('1H', now, undefined, historicalEnd(detail)).through, now);
+      if (restricted) assert.equal(historicalEnd({ ...detail, deadline: Date.parse(startTime) }), undefined);
+    }
+  }
+  const finishedTimestamp = '2026-12-10T13:58:00Z';
+  const finished = { ...match, live: false, gameStatus: 'FT', finishedTimestamp };
+  const fixture = await browser.readFixture({ id: finished.id }, undefined, sdk(finished, []));
+  assert.equal(historicalEnd(fixture!.selected!.detail), Date.parse(finishedTimestamp));
 });
 
 test('filtering, exact side identity and restriction checks apply across the whole family', async () => {

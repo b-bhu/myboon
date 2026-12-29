@@ -29,7 +29,7 @@ function Compare({ lines, anchor, attempt }: {
     ...line.detail.outcomes[0].target!,
     label: lines.filter(other => other.label === line.label).length > 1 ? line.detail.question : line.label,
     color: colors[index], live: line.detail.active && !line.detail.closed && !line.detail.resolved,
-    historyEnd: line.detail.historyEnd,
+    timing: line.detail,
   }));
   return (
     <View style={styles.comparison}>
