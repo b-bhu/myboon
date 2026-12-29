@@ -4,6 +4,7 @@ import { matchDetails } from './family';
 import { assetId, kickoff, open, type Match, type Market } from './model';
 import { isCurrentRound, isFastRound } from './rounds';
 import { matchedSides, searchLabels, searchTerms } from './searchTerms';
+import { findMarkets, marketFormat, type Finder } from './marketFinder';
 
 const scopes = {
   Everywhere: '', Sports: 'sports', Crypto: 'crypto', Politics: 'politics', World: 'geopolitics',
@@ -13,13 +14,19 @@ const scopes = {
 } as const;
 export type SearchScope = keyof typeof scopes;
 export const searchScopes = Object.keys(scopes) as SearchScope[];
-export type SearchCriteria = { text: string; scope: SearchScope; shortcut: 'Live' | 'Today' | 'Settled' | null };
+export type SearchCriteria = { text: string; scope: SearchScope; shortcut: 'Live' | 'Today' | 'Settled' | null; finder?: Finder };
 export type SearchCursor = CatalogSearchOptions['cursor'];
 export type SearchLine = {
   id: string;
   label: string;
+  format: Finder['format'];
+  volume: number | null;
+  eventTime: number;
+  closeTime: number;
+  release: boolean;
   status: 'Open' | 'Live' | 'Suspended' | 'Closed' | 'Settled' | 'Upcoming';
-  choices: { label: string; target: PolymarketInspectionTarget | null; probability: number | null }[];
+  choices: { label: string; target: PolymarketInspectionTarget | null; probability: number | null;
+    quote?: { depth: number; ask: number; spread: number | null } }[];
 };
 export type SearchGroup = {
   id: string;
@@ -77,9 +84,11 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
       const state = status(root, event, m, now);
       if (criteria.shortcut === 'Settled' && state !== 'Settled') continue;
       if (criteria.shortcut === 'Live' && state !== 'Live') continue;
-      const at = kickoff(m.sports.gameStartTime ?? event.schedule.startTime ?? root.schedule.startTime ??
-        m.state.endDate ?? event.schedule.endDate);
-      if (criteria.shortcut === 'Today' && new Date(at).toDateString() !== now.toDateString()) continue;
+      const eventTime = kickoff(m.sports.gameStartTime ?? event.schedule.startTime ?? root.schedule.startTime);
+      const ends = [m.state.endDate, event.schedule.endDate, root.schedule.endDate].map(kickoff).filter(Number.isFinite);
+      const closeTime = ends.length ? Math.min(...ends) : NaN;
+      const at = Number.isFinite(eventTime) ? eventTime : closeTime;
+      if (criteria.shortcut === 'Today' && Math.floor(at / 86_400_000) !== Math.floor(now.getTime() / 86_400_000)) continue;
       const fast = isFastRound(event);
       const labels = searchLabels(m);
       const choices = sides.map(side => {
@@ -92,14 +101,20 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
         };
         const target = asset && asset !== opposite && outcome.label?.trim() && (!fast || event.slug)
           && (!event.version || event.version === m.version) ? parseInspectionTarget(identity) : null;
-        const p = outcome.price == null ? NaN : Number(outcome.price);
+        const p = !outcome.price?.trim() ? NaN : Number(outcome.price);
         return { label: labels[side === 'yes' ? 0 : 1]?.trim() || 'Outcome unavailable', target, probability: p >= 0 && p <= 1 ? p : null };
       });
       const title = m.question || m.groupItemTitle || event.title || 'Question unavailable';
       const detail = m.groupItemTitle && !title.includes(m.groupItemTitle) ? m.groupItemTitle : '';
       const id = event.id + ':' + m.id;
       const date = fast && Number.isFinite(at) ? new Date(at).toUTCString() : '';
-      lines.set(id, { id, label: [title, detail, date].filter(Boolean).join('\n'), status: state, choices });
+      const volume = Number(m.metrics.volumeNum ?? m.metrics.volume ?? NaN);
+      lines.set(id, {
+        id, label: [title, detail, date].filter(Boolean).join('\n'), status: state, choices, eventTime, closeTime,
+        volume: Number.isFinite(volume) && volume >= 0 ? volume : null,
+        format: marketFormat(event, m, fast),
+        release: event.tags.some(t => ['releases', 'economic-releases', 'earnings', 'token-launch'].includes(t.slug ?? '')),
+      });
     }
   }
   return {
@@ -113,6 +128,14 @@ export function mergeSearchGroups(previous: SearchGroup[], incoming: SearchGroup
   const groups = new Map(previous.map(group => [group.id, group]));
   for (const group of incoming) {
     const old = groups.get(group.id);
+    // A completed fixture read supersedes partial hits, including stale
+    // prices which no longer pass the user's criteria.
+    if (group.expandedSource && !group.failed) {
+      if (group.lines.length) groups.set(group.id, group);
+      else groups.delete(group.id);
+      continue;
+    }
+    if (old?.expandedSource && !old.failed) continue;
     if (!old) groups.set(group.id, group);
     else {
       const lines = new Map(old.lines.map(line => [line.id, line]));
@@ -123,14 +146,21 @@ export function mergeSearchGroups(previous: SearchGroup[], incoming: SearchGroup
   return [...groups.values()];
 }
 
-export async function searchFamily(id: string, criteria: SearchCriteria, signal: AbortSignal, now = new Date()) {
+async function rawFamily(id: string, criteria: SearchCriteria, signal: AbortSignal, now: Date) {
   const { root, children } = await matchDetails({ id }, undefined, signal);
   if (root.id !== id || root.parentEventId) throw Error('Could not verify fixture');
   return groupLines({ root, events: [root, ...children], fixture: true }, criteria, searchTerms(criteria.text), now, true);
 }
 
+export async function searchFamily(id: string, criteria: SearchCriteria, signal: AbortSignal, now = new Date()) {
+  const group = await rawFamily(id, criteria, signal, now);
+  if (!criteria.finder) return group;
+  const matches = await findMarkets([group], criteria.finder, now.getTime(), signal);
+  return matches[0] ?? { ...group, lines: [] };
+}
+
 export async function searchPage(criteria: SearchCriteria, cursor: SearchCursor, signal: AbortSignal, now = new Date()) {
-  const { scope, shortcut, text } = criteria;
+  const { scope, shortcut, text, finder } = criteria;
   const terms = searchTerms(text);
   const pageSize = 8;
   const tagSlug = scopes[scope] || undefined;
@@ -151,8 +181,11 @@ export async function searchPage(criteria: SearchCriteria, cursor: SearchCursor,
     : typed
     ? await searchCatalog(terms.sdkQuery, { cursor, signal, pageSize, closed: 'any', retainFixtureHits: true })
     : await listCatalogEvents({
-        cursor, pageSize, tagSlug, order: 'volume24hr', ascending: false,
-        closed: shortcut === 'Settled', live: shortcut === 'Live' && scope === 'Sports' ? true : undefined,
+        cursor, pageSize, tagSlug, order: finder?.sort === 'soon' ? 'endDate' : finder ? 'volume' : 'volume24hr',
+        ascending: finder?.sort === 'soon',
+        closed: shortcut === 'Settled' || finder?.status === 'resolved' ? 'any' :
+          finder?.status === 'pending' || finder?.status === 'all' ? 'any' : false,
+        live: (shortcut === 'Live' || finder?.status === 'live') && scope === 'Sports' ? true : undefined,
       }, { signal }).firstPage();
   signal.throwIfAborted?.();
   const hits = 'events' in page ? page.events : page.items;
@@ -177,16 +210,17 @@ export async function searchPage(criteria: SearchCriteria, cursor: SearchCursor,
     if (typed && source.fixture && source.root.id !== id) return { ...group, failed: true };
     if (!source.fixture || !terms.lineQuery) return group;
     try {
-      const family = await searchFamily(id, criteria, signal, now);
-      return mergeSearchGroups([group], [family])[0];
+      const family = await rawFamily(id, criteria, signal, now);
+      return family;
     } catch (error) {
       if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
       return { ...group, failed: true };
     }
   }));
   signal.throwIfAborted?.();
+  const limited = !!page.limitReached || (page.hasMore && (!page.nextCursor || page.nextCursor === cursor));
   return {
-    groups: groups.filter(g => g.failed || g.lines.length),
-    cursor: page.hasMore && page.nextCursor !== cursor ? page.nextCursor : undefined,
+    groups: finder ? await findMarkets(groups, finder, now.getTime(), signal) : groups.filter(g => g.failed || g.lines.length),
+    limited, cursor: page.hasMore && !limited ? page.nextCursor : undefined,
   };
 }
