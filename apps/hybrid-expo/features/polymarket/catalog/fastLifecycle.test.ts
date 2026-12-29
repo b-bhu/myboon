@@ -5,6 +5,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import * as inspection from '../inspection';
 import { navigationFixture } from '../navigationSession.fixture';
+import { mountedOdds } from './oddsAdapter.fixture';
 import * as navigation from '../polymarket.navigation';
 import * as positions from '../position/positionLink';
 import * as quotes from '../orderbookQuote';
@@ -227,14 +228,13 @@ async function mount(t: TestContext, now: number, restricted = false) {
       assert.equal(ids.join(), '302,301');
       return stream();
     } },
-    './catalog/selectionHistory': { useSelectionHistory: () => ({ lines: [[
-      { t: start / 1000 - 1, p: .7 }, { t: start / 1000, p: .45 }, { t: end / 1000, p: .6 },
-    ]] }) },
+    './components/OddsHistory': mountedOdds(f, async () => [
+      { timeMs: start - 1, value: .7 }, { timeMs: start, value: .45 }, { timeMs: end, value: .6 },
+    ], clock).component,
     '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({
       client: wallet, tradingAddress: owner, enable: forbidden, connect: forbidden,
     }) },
     './components/CycleChart': { CycleChart: 'Underlying' },
-    './components/MultiLineChart': { MultiLineChart: 'OddsChart' },
     './components/OrderComposerSheet': { OrderComposerSheet: 'Sheet' },
     './components/OrderbookView': { OrderbookView: 'Book' },
   }, clock);
@@ -276,7 +276,7 @@ test('a deliberate exact price tap alone opens an inert sheet and no setup, sign
   assert.match(h.text(), /2026-12-27 12:00 – 12:05 UTC/);
   assert.equal(h.tree.root.findByType('Underlying' as never).props.targetPrice, null);
   await h.press('Odds');
-  assert.equal(h.tree.root.findByType('OddsChart' as never).props.series[0].points.length, 1);
+  assert.equal(h.tree.root.findByType('OddsChart' as never).props.series.data.length, 1);
   await h.press('Order book');
   assert.equal(h.tree.root.findByType('Book' as never).props.book.assetId, '301');
   await h.press('How this round settles');

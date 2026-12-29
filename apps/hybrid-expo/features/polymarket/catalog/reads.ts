@@ -2,6 +2,7 @@ import { OrderSide } from '@polymarket/client';
 import type { Orderbook, PriceHistory } from '../polymarket.types';
 import { client } from './client';
 import { collect } from './model';
+import { oddsSamples, type OddsWindow } from './oddsAdapter';
 
 export { fetchCuratedMarketDetail } from './details';
 export { fetchSportMarketDetail } from './cricket';
@@ -26,6 +27,20 @@ export async function fetchPriceHistory(
     const t = Math.floor(timestamp / 1000);
     return p === null || !(t > 0) ? [] : [{ t, p }];
   }) };
+}
+
+/** SDK bounds and bucket are seconds. SDK observations and V2 are both ms. */
+export async function fetchOddsHistory(assetId: string, window: OddsWindow, signal: AbortSignal) {
+  if (window.through < window.from) return [];
+  const start = Math.floor(window.from / 1000);
+  const end = Math.max(start + 1, Math.ceil(window.through / 1000));
+  const rows = await collect(client.listPriceHistory({
+    assetId, start, end, bucketSeconds: window.bucketMs / 1000,
+  }, { signal }));
+  return oddsSamples(rows.flatMap(row => {
+    const value = price(row.price);
+    return value == null ? [] : [{ timeMs: row.timestamp, value }];
+  }), window);
 }
 
 const distinct = (ids: string[]) => [...new Set(ids.map(id => id.trim()).filter(Boolean))];

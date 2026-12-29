@@ -14,6 +14,10 @@ interface MultiLineChartProps {
   series: ChartSeries[];
   width: number;
   height: number;
+  /** Preview comparison uses one exact clock and a shared accessible readout. */
+  onInspect?: (seconds: number | null) => void;
+  selectedTime?: number;
+  gapSeconds?: number;
 }
 
 interface TooltipData {
@@ -28,7 +32,7 @@ const X_PAD = 20; // bottom padding for x-axis labels
 const TOP_PAD = 4;
 const RIGHT_PAD = 4;
 
-function buildPath(points: PricePoint[], w: number, h: number, minT: number, maxT: number): string | null {
+function buildPath(points: PricePoint[], w: number, h: number, minT: number, maxT: number, gap: number): string | null {
   if (points.length < 2) return null;
   const rangeT = maxT - minT || 1;
   const chartH = h - X_PAD - TOP_PAD;
@@ -39,7 +43,10 @@ function buildPath(points: PricePoint[], w: number, h: number, minT: number, max
     y: TOP_PAD + chartH - pt.p * chartH,
   }));
 
-  return coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+  return coords.map((c, i) => {
+    const start = !i || points[i].t - points[i - 1].t > gap;
+    return `${start ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`;
+  }).join(' ');
 }
 
 function endpointCoord(points: PricePoint[], w: number, h: number, minT: number, maxT: number): { x: number; y: number } | null {
@@ -77,7 +84,7 @@ function formatTooltipTime(ts: number): string {
   return `${month} ${day}, ${h}:${m}`;
 }
 
-function getXLabels(allPoints: PricePoint[], w: number): { label: string; x: number }[] {
+function getXLabels(allPoints: PricePoint[], w: number, utc: boolean): { label: string; x: number }[] {
   if (allPoints.length < 2) return [];
   const minT = allPoints[0].t;
   const maxT = allPoints[allPoints.length - 1].t;
@@ -92,15 +99,17 @@ function getXLabels(allPoints: PricePoint[], w: number): { label: string; x: num
   for (let i = 0; i <= count; i++) {
     const t = minT + (rangeT * i) / count;
     const x = (i / count) * chartW + Y_PAD;
-    labels.push({
-      label: isMultiDay ? formatDateLabel(t) : formatTimeLabel(t),
-      x,
-    });
+    const iso = utc ? new Date(t * 1000).toISOString() : null;
+    const label = iso ? (isMultiDay ? iso.slice(5, 10) : iso.slice(11, 16))
+      : isMultiDay ? formatDateLabel(t) : formatTimeLabel(t);
+    labels.push({ label, x });
   }
   return labels;
 }
 
-export function MultiLineChart({ series, width, height }: MultiLineChartProps) {
+export function MultiLineChart({
+  series, width, height, onInspect, selectedTime, gapSeconds = Infinity,
+}: MultiLineChartProps) {
   const [tooltip, setTooltip] = useState<TooltipData | null>(null);
 
   // Every series shares the same time axis. Mapping each line against its own
@@ -108,7 +117,7 @@ export function MultiLineChart({ series, width, height }: MultiLineChartProps) {
   const allPoints = series.flatMap((item) => item.points).sort((a, b) => a.t - b.t);
   const minTime = allPoints[0]?.t ?? 0;
   const maxTime = allPoints[allPoints.length - 1]?.t ?? minTime + 1;
-  const xLabels = getXLabels(allPoints, width);
+  const xLabels = getXLabels(allPoints, width, !!onInspect);
 
   const chartH = height - X_PAD - TOP_PAD;
   const chartW = width - Y_PAD - RIGHT_PAD;
@@ -127,6 +136,12 @@ export function MultiLineChart({ series, width, height }: MultiLineChartProps) {
     // Convert touch X to timestamp
     const tRatio = (touchX - Y_PAD) / chartW;
     const targetT = minT + tRatio * rangeT;
+
+    if (onInspect) {
+      const nearest = allPoints.reduce((a, b) => Math.abs(a.t - targetT) <= Math.abs(b.t - targetT) ? a : b);
+      onInspect(nearest.t);
+      return;
+    }
 
     // Find nearest point from each series
     const prices: TooltipData['prices'] = [];
@@ -158,9 +173,11 @@ export function MultiLineChart({ series, width, height }: MultiLineChartProps) {
       prices,
       time: formatTooltipTime(targetT),
     });
-  }, [allPoints, series, chartW, chartH, width]);
+  }, [allPoints, series, chartW, chartH, width, onInspect]);
 
   const dismissTooltip = useCallback(() => setTooltip(null), []);
+  const crosshair = selectedTime == null ? tooltip?.x :
+    Y_PAD + (selectedTime - minTime) / (maxTime - minTime || 1) * chartW;
 
   return (
     <View style={[styles.container, { width, height }]}>
@@ -188,7 +205,7 @@ export function MultiLineChart({ series, width, height }: MultiLineChartProps) {
 
         {/* Data lines */}
         {series.map((s, i) => {
-          const path = buildPath(s.points, width, height, minTime, maxTime);
+          const path = buildPath(s.points, width, height, minTime, maxTime, gapSeconds);
           if (!path) return null;
           return (
             <Path
@@ -202,6 +219,14 @@ export function MultiLineChart({ series, width, height }: MultiLineChartProps) {
             />
           );
         })}
+
+        {onInspect && series.map((s, i) => s.points.map((p, j, pts) => {
+          // An isolated observation has no segment. It still needs a visible mark.
+          if (j === pts.length - 1 || pts[j + 1].t - p.t <= gapSeconds ||
+            (j && p.t - pts[j - 1].t <= gapSeconds)) return null;
+          return <Circle key={i + ':' + p.t} cx={Y_PAD + (p.t - minTime) / (maxTime - minTime || 1) * chartW}
+            cy={TOP_PAD + chartH - p.p * chartH} r={2} fill={s.color} />;
+        }))}
 
         {/* Endpoint dots */}
         {series.map((s, i) => {
@@ -219,11 +244,11 @@ export function MultiLineChart({ series, width, height }: MultiLineChartProps) {
         })}
 
         {/* Tooltip crosshair */}
-        {tooltip && (
+        {crosshair != null && (
           <Line
-            x1={tooltip.x}
+            x1={crosshair}
             y1={TOP_PAD}
-            x2={tooltip.x}
+            x2={crosshair}
             y2={height - X_PAD}
             stroke={semantic.text.faint}
             strokeWidth={0.5}
@@ -233,14 +258,16 @@ export function MultiLineChart({ series, width, height }: MultiLineChartProps) {
       </Svg>
 
       {/* Touch overlay */}
-      <Pressable
+      {onInspect ? <View style={StyleSheet.absoluteFill}
+        onTouchStart={handlePress} onTouchMove={handlePress}
+        onTouchEnd={() => onInspect(null)} onTouchCancel={() => onInspect(null)} /> : <Pressable
         style={StyleSheet.absoluteFill}
         onPress={handlePress}
         onLongPress={handlePress}
-      />
+      />}
 
       {/* X-axis labels */}
-      <View style={styles.xAxis}>
+      <View style={styles.xAxis} pointerEvents="none">
         {xLabels.map((lbl, i) => (
           <Text
             key={`x-${i}`}

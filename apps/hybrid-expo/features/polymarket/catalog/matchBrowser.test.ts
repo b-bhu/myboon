@@ -7,6 +7,7 @@ import { createPublicClient } from '@polymarket/client';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { navigationFixture } from '../navigationSession.fixture';
+import { mountedOdds } from './oddsAdapter.fixture';
 import { inspectMarket, inspectPreview } from '../inspection';
 import { buildExecutableBuyQuote } from '../orderbookQuote';
 import * as browser from './matchBrowser';
@@ -161,8 +162,7 @@ test('direct price preview preserves the inspected book, list and search, and ne
   const binary = f.load('BinaryQuestion.tsx', {
     ...shared, './AccessDraftSheet': { useAccessDraft: () => () => { setup++; } },
     '@/lib/format': { formatUsdCompact: String }, './components/OrderbookView': { OrderbookView: 'Book' },
-    './components/MultiLineChart': { MultiLineChart: 'Chart' },
-    './catalog/selectionHistory': { useSelectionHistory: () => ({ lines: [] }) },
+    './components/OddsHistory': mountedOdds(f).component,
   });
   const { MatchBrowser } = f.load('MatchBrowser.tsx', {
     ...shared, './accessReads': {}, './BinaryQuestion': binary, './catalog/discoverHome': status,
@@ -188,6 +188,10 @@ test('direct price preview preserves the inspected book, list and search, and ne
     assert.ok(!control(label).props.disabled);
     control(label).props.onPress();
   });
+  await press('Compare sides');
+  assert.deepEqual(Array.from(hosts('Comparison')[0].props.series, (line: { label: string }) => line.label),
+    ['Liverpool', 'Draw', 'Everton']);
+  assert.equal(hosts('Ticket').length, 0);
   await press('Order book');
   await press('Inspect Liverpool No');
   await press('All markets');

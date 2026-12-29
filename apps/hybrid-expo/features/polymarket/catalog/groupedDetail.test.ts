@@ -5,6 +5,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { inspectMarket } from '../inspection';
 import { navigationFixture } from '../navigationSession.fixture';
+import { mountedOdds } from './oddsAdapter.fixture';
 import { buildExecutableBuyQuote } from '../orderbookQuote';
 import type { PolymarketInspectionTarget } from '../polymarket.navigation';
 import { fetchBinaryDetail, sameBinaryTargets, type GroupedDetail } from './details';
@@ -145,23 +146,18 @@ async function mount(detail: GroupedDetail) {
       ])),
     };
   };
-  const history = {
-    useSelectionHistory: (ids: string[]) => ({
-      lines: ids.map(() => [{ t: 10, p: 0.4 }, { t: 20, p: 0.5 }]), loading: false, failed: false,
-    }),
-  };
+  const odds = mountedOdds(fixture).component;
   const binary = fixture.load('BinaryQuestion.tsx', {
     '@/lib/format': { formatUsdCompact: String },
     './catalog/selection': { binarySelection },
-    './catalog/selectionHistory': history,
+    './components/OddsHistory': odds,
     './usePolymarketMarketStream': { usePolymarketMarketStream: useStream },
     './orderbookQuote': { buildExecutableBuyQuote },
     './components/OrderComposerSheet': { OrderComposerSheet: 'Draft' },
     './components/OrderbookView': { OrderbookView: 'Book' },
-    './components/MultiLineChart': { MultiLineChart: 'Chart' },
   });
   const { GroupedOutcomeLadder } = fixture.load('components/EventOutcomeLadder.tsx', {
-    '../BinaryQuestion': binary, '../catalog/selectionHistory': history, './MultiLineChart': { MultiLineChart: 'Comparison' },
+    '../BinaryQuestion': binary, './OddsHistory': odds,
   });
   let retries = 0;
   let tree!: ReactTestRenderer;

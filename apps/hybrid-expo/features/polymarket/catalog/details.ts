@@ -60,6 +60,9 @@ export function questionDetail(m: Market, event: Match | null, root: Match | nul
     category: m.category || event?.category, image: m.image || m.icon || event?.image || event?.icon,
     terms: m.description || event?.description || root?.description,
     source: m.resolution.source || event?.resolution.source || root?.resolution.source,
+    historyEnd: [m.state.closedTime, event?.schedule.finishedAt, root?.schedule.finishedAt,
+      event?.schedule.closedTime, root?.schedule.closedTime].map(kickoff).find(Number.isFinite)
+      ?? (deadlines.length ? Math.min(...deadlines) : undefined),
     volume: volume !== null && volume >= 0 ? volume : null,
     deadline: deadlines.length ? Math.min(...deadlines) : null,
     resolved: resolutionStatus === 'resolved' || umaResolutionStatus === 'resolved' || umaResolutionStatus === 'settled',
