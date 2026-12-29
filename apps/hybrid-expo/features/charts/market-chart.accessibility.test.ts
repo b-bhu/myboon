@@ -1,7 +1,7 @@
 import { inspectionTime } from './price-chart.geometry';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildMarketChartAccessibilityValue } from '@/features/charts/market-chart.accessibility';
+import { anchorAnnouncement, buildMarketChartAccessibilityValue } from '@/features/charts/market-chart.accessibility';
 import type { MarketCandle } from '@/features/charts/market-chart.types';
 
 const candle: MarketCandle = {
@@ -48,4 +48,11 @@ it('MC1518-02 · Price preserves UTC date, zero and absent volume', () => {
     { ...candle, timeMs: Date.UTC(2026, 11, day, 16), volume }, String, inspectionTime);
   assert.equal(description(24, 0), 'Dec 24 16:00 UTC, open 100, high 112, low 96, close 108, volume 0');
   assert.equal(description(25), 'Dec 25 16:00 UTC, open 100, high 112, low 96, close 108');
+});
+
+it('MC1519-10 announces raw zero and one with host probability and UTC formatters', () => {
+  for (const value of [0, 1]) {
+    assert.equal(anchorAnnouncement({ timeMs: 9000, value }, v => v * 100 + '%', t => t / 1000 + 's UTC'),
+      value ? '9s UTC, 100%' : '9s UTC, 0%');
+  }
 });

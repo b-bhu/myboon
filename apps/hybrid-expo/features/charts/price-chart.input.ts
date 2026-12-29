@@ -3,7 +3,8 @@ import { AppState, Platform, type View } from 'react-native';
 import { SplitCapture } from './market-chart.split';
 import { NavigationContext } from '@react-navigation/native';
 import { Gesture } from 'react-native-gesture-handler';
-import { useReducedMotion } from 'react-native-reanimated';
+import { hitDrawing, inside, type Box, type Region as DrawingRegion } from './market-chart.drawings';
+import { runOnJS, useReducedMotion } from 'react-native-reanimated';
 import type { MarketLayer, MarketLayerState } from './market-chart.types';
 import { clamp } from './market-chart.viewport';
 import { density, focalWindow, panWindow, type PriceProjection, type PriceWindow } from './price-chart.geometry';
@@ -11,7 +12,35 @@ import { density, focalWindow, panWindow, type PriceProjection, type PriceWindow
 const HOLD_MS = 320;
 
 type Region = 'plot' | 'price' | 'time';
+export interface DrawingInput {
+  regions: DrawingRegion[];
+  selected?: string;
+  armed: boolean;
+  box: Box;
+  revision: string;
+  tap: (x: number, y: number) => void;
+  drag: (x: number, y: number, phase: 'start' | 'move' | 'end') => void;
+  cancel: () => void;
+}
+
+// Fail on the UI thread before activation on a miss, so an enclosing scroll
+// view can still win vertical movement. Keep the mutable owner on JS.
+function drawingPan(input: DrawingInput | undefined, dispatch: (phase: 'start' | 'move' | 'end' | 'cancel', x: number, y: number) => void) {
+  const { regions, selected, armed, box } = input ?? { regions: [], selected: undefined, armed: false, box: undefined };
+  const pan = Gesture.Pan().minDistance(8).maxPointers(1);
+  pan.onTouchesDown((e, manager) => {
+    'worklet';
+    const p = e.allTouches[0];
+    if (!box || !p || !inside(box, p.x, p.y) || !(armed || hitDrawing(regions, selected, box, p.x, p.y))) manager.fail();
+  });
+  pan.onStart(e => { 'worklet'; runOnJS(dispatch)('start', e.x, e.y); });
+  pan.onUpdate(e => { 'worklet'; runOnJS(dispatch)('move', e.x, e.y); });
+  pan.onEnd((e, ok) => { 'worklet'; runOnJS(dispatch)(ok ? 'end' : 'cancel', e.x, e.y); });
+  return pan;
+}
+
 interface Input {
+  drawing?: DrawingInput;
   plot: PriceProjection | null;
   layer?: MarketLayer;
   layerState: MarketLayerState;
@@ -33,7 +62,7 @@ interface Input {
 }
 
 function owner(current: () => Input) {
-  let mode: Region | 'edit' | 'pending' | 'inspect' | 'pinch' | 'idle' | 'decay' = 'idle';
+  let mode: Region | 'tool' | 'edit' | 'pending' | 'inspect' | 'pinch' | 'idle' | 'decay' = 'idle';
   let start: Input | undefined;
   let origin = { x: 0, y: 0 };
   let focal = 0;
@@ -47,6 +76,8 @@ function owner(current: () => Input) {
   let pinchRequest: string | undefined;
   let originDx = 0;
   let previousDx: number | undefined;
+  let candidate = false;
+  let tapRevision: string | undefined;
   let moving = false;
   let holdEligible = false;
   let frame: number | undefined;
@@ -59,6 +90,9 @@ function owner(current: () => Input) {
     generation++;
     if (pinchRequest !== undefined) current().cancelPinch(pinchRequest);
     pinchRequest = undefined;
+    if (mode === 'tool') start?.drawing?.cancel();
+    candidate = false;
+    tapRevision = undefined;
     hit = null;
     if (editId !== null) start?.layer?.cancel?.(editId);
     editId = null;
@@ -77,16 +111,23 @@ function owner(current: () => Input) {
   }
 
   function begin(region: Region, x: number, y: number) {
-    if (!active() || !current().plot || mode === 'edit') return;
+    if (!active() || !current().plot || mode === 'edit' || mode === 'tool') return;
     if (region === 'plot' && (mode === 'pinch' || mode === 'price' || mode === 'time')) return;
     cancel();
     holdEligible = region === 'plot';
     origin = { x, y };
     start = current();
     mode = region === 'plot' ? 'pending' : region;
-    if (region === 'plot' && start.plot && start.layer?.edit) {
-      hit = start.layer.hitHandle?.(start.plot, x, y) ?? start.layer.hitTest?.(start.plot, x, y) ?? null;
-    }
+    if (region !== 'plot' || !start.plot) return;
+    const d = start.drawing;
+    tapRevision = d?.revision;
+    const builtin = d && hitDrawing(d.regions, d.selected, d.box, x, y);
+    const layer = start.layer?.edit ? start.layer : undefined;
+    // Handles outrank all bodies. Within a tier, the injected layer is
+    // painted on top, then built-ins in reverse paint order.
+    hit = layer?.hitHandle?.(start.plot, x, y) ?? null;
+    if (hit === null && (!builtin || builtin.index < 0)) hit = layer?.hitTest?.(start.plot, x, y) ?? null;
+    candidate = hit === null && !!d && (!!builtin || (d.armed && inside(d.box, x, y)));
   }
 
   function pan(dx: number) {
@@ -133,6 +174,8 @@ function owner(current: () => Input) {
   function doubleTap(region: Region) {
     const tap = Gesture.Tap().runOnJS(true).numberOfTaps(2).maxDuration(HOLD_MS - 1).maxDistance(8);
     return tap.onEnd((_, success) => {
+      const d = current().drawing;
+      if (region === 'plot' && (d?.armed || d?.selected || candidate || mode === 'tool')) return;
       if (active() && success && mode !== 'edit' && mode !== 'pinch') {
         cancel();
         current().reset(region);
@@ -166,12 +209,12 @@ function owner(current: () => Input) {
   hold.onBegin(e => begin('plot', e.x, e.y))
     .onTouchesMove(e => {
       const t = e.allTouches[0];
-      if (t && mode === 'pending' && Math.hypot(t.x - origin.x, t.y - origin.y) >= 8) {
+      if (!candidate && t && mode === 'pending' && Math.hypot(t.x - origin.x, t.y - origin.y) >= 8) {
         mode = Math.abs(t.x - origin.x) > Math.abs(t.y - origin.y) ? 'plot' : 'idle';
       }
     })
     .onStart(e => {
-      if (!holdEligible || mode !== 'pending' || !start?.plot || Math.hypot(e.x - origin.x, e.y - origin.y) >= 8) return;
+      if (candidate || !holdEligible || mode !== 'pending' || !start?.plot || Math.hypot(e.x - origin.x, e.y - origin.y) >= 8) return;
       if (activateEdit()) { holdOwnsEdit = true; return; }
       mode = 'inspect';
       current().inspect(start.plot.nearest(e.x));
@@ -194,7 +237,7 @@ function owner(current: () => Input) {
   }
   const drag = Gesture.Pan().runOnJS(true).activeOffsetX([-8, 8]).failOffsetY([-8, 8]);
   drag.onStart(() => {
-    if ((mode === 'pending' || mode === 'plot') && !activateEdit()) mode = 'plot';
+    if (!candidate && (mode === 'pending' || mode === 'plot') && !activateEdit()) mode = 'plot';
   })
     .onUpdate(e => {
       if (mode === 'edit' && !holdOwnsEdit) edit(e.x, e.y, 'move');
@@ -207,7 +250,7 @@ function owner(current: () => Input) {
         else cancel();
       }
     })
-    .onFinalize(() => { if (mode === 'pending' || mode === 'plot' || (mode === 'edit' && !holdOwnsEdit)) cancel(); });
+    .onFinalize(() => { if (!candidate && (mode === 'pending' || mode === 'plot' || (mode === 'edit' && !holdOwnsEdit))) cancel(); });
 
   function settlePinch() {
     if (mode !== 'pinch' || !pinchEnd) return;
@@ -218,6 +261,7 @@ function owner(current: () => Input) {
   const pinch = Gesture.Pinch().runOnJS(true);
   pinch.onTouchesDown(e => {
       if (e.numberOfTouches !== 2 || e.allTouches.length < 2 || mode === 'price' || mode === 'time' || !active() || !current().plot) return;
+      if (mode !== 'tool' && current().drawing?.armed) current().drawing?.cancel();
       cancel();
       start = current();
       mode = 'pinch';
@@ -276,8 +320,31 @@ function owner(current: () => Input) {
     cancel();
   }
 
+  const tap = Gesture.Tap().runOnJS(true).maxDuration(HOLD_MS - 1).maxDistance(8);
+  tap.onBegin(() => { if (active()) tapRevision = current().drawing?.revision; });
+  tap.onEnd((e, success) => {
+    const d = current().drawing;
+    if (success && active() && d && tapRevision === d.revision && hit === null && mode !== 'pinch' && mode !== 'tool' && mode !== 'edit') {
+      cancel();
+      d.tap(e.x, e.y);
+    }
+  });
+  function dispatch(phase: 'start' | 'move' | 'end' | 'cancel', x: number, y: number) {
+    if (!candidate || !active() || !start?.drawing) return;
+    if (phase === 'start' && mode === 'pending') {
+      mode = 'tool';
+      start.drawing.drag(origin.x, origin.y, 'start');
+    }
+    if (mode !== 'tool') return;
+    if (phase === 'move' || phase === 'end') current().drawing?.drag(x, y, phase);
+    if (phase === 'end') mode = 'idle';
+    if (phase === 'end' || phase === 'cancel') cancel();
+  }
+  const resetPlot = doubleTap('plot');
   return {
-    plot: Gesture.Simultaneous(hold, drag, pinch, doubleTap('plot')),
+    plot: Gesture.Simultaneous(hold, drag, pinch, resetPlot),
+    withDrawing: (d: DrawingInput) => Gesture.Simultaneous(hold, drag, pinch, resetPlot, tap, drawingPan(d, dispatch)),
+    drawingActive: () => candidate || tapRevision !== undefined,
     price: axis('price'), time: axis('time'), cancel,
     isActive: active,
     isEnabled: () => enabled,
@@ -319,6 +386,7 @@ export function usePriceInput(input: Omit<Input, 'reduced'>) {
   const latest = useRef({ ...input, reduced });
   const gestures = useMemo(() => owner(() => latest.current), []);
   useLayoutEffect(() => {
+    if (gestures.drawingActive() && latest.current.drawing?.revision !== input.drawing?.revision) gestures.cancel();
     const id = gestures.editing();
     const previous = latest.current.layerState;
     if (id !== null && (!input.layer?.edit || (!input.layer.hitTest && !input.layer.hitHandle) ||
@@ -359,5 +427,5 @@ export function usePriceInput(input: Omit<Input, 'reduced'>) {
       node?.removeEventListener('wheel', wheel);
     };
   }, [gestures, navigation, ready]);
-  return { gestures, host, releaseDivider: capture?.release };
+  return { gestures, plotGesture: input.drawing ? gestures.withDrawing(input.drawing) : gestures.plot, host, releaseDivider: capture?.release };
 }

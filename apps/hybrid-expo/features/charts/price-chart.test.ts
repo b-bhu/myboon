@@ -11,6 +11,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import { semantic } from '@/theme/semantic';
 import { marketChartTheme } from './market-chart.theme';
+import * as indicators from './market-chart.indicators';
 import * as intervals from './market-chart.interval';
 import * as levels from './market-chart.levels';
 import * as annotations from './market-chart.annotations';
@@ -27,6 +28,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const lifecycle = new Set<(state: string) => void>();
 let reduced = false;
+let chartFontScale = 2;
 let nextFrame = 0;
 const frames = new Map<number, (now: number) => void>();
 const scheduler = {
@@ -74,7 +76,7 @@ const modules: Record<string, unknown> = {
   './market-chart-toolbar': { MarketChartToolbar: 'LegacyToolbar' },
   '@react-navigation/native': { NavigationContext: Navigation },
   'react-native-gesture-handler': gestures,
-  'react-native-reanimated': { useReducedMotion: () => reduced },
+  'react-native-reanimated': { runOnJS: (fn: Function) => fn, useReducedMotion: () => reduced },
   './market-chart.viewport': viewport,
   './market-chart.interval': intervals,
   './market-chart.levels': levels,
@@ -88,7 +90,7 @@ const modules: Record<string, unknown> = {
     } },
     findNodeHandle: () => 1, AccessibilityInfo: { setAccessibilityFocus() {} },
     Modal: 'Modal', Pressable: 'Button', ScrollView: 'Scroll', View: 'View', Text: 'Text', StyleSheet: { create: (v: unknown) => v },
-    useWindowDimensions: () => ({ width: 390, fontScale: 2 }),
+    useWindowDimensions: () => ({ width: 390, fontScale: chartFontScale }),
   },
   'react-native-svg': {
     __esModule: true, default: 'Svg', Circle: 'Circle', ClipPath: 'ClipPath', G: 'Group', Defs: 'Defs',
@@ -148,6 +150,17 @@ function load(file: string, source: string) {
   return exported;
 }
 load('./market-chart.split', expo('./market-chart.split.tsx'));
+let calculations = 0, fullPasses = 0;
+modules['./market-chart.indicators'] = {
+  ...indicators, computeStudy(...args: Parameters<typeof indicators.computeStudy>) {
+    calculations++;
+    if (!args[4]) fullPasses++;
+    return indicators.computeStudy(...args);
+  },
+};
+load('./price-chart.studies', compile('./price-chart.studies.tsx'));
+load('./market-chart.drawings', expo('./market-chart.drawings.ts'));
+load('./price-chart.drawings', compile('./price-chart.drawings.tsx'));
 load('./price-chart.controls', compile('./price-chart.controls.tsx'));
 load('./price-chart.input', expo('./price-chart.input.ts'));
 const code = compile('./price-chart.tsx');
@@ -179,6 +192,15 @@ function recognize(events: Record<string, any>, point: { x: number; y: number })
   send('begin', point, state.BEGAN);
   return {
     trace,
+    tap() {
+      if (phase === state.BEGAN && events.maxDuration && !events.numberOfTaps) {
+        send('activate', point, state.ACTIVE);
+        send('end', point, state.END);
+      }
+    },
+    down() {
+      events.onTouchesDown({ allTouches: [point] }, { fail: () => send('fail', point, state.FAILED) });
+    },
     pinch(scale: number, focalX: number) {
       const event = { numberOfPointers: 2, scale, focalX };
       if (phase === state.BEGAN) {
@@ -221,6 +243,7 @@ async function close(tree: ReactTestRenderer) {
 afterEach(async () => {
   for (const tree of mounted) await close(tree);
   reduced = false;
+  chartFontScale = 2;
   platform.OS = 'android';
 });
 
@@ -230,7 +253,7 @@ async function mount(element: React.ReactElement, node?: unknown) {
   const nodes = (type: string) => tree.root.findAllByType(type as never);
   const buttons = (label: string) => nodes('Button').filter(n => n.props.accessibilityLabel === label);
   return {
-    nodes, buttons,
+    nodes, buttons, plot: () => tree.root.findByType(PriceChartPlot).props as PriceChartProps,
     events: (region: number, part: number) => nodes('Detector')[region].props.gesture[part].events,
     access: (region: number, actionName: string) => act(async () => {
       nodes('Detector')[region].findByType('View' as never).props.onAccessibilityAction({ nativeEvent: { actionName } });
@@ -1727,7 +1750,7 @@ test('MC1518-09 hit handle wins over body, removal and disposal each cancel exac
   assert.deepEqual(edits, [...phases, ...phases]);
 });
 
-test('MC1517-QA UI-02 mapped opaque token contrast', t => {
+test('MC1517-QA UI-02 mapped opaque token contrast and MC1519-QA tile roles', t => {
   function luminance(hex: string) {
     const linear = [1, 3, 5].map(i => {
       const c = parseInt(hex.slice(i, i + 2), 16) / 255;
@@ -1738,8 +1761,11 @@ test('MC1517-QA UI-02 mapped opaque token contrast', t => {
   const c = tokens.colors;
   const ratio = (fg: string, bg: string) => (luminance(fg) + 0.05) / (luminance(bg) + 0.05);
   for (const fg of [c.textDim, c.bone, c.accent]) {
-    for (const bg of [c.ground, c.walletCore, c.backgroundDark]) assert.ok(ratio(fg, bg) >= 4.5);
+    for (const bg of [c.ground, c.walletCore, c.backgroundDark, c.lift]) assert.ok(ratio(fg, bg) >= 4.5);
   }
+  // Focus and checkmarks are on lift. Lines sit on ground in previews and walletCore on the plot.
+  assert.ok(ratio(c.accent, c.lift) >= 3);
+  for (const fg of [c.accent, c.viridian, c.vermillion, c.bone, c.textDim]) assert.ok(ratio(fg, c.ground) >= 3);
   for (const fg of [c.viridian, c.vermillion, c.textFaint]) assert.ok(ratio(fg, c.walletCore) >= 3);
   t.diagnostic(JSON.stringify({ dimGround: ratio(c.textDim, c.ground), downCore: ratio(c.vermillion, c.walletCore),
     faintCore: ratio(c.textFaint, c.walletCore), goldCore: ratio(c.accent, c.walletCore) }));
@@ -1953,4 +1979,882 @@ test('MC1517-01 MC1518-06 bare injected records and obsolete page cancellation',
   assert.ok(!app.nodes('Line').some(n => n.props.strokeWidth === 2));
   await app.close();
   assert.equal(clock.size + frames.size, 0);
+});
+
+type Mounted = Awaited<ReturnType<typeof mount>>;
+async function tapDrawing(app: Mounted, x: number, y: number) {
+  await act(async () => {
+    const point = { x, y };
+    app.events(0, 0).onBegin(point);
+    const tap = recognize(app.events(0, 4), point);
+    tap.tap();
+    assert.deepEqual(tap.trace, ['begin', 'activate', 'end']);
+  });
+}
+async function dragDrawing(app: Mounted, x: number, y: number, dx: number, dy: number, interrupt?: () => void) {
+  const pan = recognize(app.events(0, 5), { x, y });
+  let event!: object;
+  await act(async () => {
+    const hold = app.events(0, 0);
+    hold.onBegin({ x, y });
+    pan.down();
+    hold.onTouchesMove({ allTouches: [{ x: x + dx, y: y + dy }] });
+    event = pan.move(dx, dy);
+    assert.deepEqual(pan.trace, ['begin', 'activate', 'update']);
+  });
+  await act(async () => {
+    interrupt?.();
+    pan.finish(event, !interrupt);
+    assert.equal(pan.trace.at(-1), interrupt ? 'cancel' : 'end');
+  });
+}
+test('MC1519-03 Price picker through Expo, vertical edit, pinch cancellation, miss and background pan', async () => {
+  const app = await mountPreview(timers);
+  await app.layout(390);
+  await app.press('Sample tools');
+  await app.press('Drawing');
+  await app.press('Trendline');
+  await tapDrawing(app, 60, 80);
+  assert.equal(app.plot().drawings!.length, 0);
+  await tapDrawing(app, 150, 160);
+  const original = app.plot().drawings!;
+  assert.equal(original.length, 1);
+  assert.equal(app.buttons('Done').length, 1);
+  await dragDrawing(app, 60, 80, 0, 25);
+  const edited = app.plot().drawings!;
+  assert.equal(edited[0].anchors[0].timeMs, original[0].anchors[0].timeMs);
+  assert.notEqual(edited[0].anchors[0].value, original[0].anchors[0].value);
+  assert.deepEqual(edited[0].anchors[1], original[0].anchors[1]);
+  await dragDrawing(app, 60, 105, 0, 25, () => {
+    const pinch = recognize(app.events(0, 2), { x: 90, y: 80 });
+    pinch.pinch(1.1, 120);
+    pinch.finish({});
+  });
+  assert.equal(app.plot().drawings, edited);
+  await app.press('Done');
+  const before = app.summaries()[0];
+  const down = { x: 25, y: 240 };
+  const miss = recognize(app.events(0, 5), down);
+  miss.down();
+  assert.deepEqual(miss.trace, ['begin', 'fail']);
+  await act(async () => {
+    app.events(0, 0).onBegin(down);
+    const pan = recognize(app.events(0, 1), down);
+    pan.finish(pan.move(50, 0));
+    assert.deepEqual(pan.trace, ['begin', 'activate', 'update', 'end']);
+  });
+  assert.notEqual(app.summaries()[0], before);
+  assert.equal(app.plot().drawings, edited);
+  await app.close();
+});
+
+test('MC1519-04 historical plot keeps its primary clip and UTC ticks across tool and layout transitions', async () => {
+  const rows = [{ ...data[0], timeMs: -1 }, ...data];
+  const render = (tools: boolean, lower: boolean, prepend: boolean) => React.createElement(PriceChartPanel, {
+    ...base, series: { kind: 'candles', data: prepend ? rows : data },
+    initialRange: { startTimeMs: 100, endTimeMs: 133 },
+    allowedStudyIds: tools ? ['rsi'] : undefined, studies: lower ? [{ id: 'rsi', parameters: {} }] : [],
+    formatAxisPrice: () => '000',
+  });
+  const control = await mount(render(false, false, false));
+  const chart = await mount(render(true, true, false));
+  const ticks = (app: Mounted) => app.nodes('Label').filter(n => n.props.textAnchor === 'middle')
+    .map(n => [n.props.children, n.props.x]);
+  function check(count: number) {
+    const clips = chart.nodes('ClipPath').map(n => n.findByType('Rect' as never).props);
+    const right = chart.nodes('Detector')[0].findByType('View' as never).props.style[1].width;
+    assert.equal(control.nodes('ClipPath').length, 1);
+    assert.equal(clips.length, count);
+    assert.equal(clips[0].width, right);
+    for (const inset of clips.slice(1)) assert.equal(inset.x + inset.width, right);
+    if (count === 3) assert.equal(clips[2].y, clips[0].height);
+    assert.deepEqual(ticks(chart), ticks(control));
+    assert.ok(ticks(chart).length);
+  }
+  for (const app of [control, chart]) {
+    await app.layout(390);
+    await app.press('Zoom in');
+  }
+  check(3);
+  await chart.update(render(true, false, false));
+  check(2);
+  await chart.layout(320);
+  await chart.update(render(false, false, true));
+  await control.update(render(false, false, true));
+  await control.layout(320);
+  check(1);
+  for (const app of [chart, control]) await app.press('Zoom out');
+  await chart.update(render(true, true, true));
+  check(3);
+  await chart.close();
+  await control.close();
+});
+
+for (const order of ['older last', 'older first', 'uninterrupted'] as const) {
+  test('MC1519-04 pool A preserves both raw anchors across interval replies, ' + order, async () => {
+    await poolIntervalReplay(order);
+  });
+}
+
+async function poolIntervalReplay(order: 'older last' | 'older first' | 'uninterrupted') {
+  const app = await mountPreview(timers);
+  await app.press('Liquidity');
+  await app.layout(390);
+  await app.press('Sample tools');
+  await app.press('Drawing');
+  await app.press('Trendline');
+  await tapDrawing(app, 55, 75);
+  await tapDrawing(app, 145, 145);
+  const original = app.plot().drawings!;
+  const anchors = JSON.stringify(original[0].anchors);
+  assert.equal(original[0].anchors.length, 2);
+  const changes = () => app.nodes('Text').find(n => n.props.testID === 'chart-drawing-changes')!.props.children;
+  assert.equal(changes(), 'Drawing changes 1');
+  assert.equal(app.plot().marketKey, 'venue-02:pool-71');
+  if (order !== 'uninterrupted') await dragDrawing(app, 55, 75, 0, 40, () => {
+    const pinch = recognize(app.events(0, 2), { x: 90, y: 80 });
+    pinch.pinch(1.05, 120);
+    pinch.finish({});
+  });
+  assert.equal(app.plot().drawings, original);
+  await app.press('Done');
+  assert.equal(clock.size, 0);
+  for (const interval of ['15m', '30m']) {
+    await app.press('Interval 5m');
+    await app.press(interval);
+  }
+  assert.equal(clock.size, 2);
+  const [older, newer] = [...clock.values()];
+  if (order === 'older first') {
+    await act(async () => older());
+    assert.equal(app.plot().activeIntervalId, '5m');
+    await act(async () => newer());
+  } else {
+    await act(async () => newer());
+    assert.equal(app.plot().activeIntervalId, '30m');
+    await act(async () => older());
+  }
+  assert.equal(app.plot().activeIntervalId, '30m');
+  assert.equal(app.buttons('Interval 30m').length, 1);
+  assert.equal(app.plot().drawings, original);
+  assert.equal(JSON.stringify(app.plot().drawings![0].anchors), anchors);
+  assert.equal(changes(), 'Drawing changes 1');
+  await app.press('Pool B');
+  await app.layout(390);
+  assert.equal(app.plot().marketKey, 'venue-02:pool-72');
+  assert.equal(app.plot().drawings!.length, 0);
+  await app.close();
+}
+
+const allowedStudyIds = Object.keys(indicators.studyNames) as import('./market-chart.types').MarketStudyId[];
+const allowedDrawingKinds = ['trendline', 'horizontal', 'vertical', 'ray', 'rectangle', 'fibonacci', 'measure'] as const;
+const builtins = { allowedStudyIds, allowedDrawingKinds, preset: 'v2' as const };
+const toolNodes = (app: Mounted, type: string, prefix: string) => app.nodes(type).filter(n => n.props.testID?.startsWith(prefix));
+const handles = (app: Mounted) => toolNodes(app, 'Circle', 'handle-').map(n => [n.props.cx, n.props.cy]);
+
+test('MC1519-01/QA public bare and panel capabilities, replacement, disabled choices, layouts and zero volume', async () => {
+  for (const Chart of [charts.MarketChart, charts.MarketChartPanel]) {
+    const render = (options: Partial<PriceChartProps> = {}) => React.createElement(Chart, {
+      ...base, ...builtins, ...options,
+    } as import('./market-chart.types').MarketChartV2Props);
+    const app = await mount(render());
+    for (const width of [320, 375, 390, 430]) {
+      await app.layout(width);
+      const buttons = app.nodes('Button');
+      assert.ok(buttons.length * 48 <= width);
+      let used = 0;
+      for (const button of buttons) {
+        const style = button.props.style({ pressed: false })[0];
+        assert.ok(style.minWidth >= 48 && style.minHeight >= 48);
+        used += button.parent!.parent!.props.style.width;
+      }
+      assert.ok(used <= width);
+      await app.press('Indicators');
+      for (const label of Object.values(indicators.studyNames)) {
+        const button = app.buttons(label)[0];
+        assert.equal(button.props.accessibilityState.selected, label === 'Volume');
+        assert.equal(button.props.style({ pressed: true })[1].backgroundColor, tokens.colors.lift);
+        assert.equal(button.props.style({ pressed: false })[0].minHeight, 56);
+      }
+      await app.press('Close');
+    }
+    await app.press('Indicators');
+    await app.press('Volume');
+    await app.press('Close');
+    for (const volume of [undefined, 0]) {
+      await app.update(render({ series: { kind: 'candles', data: data.map(r => ({ ...r, volume })) } }));
+      await app.press('Indicators');
+      assert.equal(app.buttons('Volume').length, volume === 0 ? 1 : 0);
+      assert.equal(app.buttons('VWAP').length, volume === 0 ? 1 : 0);
+      if (volume === 0) assert.equal(app.buttons('Volume')[0].props.accessibilityState.selected, false);
+      await app.press('Close');
+    }
+    await app.update(render({ mode: 'line', series: { kind: 'points', data: [{ timeMs: 1, value: 0 }, { timeMs: 9, value: 1 }] } }));
+    await app.layout(390);
+    await app.press('Indicators');
+    const compatible = Object.values(indicators.studyNames).filter(label => app.buttons(label).length);
+    assert.deepEqual(compatible, ['SMA', 'EMA', 'Bollinger', 'RSI', 'MACD', 'Stoch RSI']);
+    await app.update(render({ drawings: [{ kind: 'vertical', id: 'a', anchors: [{ timeMs: 490, value: 490 }] }],
+      studies: [{ id: 'rsi', parameters: {} }] }));
+    await app.layout(390);
+    assert.equal(toolNodes(app, 'Group', 'drawing-').length, 1);
+    assert.equal(toolNodes(app, 'Group', 'layer-rsi').length, 1);
+    await app.press('Drawing');
+    assert.ok(app.buttons('Vertical')[0].props.disabled);
+    await app.press('Close');
+    await app.update(render({ drawings: [], studies: [] }));
+    assert.equal(toolNodes(app, 'Group', 'drawing-').length + toolNodes(app, 'Group', 'layer-').length, 0);
+    await app.press('Indicators');
+    assert.ok(app.buttons('SMA')[0].props.disabled);
+    assert.equal(app.buttons('Volume')[0].props.accessibilityState.selected, false);
+    await app.update(render({ allowedDrawingKinds: undefined, allowedStudyIds: undefined }));
+    assert.equal(app.nodes('Modal').length + app.buttons('Indicators').length + app.buttons('Drawing').length, 0);
+    if (Chart === charts.MarketChart) assert.equal(app.nodes('Button').length, 0);
+    await app.close();
+  }
+});
+
+test('MC1519-08/09 preview overlays, exactly one oscillator, restored space and no requests or viewport calculation', async () => {
+  for (const host of ['Price', 'Liquidity', 'Prediction']) {
+    const app = await mountPreview(timers);
+    await app.press(host);
+    await app.layout(390);
+    await app.press('Sample tools');
+    const before = calculations;
+    const bottom = () => app.nodes('ClipPath').find(n => n.props.id.endsWith('tools'))!.findByType('Rect' as never).props.height;
+    const full = bottom();
+    await app.press('Indicators');
+    assert.equal(app.buttons('Volume').length, host === 'Prediction' ? 0 : 1);
+    for (const name of ['SMA', 'EMA']) await app.press(name);
+    assert.equal(toolNodes(app, 'Path', 'preview-sma').length, 1);
+    for (const name of host === 'Prediction' ? ['RSI', 'MACD'] : ['RSI', 'MACD', 'Stoch RSI', 'ATR']) {
+      await app.press(name);
+      assert.equal(toolNodes(app, 'Group', 'layer-').length, 3);
+      assert.equal(app.buttons(name)[0].props.accessibilityState.selected, true);
+      assert.ok(Math.abs(full - bottom() - 75.6) < 1e-8);
+      for (const label of ['SMA', 'EMA', ...(host === 'Prediction' ? [] : ['Volume'])])
+        assert.equal(app.buttons(label)[0].props.accessibilityState.selected, true);
+    }
+    await app.press(host === 'Prediction' ? 'MACD' : 'ATR');
+    assert.equal(bottom(), full);
+    await app.press('Close');
+    await app.access(0, 'older');
+    await app.access(0, 'activate');
+    await app.access(0, 'previous');
+    await app.access(0, 'clear');
+    await app.access(2, 'increment');
+    await app.layout(320);
+    await app.press('Drawing');
+    await app.press('Horizontal');
+    await tapDrawing(app, 85, 100);
+    await app.press('Done');
+    assert.equal(calculations, before);
+    assert.equal(clock.size, 0);
+    await app.close();
+  }
+});
+
+test('MC1519-07/08 irregular points use shared UTC centers, insufficient history recovers, preview and plot masks', async () => {
+  const values = [0, 1, 0, 1];
+  let projection!: geometry.PriceProjection;
+  const render = (times: number[]) => React.createElement(PriceChartPanel, {
+    ...base, ...builtins, mode: 'line', series: { kind: 'points', data: times.map((timeMs, i) => ({ timeMs, value: values[i] })) },
+    studies: [{ id: 'rsi', parameters: { period: 1 } }, { id: 'sma', parameters: { period: 2 } }],
+    layer: { render(p) { projection = p; return null; } },
+  });
+  const app = await mount(render([9000]));
+  await app.layout(390);
+  const missing = () => app.nodes('Text').filter(n => String(n.props.children).includes('Not enough data'));
+  assert.equal(missing().length, 2);
+  const times = [-1000, 0, 1000, 9000];
+  await app.update(render(times));
+  assert.equal(missing().length, 0);
+  assert.equal(toolNodes(app, 'Path', 'study-rsi')[0].props.d.match(/[ML]/g).length, 2);
+  await app.access(2, 'decrement');
+  assert.equal(projection.geometry.visibleStartIndex, 0);
+  await app.press('Indicators');
+  for (const id of ['sma', 'rsi']) {
+    const path = toolNodes(app, 'Path', 'study-' + id)[0].props.d;
+    const preview = toolNodes(app, 'Path', 'preview-' + id)[0].props.d;
+    const previewSvg = app.nodes('Svg').find(n => n.findAll(node => node.props.testID === 'preview-' + id + '-0').length);
+    assert.equal(previewSvg!.props.style.backgroundColor, tokens.colors.ground);
+    assert.equal(preview.match(/[ML]/g).length, 3);
+    const xs = Array.from(String(path).matchAll(/[ML]([^,]+),/g), m => Number(m[1]));
+    assert.deepEqual(xs, times.slice(1).map(t => projection.xForTime(t)));
+  }
+  await app.close();
+});
+
+
+type DrawingRecords = readonly import('./market-chart.types').MarketDrawing[];
+
+test('MC1519-03/04 two independent shapes, move, no-op, duplicate, delete, controlled rejection and clearing', async () => {
+  const events: DrawingRecords[] = [];
+  const marker = { id: 'drawing-1', kind: 'marker', anchors: [{ timeMs: 480, value: 482 }] };
+  const sibling = { id: 'other', kind: 'vertical', anchors: [{ timeMs: 492, value: 493 }] };
+  let accepted: DrawingRecords = [marker, sibling];
+  const render = () => React.createElement(charts.MarketChartPanel, { ...base, ...builtins, drawings: accepted,
+    onDrawingsChange: next => events.push(next) });
+  const app = await mount(render());
+  await app.layout(390);
+  await app.press('Drawing');
+  await app.press('Trendline');
+  await dragDrawing(app, 40, 60, 100, 100);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].length, 3);
+  assert.equal(events[0][0], marker);
+  assert.equal(events[0][1], sibling);
+  assert.notEqual(events[0][2].id, marker.id);
+  assert.equal(handles(app).length, 0);
+  accepted = events[0];
+  await app.update(render());
+  await tapDrawing(app, 90, 110);
+  assert.equal(handles(app).length, 2);
+  const original = handles(app);
+  await dragDrawing(app, 90, 110, 0, 20);
+  assert.equal(events.length, 2);
+  assert.deepEqual(handles(app), original);
+  const anchors = events[1][2].anchors;
+  assert.equal(anchors[0].timeMs, accepted[2].anchors[0].timeMs);
+  assert.ok(Math.abs((anchors[0].value - anchors[1].value) - (accepted[2].anchors[0].value - accepted[2].anchors[1].value)) < 1e-8);
+  assert.ok(anchors[0].value < accepted[2].anchors[0].value);
+  assert.equal(events[1][1], sibling);
+  accepted = events[1];
+  await app.update(render());
+  await act(async () => {
+    const point = { x: 40, y: 80 };
+    app.events(0, 0).onBegin(point);
+    const pan = recognize(app.events(0, 5), point);
+    pan.down();
+    pan.move(0, 12);
+    pan.finish(pan.move(0, 0));
+    assert.deepEqual(pan.trace, ['begin', 'activate', 'update', 'update', 'end']);
+  });
+  assert.equal(events.length, 2);
+  await dragDrawing(app, 40, 80, 15, 0);
+  assert.equal(events.length, 3);
+  assert.deepEqual(events[2][2].anchors[1], anchors[1]);
+  assert.notEqual(events[2][2].anchors[0].timeMs, anchors[0].timeMs);
+  accepted = events[2];
+  await app.update(render());
+  await app.press('Done');
+  await tapDrawing(app, 55, 80);
+  await app.press('Duplicate');
+  assert.equal(events.length, 4);
+  const copy = events[3][3];
+  assert.notEqual(copy.id, accepted[2].id);
+  assert.notEqual(copy.anchors[0], accepted[2].anchors[0]);
+  assert.equal(events[3][2], accepted[2]);
+  assert.equal(handles(app).length, 0);
+  accepted = events[3];
+  await app.update(render());
+  await app.press('Drawing');
+  const label = app.nodes('Button').map(n => n.props.accessibilityLabel).find(label => label?.startsWith('Trendline ' + copy.id + ','));
+  await app.press(label);
+  await app.press('Delete');
+  assert.equal(events.length, 5);
+  assert.deepEqual(events[4], events[2]);
+  await app.update(render());
+  await tapDrawing(app, 55, 80);
+  accepted = [];
+  await app.update(render());
+  assert.equal(handles(app).length + app.buttons('Done').length + toolNodes(app, 'Group', 'drawing-').length, 0);
+  assert.equal(events.length, 5);
+  await app.close();
+});
+
+test('MC1519-04/09 draft interruption on blur, loss, source replacement, reset, background and market swap', async () => {
+  let records: DrawingRecords = [];
+  const changes: DrawingRecords[] = [];
+  let blur!: () => void, focus!: () => void;
+  const navigation = { isFocused: () => true, addListener(name: string, fn: () => void) {
+    if (name === 'blur') blur = fn;
+    if (name === 'focus') focus = fn;
+    return () => {};
+  } };
+  const render = (overrides: Partial<PriceChartProps> = {}) => React.createElement(Navigation.Provider, { value: navigation },
+    React.createElement(PriceChartPanel, { ...base, ...builtins, drawings: records,
+      onDrawingsChange: (next: DrawingRecords) => changes.push(next), ...overrides } as PriceChartProps));
+  const app = await mount(render());
+  await app.layout(390);
+  await app.press('Drawing');
+  await app.press('Trendline');
+  await tapDrawing(app, 55, 90);
+  await tapDrawing(app, 140, 180);
+  records = changes[0];
+  await app.update(render());
+  const before = calculations;
+  for (const reason of ['blur', 'background', 'reset', 'loss', 'source', 'market']) {
+    await tapDrawing(app, 55, 90);
+    const down = { x: 55, y: 90 };
+    const pan = recognize(app.events(0, 5), down);
+    let last!: object;
+    await act(async () => {
+      app.events(0, 0).onBegin(down);
+      pan.down();
+      last = pan.move(0, 40);
+    });
+    assert.deepEqual(pan.trace, ['begin', 'activate', 'update']);
+    assert.ok(Math.abs(handles(app)[0][1] - 130) < 1);
+    if (reason === 'blur') await act(async () => blur());
+    if (reason === 'background') await act(async () => lifecycle.forEach(fn => fn('background')));
+    if (reason === 'reset') await app.access(0, 'reset');
+    if (reason === 'loss') await app.update(render({ allowedDrawingKinds: [] }));
+    if (reason === 'source') await app.update(render({ drawings: [{ ...records[0], anchors: records[0].anchors.slice().reverse() }] }));
+    if (reason === 'market') await app.update(render({ marketKey: 'B', drawings: [] }));
+    await act(async () => pan.finish(last));
+    assert.equal(changes.length, 1);
+    if (reason === 'blur') await act(async () => focus());
+    if (reason === 'background') await act(async () => lifecycle.forEach(fn => fn('active')));
+    if (reason !== 'market') {
+      await app.update(render());
+      assert.equal(calculations, before);
+      if (app.buttons('Done').length) await app.press('Done');
+    }
+  }
+  assert.equal(toolNodes(app, 'Group', 'drawing-').length, 0);
+  await app.close();
+});
+
+test('MC1519-10 accessibility activation cursor, overlapping selection, endpoint adjustment, reduced motion and focus', async () => {
+  reduced = true;
+  let focus = 0;
+  const changes: DrawingRecords[] = [];
+  const app = await mount(React.createElement(PriceChartPanel, { ...base, ...builtins,
+    onDrawingsChange: next => changes.push(next) }), { focus() { focus++; } });
+  await app.layout(390);
+  async function activate(label: string) {
+    const button = app.buttons(label)[0];
+    assert.ok(button && !button.props.disabled, label);
+    assert.ok(button.props.accessibilityActions.some((a: { name: string }) => a.name === 'activate'));
+    await act(async () => button.props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } }));
+  }
+  await activate('Drawing');
+  await activate('Close');
+  assert.equal(focus, 1);
+  await activate('Drawing');
+  await activate('Trendline');
+  await activate('Confirm anchor');
+  assert.equal(app.buttons('Confirm anchor')[0].props.disabled, true);
+  await activate('Later time');
+  await activate('Increase value');
+  assert.ok(app.nodes('Text').some(n => String(n.props.children).includes('Anchor 2 · T')));
+  await activate('Confirm anchor');
+  await activate('Edit endpoint 1');
+  await activate('Earlier time');
+  await activate('Confirm anchor');
+  assert.equal(changes.length, 2);
+  assert.ok(changes[1][0].anchors[0].timeMs < changes[0][0].anchors[0].timeMs);
+  await activate('Duplicate');
+  assert.equal(frames.size, 0);
+  await activate('Delete');
+  assert.deepEqual(changes[3], changes[1]);
+  for (let i = 0; i < 2; i++) {
+    await activate('Drawing');
+    await activate('Horizontal');
+    await activate('Confirm anchor');
+    await activate('Done');
+  }
+  await activate('Drawing');
+  const rows = app.nodes('Button').map(n => n.props.accessibilityLabel).filter(s => s?.startsWith('Horizontal '));
+  assert.equal(rows.length, 2);
+  await activate(rows[0]);
+  await activate('Delete');
+  assert.equal(changes.at(-1)![1].id, changes[5][2].id);
+  await activate('Drawing');
+  await activate('Rectangle');
+  await activate('Cancel');
+  assert.equal(changes.length, 7);
+  await activate('Indicators');
+  await activate('RSI');
+  await activate('MACD');
+  assert.equal(app.buttons('RSI')[0].props.accessibilityState.selected, false);
+  assert.equal(app.buttons('MACD')[0].props.accessibilityState.selected, true);
+  await activate('Close');
+  await app.close();
+});
+
+
+test('MC1519-09 isolated idle peer, parameter key, unchanged immutable history, interval and disposal', async () => {
+  const starts = calculations;
+  const render = (period: number, interval: string, last: number) => React.createElement(React.Fragment, {},
+    ...['A', 'B'].map(key => React.createElement(PriceChartPanel, {
+      ...base, marketKey: key, key, activeIntervalId: key === 'A' ? interval : '1',
+      series: { kind: 'candles', data: key === 'A' ? [...data.slice(0, -1), { ...data[499], close: last }] : data },
+      allowedStudyIds: ['ema', 'sma'], studyParameters: { ema: { period: key === 'A' ? period : 12 } },
+    })));
+  const app = await mount(render(12, '1', 499));
+  await app.layout(390);
+  await app.update(render(12, '1', 499));
+  await app.press('Indicators');
+  await app.press('EMA');
+  await app.press('Close');
+  await app.access(0, 'older');
+  await app.access(0, 'activate');
+  await app.press('Zoom in');
+  await app.layout(320);
+  assert.equal(calculations - starts, 4);
+  assert.equal(toolNodes(app, 'Group', 'layer-ema').length, 1);
+  await app.update(render(2, '1', 499));
+  assert.equal(calculations - starts, 5);
+  await app.update(render(2, '1', 500));
+  assert.equal(calculations - starts, 7);
+  await app.update(render(2, '2', 500));
+  assert.equal(calculations - starts, 9);
+  await app.close();
+  assert.equal(frames.size + clock.size, 0);
+});
+
+test('MC1519-OPS D1 two 5000-row plots, 50 drawings each, 600 ticks and 20 Hz burst match fresh final replay', async t => {
+  const history = Array.from({ length: 4999 }, (_, i) => ({
+    timeMs: i * 1000, open: 100, close: 100 + i % 5, high: 105, low: 99, volume: i % 13,
+  }));
+  const drawings = Array.from({ length: 50 }, (_, i) => ({
+    id: 'line' + i, kind: 'trendline', anchors: [
+      { timeMs: 4966000, value: 100 + i / 20 }, { timeMs: 4997000, value: 101 + i / 20 },
+    ],
+  }));
+  const ids = allowedStudyIds.filter(id => !indicators.lowerStudy(id) || id === 'rsi');
+  const studies = ids.map(id => ({ id, parameters: {} }));
+  const initial = { calculations, fullPasses, draws: work.draws };
+  let renders = 0, mutations = 0;
+  const render = (sequence: number) => React.createElement(React.Profiler, { id: 'D1', onRender: () => { renders++; } },
+    ...[0, 1].map(peer => {
+      const close = 101 + sequence / 500 + peer;
+      const series = { kind: 'candles' as const, data: [...history,
+        { timeMs: 4999000, open: 100, close, high: 105, low: 99, volume: sequence }] };
+      return React.createElement(PriceChartPanel, {
+        ...base, key: peer, marketKey: 'D1-' + peer, series, formatAxisPrice: () => '0000', allowedStudyIds: ids,
+        studies, drawings, allowedDrawingKinds, onDrawingsChange: () => { mutations++; },
+      });
+    }));
+  const app = await mount(render(0));
+  await app.layout(390);
+  let sequence = 0, now = 0;
+  for (const [hz, ticks] of [[10, 600], [20, 20]]) {
+    for (let i = 0; i < ticks; i++) {
+      if (sequence === 25) await app.access(0, 'older');
+      if (sequence === 35) await app.press('Reset chart');
+      if (sequence === 45) await app.press('Zoom in');
+      if (sequence === 55) await app.press('Reset chart');
+      if (sequence === 70) await app.access(0, 'activate');
+      if (sequence === 80) await app.access(0, 'clear');
+      if (sequence === 100) {
+        await app.press('Drawing');
+        await app.press('Ray');
+        await tapDrawing(app, 120, 45);
+        await app.press('Cancel');
+      }
+      await app.update(render(++sequence));
+      now += 1000 / hz;
+      await act(async () => advance(now));
+    }
+  }
+  function snapshot(tree: Mounted) {
+    return {
+      summaries: tree.summaries(),
+      paths: tree.nodes('Path').map(n => [n.props.testID, n.props.d]),
+      shapes: toolNodes(tree, 'Group', 'drawing-').map(n => n.props.testID),
+    };
+  }
+  const final = snapshot(app);
+  assert.equal(final.shapes.length, 100);
+  for (let i = 0; i < 2; i++) {
+    assert.equal(new Set(final.shapes.slice(i * 50, (i + 1) * 50)).size, 50);
+    assert.ok(final.summaries[i].includes('Close ' + (101 + sequence / 500 + i)));
+  }
+  assert.equal(mutations, 0);
+  assert.equal(fullPasses - initial.fullPasses, ids.length * 2);
+  assert.equal(calculations - initial.calculations, ids.length * 2 * (sequence + 1));
+  const stats = { updatesPerPlot: sequence, elapsedSimulatedMs: now, pairCommits: renders, plotDraws: work.draws - initial.draws,
+    calculations: calculations - initial.calculations, fullPasses: fullPasses - initial.fullPasses };
+  await app.close();
+  const fresh = await mount(render(sequence));
+  await fresh.layout(390);
+  assert.deepEqual(final, snapshot(fresh));
+  await fresh.close();
+  assert.equal(clock.size + frames.size, 0);
+  t.diagnostic(JSON.stringify({ ...stats, pending: clock.size + frames.size, droppedFinalValues: 0, duplicates: 0,
+    saturation: 'unmeasured, synchronous synthetic frames' }));
+});
+
+
+test('MC1519-04 raw anchors survive pan, reverse zoom, prepend, zero layout, snapshot replacement and reset', async () => {
+  let records: DrawingRecords | undefined;
+  let p!: geometry.PriceProjection;
+  let changes = 0;
+  let retained: DrawingRecords | undefined;
+  function render(rows: typeof data, seriesKey: string) {
+    return React.createElement(charts.MarketChartPanel, {
+      ...base, ...builtins, seriesKey, series: { kind: 'candles', data: rows },
+      onDrawingsChange: next => { changes++; records = next; },
+      layer: { render(plot, state) { p = plot; retained = state.drawings; return null; } },
+    });
+  }
+  const app = await mount(render(data, '5m'));
+  await app.layout(390);
+  await app.press('Drawing');
+  await app.press('Trendline');
+  await tapDrawing(app, 70, 90);
+  await tapDrawing(app, 130, 170);
+  const original = JSON.stringify(records);
+  const anchor = records![0].anchors[0];
+  const check = () => {
+    assert.equal(JSON.stringify(retained), original);
+    assert.equal(changes, 1);
+    const g = p.geometry;
+    const pitch = (g.plotWidth - Math.min(56, Math.max(44, g.plotWidth * 0.17))) / (g.viewport.end - g.viewport.start);
+    const x = g.plotLeft + (anchor.timeMs + (g.viewport.start > 500 ? 100 : 0) - g.viewport.start + 0.5) * pitch;
+    const y = g.plotTop + g.priceHeight * (g.maximumPrice - anchor.value) / (g.maximumPrice - g.minimumPrice);
+    assert.ok(Math.abs(handles(app)[0][0] - x) <= 1);
+    assert.ok(Math.abs(handles(app)[0][1] - y) <= 1);
+  };
+  check();
+  await app.access(2, 'increment');
+  check();
+  await app.access(2, 'decrement');
+  check();
+  await act(async () => {
+    const down = { x: 45, y: 240 };
+    app.events(0, 0).onBegin(down);
+    const pan = recognize(app.events(0, 1), down);
+    pan.finish(pan.move(20, 0));
+    assert.deepEqual(pan.trace, ['begin', 'activate', 'update', 'end']);
+  });
+  check();
+  const extended = [...data.slice(0, 100).map(row => ({ ...row, timeMs: row.timeMs - 100 })), ...data];
+  await app.update(render(extended, '5m'));
+  check();
+  await app.layout(0);
+  assert.equal(handles(app).length, 0);
+  await app.layout(430);
+  async function reselect() {
+    await app.press('Drawing');
+    const label = app.nodes('Button').map(n => n.props.accessibilityLabel).find(s => s?.startsWith('Trendline drawing-'));
+    await app.press(label);
+    check();
+  }
+  await reselect();
+  await app.update(render(data, '15m'));
+  await app.layout(375);
+  await app.press('Reset chart');
+  await reselect();
+  await app.close();
+});
+
+test('MC1519-01/03 marker and custom study survive built-in operations and vice versa', async () => {
+  const app = await mountPreview(timers);
+  await app.layout(390);
+  await app.press('Sample tools');
+  const pressAction = async (label: string) => {
+    if (!app.buttons(label).length) await app.press('More chart actions');
+    await app.press(label);
+  };
+  await pressAction('Sample marker');
+  await pressAction('Sample reference');
+  await app.press('Drawing');
+  await app.press('Vertical');
+  await tapDrawing(app, 50, 90);
+  await app.press('Done');
+  const line = app.plot().drawings!.find(d => d.kind === 'vertical');
+  assert.ok(line);
+  await app.press('Move marker to latest');
+  await pressAction('Sample marker');
+  assert.equal(app.plot().drawings![0], line);
+  await app.press('Indicators');
+  await app.press('SMA');
+  await app.press('RSI');
+  await app.press('MACD');
+  await app.press('Close');
+  assert.equal(app.plot().studies!.map(s => s.id).join(','), 'volume,reference,sma,macd');
+  await pressAction('Sample reference');
+  assert.equal(app.plot().studies!.map(s => s.id).join(','), 'volume,sma,macd');
+  await app.close();
+});
+
+test('MC1519-03/10 animated duplicate changes display only, reset and disposal release frames', async () => {
+  const changes: DrawingRecords[] = [];
+  const app = await mount(React.createElement(PriceChartPanel, { ...base, ...builtins, onDrawingsChange: next => changes.push(next) }));
+  await app.layout(390);
+  await app.press('Drawing');
+  await app.press('Trendline');
+  await tapDrawing(app, 50, 80);
+  await tapDrawing(app, 145, 145);
+  const original = handles(app);
+  await app.press('Duplicate');
+  const target = JSON.stringify(changes[1]);
+  assert.equal(frames.size, 1);
+  assert.ok(Math.abs(handles(app)[0][1] - original[0][1]) < 1);
+  await act(async () => advance(0));
+  await act(async () => advance(120));
+  assert.ok(Math.abs(handles(app)[0][1] - original[0][1]) > 1);
+  assert.equal(JSON.stringify(changes[1]), target);
+  await app.access(0, 'reset');
+  assert.equal(frames.size, 0);
+  assert.equal(changes.length, 2);
+  assert.equal(toolNodes(app, 'Group', 'drawing-').length, 2);
+  await tapDrawing(app, 50, 80);
+  await app.press('Duplicate');
+  assert.equal(frames.size, 1);
+  await app.close();
+  assert.equal(frames.size, 0);
+});
+
+
+test('MC1519-06/07 bucket volume uses the same totals in the picker and native paths', async () => {
+  const rows = [0, 400, 1000, 2000].map((timeMs, i) => ({
+    ...data[10], timeMs, volume: [2, 3, 0, 4][i],
+  }));
+  const app = await mount(React.createElement(PriceChartPanel, {
+    ...base, series: { kind: 'candles', data: rows }, activeIntervalId: 's',
+    intervals: [{ id: 's', durationMs: 1000, label: '1s' }], allowedStudyIds: ['volume'],
+  }));
+  await app.layout(390);
+  await app.press('Indicators');
+  const volume = app.nodes('Path').find(n => n.props.opacity === 0.22)!.props.d;
+  assert.equal(volume.match(/M/g).length, 2);
+  const preview = toolNodes(app, 'Path', 'preview-volume')[0].props.d;
+  const heights = Array.from(String(preview).matchAll(/M[^,]+,([\d.]+)V([\d.]+)/g), m => Number(m[1]) - Number(m[2]));
+  assert.equal(heights.length, 3);
+  assert.equal(heights[1], 0);
+  assert.ok(Math.abs(heights[0] / heights[2] - 5 / 4) < 1e-8);
+  await app.press('Volume');
+  assert.equal(app.nodes('Path').filter(n => n.props.opacity === 0.22).length, 0);
+  await app.close();
+});
+
+for (const controlled of [true, false]) {
+  test('MC1519-01/08 lower replacement survives restored capabilities, controlled=' + controlled, async () => {
+    type Studies = readonly import('./market-chart.types').MarketStudy[];
+    const custom = { id: 'host', parameters: { value: 42 } };
+    for (const restore of ['always available', 'before replacement', 'after replacement', 'after removal']) {
+      let records: Studies = controlled ? [custom] : [];
+      let available = true;
+      const changes: Studies[] = [];
+      const render = () => React.createElement(PriceChartPanel, {
+        ...base, allowedStudyIds: available ? ['volume', 'ema', 'rsi', 'macd'] : ['volume', 'ema', 'macd'],
+        studies: controlled ? records : undefined,
+        onStudiesChange: next => { records = next; changes.push(next); },
+      });
+      const app = await mount(render());
+      await app.layout(390);
+      async function choose(label: string) {
+        await app.press('Indicators');
+        await app.press(label);
+        await app.update(render());
+        await app.press('Close');
+      }
+      async function allowRsi(value: boolean) {
+        available = value;
+        await app.update(render());
+      }
+      const pane = () => toolNodes(app, 'Group', 'layer-').map(n => n.props.testID).filter(id => id !== 'layer-ema');
+      await choose('EMA');
+      await choose('RSI');
+      const retained = records.slice(0, -1);
+      assert.deepEqual(pane(), ['layer-rsi']);
+      if (restore !== 'always available') {
+        await allowRsi(false);
+        assert.deepEqual(pane(), []);
+        if (restore === 'before replacement') {
+          await allowRsi(true);
+          assert.deepEqual(pane(), ['layer-rsi']);
+        }
+      }
+      await choose('MACD');
+      assert.deepEqual(pane(), ['layer-macd']);
+      if (restore === 'after replacement') await allowRsi(true);
+      assert.deepEqual(pane(), ['layer-macd'], restore);
+      assert.equal(records.map(s => s.id).join(','), controlled ? 'host,ema,macd' : 'volume,ema,macd');
+      await choose('MACD');
+      if (restore === 'after removal') await allowRsi(true);
+      assert.deepEqual(pane(), []);
+      assert.equal(app.nodes('ClipPath').some(n => n.props.id.endsWith('lower')), false);
+      assert.deepEqual(records, retained);
+      assert.equal(changes.length, 4);
+      await app.close();
+    }
+  });
+}
+
+test('MC1519-01/08 controlled study rejection, unknown IDs, replacement and lower removal', async () => {
+  const host = { id: 'custom', parameters: { value: 42 } };
+  const study = { id: 'rsi', parameters: { period: 10 } };
+  const emitted: (readonly import('./market-chart.types').MarketStudy[])[] = [];
+  const render = (studies: readonly import('./market-chart.types').MarketStudy[]) =>
+    React.createElement(PriceChartPanel, { ...base, ...builtins, studies, onStudiesChange: next => emitted.push(next) });
+  const app = await mount(render([host, study]));
+  await app.layout(390);
+  await app.press('Indicators');
+  assert.equal(app.buttons('RSI')[0].props.accessibilityValue.text, '10');
+  await app.press('ATR');
+  assert.equal(emitted.length, 1);
+  assert.equal(emitted[0][0], host);
+  assert.equal(emitted[0][1].id, 'atr');
+  assert.equal(app.buttons('RSI')[0].props.accessibilityState.selected, true);
+  await app.update(render(emitted[0]));
+  assert.equal(toolNodes(app, 'Group', 'layer-atr').length, 1);
+  await app.press('ATR');
+  assert.equal(emitted[1].length, 1);
+  assert.equal(emitted[1][0], host);
+  await app.update(render(emitted[1]));
+  assert.equal(toolNodes(app, 'Group', 'layer-').length, 0);
+  await app.close();
+});
+
+
+test('MC1519-QA normal and enlarged tile layout, study roles, focus and selected checkmarks', async () => {
+  const c = tokens.colors;
+  const roles = [c.viridian, c.accent, c.bone, c.textDim, c.viridian, c.vermillion, c.bone, c.viridian, c.accent, c.vermillion];
+  const app = await mount(React.createElement(PriceChartPanel, { ...base, ...builtins }));
+  for (const scale of [1, 2]) {
+    chartFontScale = scale;
+    await app.layout(390);
+    await app.press('Indicators');
+    for (const [i, id] of allowedStudyIds.entries()) {
+      const label = indicators.studyNames[id];
+      const tile = app.buttons(label)[0];
+      assert.equal(tile.parent!.parent!.props.style.width, scale === 1 ? '48%' : '100%');
+      if (!tile.props.accessibilityState.selected) await app.press(label);
+      assert.ok(tile.findAllByType('Text' as never).some(n => n.props.children === '✓' && n.props.style.color === c.accent));
+      assert.equal(tile.props.style({ pressed: false })[2].borderColor, roles[i]);
+      await act(async () => tile.props.onFocus());
+      assert.equal(tile.props.style({ pressed: false })[2].borderColor, c.accent);
+      await act(async () => tile.props.onBlur());
+    }
+    await app.press('Close');
+  }
+  await app.close();
+});
+
+test('MC1519-02/03 actual picker arity, invalid placement remains cancellable, no stale handles', async () => {
+  const events: DrawingRecords[] = [];
+  const app = await mount(React.createElement(charts.MarketChart, { ...base, ...builtins, onDrawingsChange: next => events.push(next) }));
+  await app.layout(390);
+  await app.press('Drawing');
+  await app.press('Trendline');
+  await tapDrawing(app, 65, 80);
+  await tapDrawing(app, 65, 80);
+  assert.equal(events.length, 0);
+  await app.press('Cancel');
+  for (const [i, label] of ['Trendline', 'Horizontal', 'Vertical', 'Ray', 'Rectangle', 'Fibonacci', 'Measure'].entries()) {
+    await app.press('Drawing');
+    await app.press(label);
+    const count = label === 'Horizontal' || label === 'Vertical' ? 1 : 2;
+    await tapDrawing(app, 70, 80);
+    if (count === 2) {
+      assert.equal(events.length, i * 2);
+      await tapDrawing(app, 135, 200);
+    }
+    assert.equal(handles(app).length, count);
+    assert.equal(events.length, i * 2 + 1);
+    assert.equal(events.at(-1)![0].kind, label.toLowerCase());
+    if (label === 'Fibonacci' || label === 'Rectangle') {
+      assert.ok(app.nodes('Rect').some(n => n.props.fill === tokens.colors.accent && n.props.opacity === 22 / 255));
+    }
+    if (label === 'Measure') assert.ok(app.nodes('Label').some(n => String(n.props.children).includes('%)')));
+    await app.press('Delete');
+    assert.equal(handles(app).length + events.at(-1)!.length, 0);
+  }
+  await app.close();
 });

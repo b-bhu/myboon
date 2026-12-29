@@ -332,8 +332,9 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
   const [retries, setRetries] = useState(0);
   const [visibility, setVisibility] = useState<LevelVisibility>({});
   const [drawings, setDrawings] = useState<readonly MarketDrawing[]>([]);
+  const [drawingChanges, countDrawingChange] = useState(0);
   const [draft, setDraft] = useState<MarketPoint | null>(null);
-  const [studies, setStudies] = useState<readonly MarketStudy[]>([]);
+  const [studies, setStudies] = useState<readonly MarketStudy[]>(market === 'Prediction' ? [] : [{ id: 'volume', parameters: {} }]);
   const [tools, setTools] = useState(false);
   const { height = 780 } = useWindowDimensions();
   const retained = scenario === 'Ready' || scenario === 'Retained' || scenario === 'Refreshing';
@@ -346,22 +347,25 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
     ? { mode: 'line' as const, series: retained ? series : { kind: 'points' as const, data: [] } }
     : { mode, series: retained ? series : { kind: 'candles' as const, data: [] } };
   const levels = market === 'Prediction' ? even : market === 'Liquidity' ? range : positions ? position : [];
-  const anchor = draft ?? drawings[0]?.anchors[0];
+  const anchor = draft ?? drawings.find(d => d.id === 'demo')?.anchors[0];
   const day = series.data.filter(s => s.timeMs >= latest.timeMs - 86400000);
   const low = Math.min(...day.map(s => 'value' in s ? s.value : s.low));
   const high = Math.max(...day.map(s => 'value' in s ? s.value : s.high));
   const historyMessage = feed.history.pending ? 'Loading history' : feed.history.failed ? 'History failed' :
     feed.history.exhausted ? 'Start of history' : series.data.length + ' loaded';
   const toolsEnabled = tools && retained;
-  const toggleMarker = () => setDrawings(anchor ? [] : [{ id: 'demo', kind: 'marker',
+  const otherDrawings = drawings.filter(d => d.id !== 'demo');
+  const toggleMarker = () => setDrawings(anchor ? otherDrawings : [...otherDrawings, { id: 'demo', kind: 'marker',
     anchors: [{ timeMs: series.data[series.data.length - 6].timeMs, value }] }]);
-  const toggleReference = () => setStudies(studies.length ? [] : [{ id: 'reference', parameters: { value } }]);
+  const reference = studies.some(s => s.id === 'reference');
+  const toggleReference = () => setStudies(reference ? studies.filter(s => s.id !== 'reference') : [...studies, { id: 'reference', parameters: { value } }]);
   const summary = (
     <ScrollView nestedScrollEnabled style={styles.stats} contentContainerStyle={{ padding: 12, gap: 8 }}>
       <Text style={styles.caption}>{retained ? '24h low ' + format(low) + '     High ' +
         format(high) : 'No statistics'}</Text>
       <Text accessibilityLiveRegion="polite" style={styles.note}>{feed.pending ? 'Loading ' + feed.pending.targetId :
         feed.failed?.reason ?? historyMessage}</Text>
+      {toolsEnabled && <Text testID="chart-drawing-changes" style={styles.note}>{'Drawing changes ' + drawingChanges}</Text>}
       {feed.pending && <Choice label="Cancel request" press={() => feed.cancel()} />}
       {feed.failed && <Choice label="Retry interval" press={feed.retry} />}
       {feed.history.failed && <Choice label="Retry history" press={() => feed.load(true)} />}
@@ -390,19 +394,22 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
           levels={levels} levelsTitle={market === 'Liquidity' ? 'Liquidity range' : 'Reference levels'}
           levelVisibility={visibility} onLevelVisibilityChange={setVisibility}
           onModeChange={series.kind === 'candles' ? setMode : undefined}
-          drawings={drawings} studies={studies} onDrawingsChange={setDrawings} onStudiesChange={setStudies}
+          allowedStudyIds={toolsEnabled ? ['volume', 'sma', 'ema', 'bollinger', 'vwap', 'supertrend', 'rsi', 'macd', 'stochRsi', 'atr'] : undefined}
+          allowedDrawingKinds={toolsEnabled ? ['trendline', 'horizontal', 'vertical', 'ray', 'rectangle', 'fibonacci', 'measure'] : undefined}
+          formatMeasureDelta={market === 'Prediction' ? delta => (delta < 0 ? '' : '+') + (delta * 100).toFixed(2) + ' pp' : undefined}
+          drawings={drawings} studies={studies} onDrawingsChange={next => { countDrawingChange(count => count + 1); setDrawings(next); }} onStudiesChange={setStudies}
           actions={toolsEnabled ? [
             { id: 'drawing', label: 'Sample marker', icon: <Svg width={24} height={24}>
               <Path d="M22.5 12a10.5 10.5 0 1 1-21 0 10.5 10.5 0 1 1 21 0ZM12 4.5v2M13.5 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0ZM11.3 9.5 7 19m5.7-9.5L17 19M9 15q3 1.5 6 0"
                 stroke={anchor ? colors.accent : colors.bone} fill="none" strokeWidth={1.5} />
             </Svg>, selected: !!anchor,
               onPress: toggleMarker },
-            { id: 'studies', label: 'Sample reference', icon: <Text allowFontScaling={false} style={[styles.heading, !!studies.length && { color: colors.accent }]}>ƒ</Text>, selected: !!studies.length,
+            { id: 'studies', label: 'Sample reference', icon: <Text allowFontScaling={false} style={[styles.heading, reference && { color: colors.accent }]}>ƒ</Text>, selected: reference,
               onPress: toggleReference },
           ] : undefined}
           layer={toolsEnabled ? {
             render: (plot, state) => <>
-              {state.studies?.map(study => <Line key={study.id} x1={0} x2={plot.geometry.plotRight}
+              {state.studies?.filter(s => s.id === 'reference').map(study => <Line key={study.id} x1={0} x2={plot.geometry.plotRight}
                 y1={plot.yForValue(Number(study.parameters.value))} y2={plot.yForValue(Number(study.parameters.value))}
                 stroke={colors.bone} strokeWidth={2} />)}
               {anchor && <Circle cx={plot.xForTime(anchor.timeMs)} cy={plot.yForValue(anchor.value)} r={10}
@@ -412,7 +419,7 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
               plot.yForValue(anchor.value) - y) <= 24 ? 'demo' : null,
             edit: (id, point, phase, state) => {
               if (phase === 'end') {
-                state.onDrawingsChange?.([{ id, kind: 'marker', anchors: [point] }]);
+                state.onDrawingsChange?.((state.drawings ?? []).map(record => record.id !== id ? record : { id, kind: 'marker', anchors: [point] }));
                 setDraft(null);
               } else setDraft(point);
             },
@@ -430,11 +437,11 @@ function Demo({ market, marketKey }: { market: Market; marketKey: string }) {
       <Choice label="Sample tools" selected={tools} press={() => setTools(!tools)} />
       {bare && toolsEnabled && <>
         <Choice label="Sample marker" selected={!!anchor} press={toggleMarker} />
-        <Choice label="Sample reference" selected={!!studies.length} press={toggleReference} />
+        <Choice label="Sample reference" selected={reference} press={toggleReference} />
       </>}
       {toolsEnabled && anchor && <Choice label="Move marker to latest" press={() => {
         setDraft(null);
-        setDrawings([{ id: 'demo', kind: 'marker', anchors: [{ timeMs: latest.timeMs, value }] }]);
+        setDrawings([...otherDrawings, { id: 'demo', kind: 'marker', anchors: [{ timeMs: latest.timeMs, value }] }]);
       }} />}
       <Choice label="Auto interval" selected={auto} press={() => setAuto(!auto)} />
       <Choice label="Slow replies" selected={feed.slow} press={() => feed.setSlow(!feed.slow)} />

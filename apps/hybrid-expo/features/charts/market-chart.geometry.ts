@@ -279,6 +279,7 @@ export function buildVolumePaths(
   candles: readonly MarketCandle[],
   geometry: MarketChartGeometry,
   rounded = false,
+  bucketVolumes?: readonly (number | undefined)[],
 ): MarketChartPaths {
   if (geometry.maximumVolume <= 0 || geometry.volumeBottom <= geometry.volumeTop) {
     return { positive: '', negative: '' };
@@ -292,12 +293,13 @@ export function buildVolumePaths(
     index += 1
   ) {
     const candle = candles[index];
-    if (!candle || !candle.volume || candle.volume < 0 || !Number.isFinite(candle.volume)) continue;
+    const volume = bucketVolumes ? bucketVolumes[index] : candle?.volume;
+    if (!candle || !volume || volume < 0 || !Number.isFinite(volume)) continue;
     const x = xForCandleIndex(geometry, index);
     if (x < geometry.plotLeft - barWidth || x > geometry.plotRight + barWidth) continue;
     const height = Math.max(
       1,
-      (candle.volume / geometry.maximumVolume)
+      (volume / geometry.maximumVolume)
       * (geometry.volumeBottom - geometry.volumeTop),
     );
     const left = x - barWidth / 2;

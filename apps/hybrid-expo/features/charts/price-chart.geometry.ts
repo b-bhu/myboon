@@ -61,13 +61,15 @@ export function priceGeometry(
   data: readonly MarketSample[], requested: IndexViewport, width: number, height: number,
   axisWidth: number, font: number, quote?: number | null, centerTimeMs?: number,
   scale = 1, focalX?: number,
-  options: { includePrices?: readonly number[]; levels?: readonly number[]; relativeX?: number } = {},
+  options: { volumes?: readonly (number | undefined)[]; lower?: boolean; includePrices?: readonly number[]; levels?: readonly number[]; relativeX?: number } = {},
 ) {
   const plotLeft = 4;
   const plotRight = width - axisWidth;
   const plotWidth = plotRight - plotLeft;
   const plotTop = font + 5;
-  const volumeBottom = height - Math.max(48, font + 20);
+  const axisTop = height - Math.max(48, font + 20);
+  const pane = options.lower ? Math.max(0, Math.min(88, Math.max(44, height * 0.21), axisTop - plotTop - font - 48)) : 0;
+  const volumeBottom = axisTop - pane;
   const priceBottom = volumeBottom - font;
   const priceHeight = priceBottom - plotTop;
   const span = requested.end - requested.start;
@@ -113,7 +115,7 @@ export function priceGeometry(
     } else {
       low = Math.min(low, row.low);
       high = Math.max(high, row.high);
-      maximumVolume = Math.max(maximumVolume, row.volume ?? 0);
+      maximumVolume = Math.max(maximumVolume, (options.volumes ? options.volumes[i] : row.volume) ?? 0);
     }
   }
   if (live !== null && centerTimeMs === undefined && requested.end === data.length) {
@@ -143,7 +145,7 @@ export function priceGeometry(
   const geometry: MarketChartGeometry = {
     width, height, plotLeft, plotRight, plotWidth, plotTop, priceBottom, priceHeight,
     volumeBottom, volumeTop: volumeBottom - (volumeBottom - plotTop) * 0.155,
-    timeAxisY: (volumeBottom + height) / 2, horizontalSpan, rightPaddingWidth,
+    timeAxisY: (axisTop + height) / 2, horizontalSpan, rightPaddingWidth,
     viewport, visibleStartIndex, visibleEndIndex, minimumPrice, maximumPrice, maximumVolume,
     candleWidth: Math.max(1, pitch * 0.74),
   };
@@ -159,7 +161,7 @@ export function priceGeometry(
     return data[i].timeMs + (index - i) * (data[i + 1].timeMs - data[i].timeMs);
   }
   return {
-    geometry, live, xForTime, timeForX, pitch,
+    geometry, live, xForTime, timeForX, pitch, axisTop,
     // A historical anchor can project onto the last slot without following it.
     atLiveEdge: centerTimeMs === undefined && requested.end === data.length,
     nearest(x: number) {

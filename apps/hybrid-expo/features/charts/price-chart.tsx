@@ -4,6 +4,8 @@ import { Action, levelColor, PriceToolbar } from './price-chart.controls';
 import { validLevels, levelLayout } from './market-chart.levels';
 import { equivalentInterval, validIntervals, pinchTarget } from './market-chart.interval';
 import { createMarketChartAnnotationLayouts, nextAnnotationInLayout } from './market-chart.annotations';
+import { useStudies, StudyLayer, type Studies } from './price-chart.studies';
+import { useDrawings } from './price-chart.drawings';
 import { usePriceInput } from './price-chart.input';
 import { buildMarketChartAccessibilityValue } from './market-chart.accessibility';
 import { clamp, findCandleIndexByTime } from './market-chart.viewport';
@@ -13,7 +15,7 @@ import Svg, { Circle, ClipPath, Defs, G, Line, Path, Rect, Text as Label } from 
 import { buildCandlestickPaths, buildVolumePaths, createPriceTicks, xForCandleIndex } from './market-chart.geometry';
 import { normalizeMarketCandles, normalizeMarketPoints } from './market-chart.normalization';
 import { tokens } from '@/theme/tokens';
-import type { IntervalIntent, LevelVisibility, MarketSample, MarketLevel, MarketLayerState, MarketChartViewport, PriceChartProps, MarketChartV2Props } from './market-chart.types';
+import type { IntervalIntent, LevelVisibility, MarketDrawing, MarketSample, MarketLevel, MarketLayerState, MarketChartViewport, PriceChartProps, MarketChartV2Props } from './market-chart.types';
 import { closestSampleTime, panWindow, sampleValue, visibleLine, density, inspectionTime, openingWindow, priceGeometry, resolveWindow, zoomCount, type PriceWindow } from './price-chart.geometry';
 
 const { colors } = tokens;
@@ -43,12 +45,14 @@ export function PriceChartPlot(props: PlotProps) {
 }
 
 function MarketPlot(props: PlotProps) {
+  const [localDrawings, setDrawings] = useState<readonly MarketDrawing[]>([]);
   const [visibility, setVisibility] = useState<LevelVisibility>({});
   const { series, status, onRetry, marketKey, seriesKey } = props;
   // Keep measured bounds during an atomic same-market interval swap.
   const [surface, setSurface] = useState({ marketKey: '', width: 0, height: 0 });
   const samples = useMemo(() => series.kind === 'points' ? normalizeMarketPoints(series.data).points
     : normalizeMarketCandles(series.data).candles, [series.kind, series.data]);
+  const studies = useStudies(props, samples);
   const available = !!marketKey.trim() && !!seriesKey.trim() && samples.length > 0 && status?.kind !== 'empty';
   const message = status?.kind === 'loading' ? status.accessibilityLabel ?? 'Loading chart'
     : status?.kind === 'error' || status?.kind === 'empty' ? status.title
@@ -57,6 +61,12 @@ function MarketPlot(props: PlotProps) {
   return (
     <>
       {available && <Snapshot key={JSON.stringify([marketKey, seriesKey, series.kind])} {...props} data={samples}
+        tools={studies} studies={studies.records} onStudiesChange={studies.change}
+        drawings={props.drawings ?? (props.allowedDrawingKinds?.length ? localDrawings : undefined)}
+        onDrawingsChange={props.drawings !== undefined || !props.allowedDrawingKinds?.length ? props.onDrawingsChange : next => {
+          setDrawings(next);
+          props.onDrawingsChange?.(next);
+        }}
         transition={surface.marketKey === marketKey ? props.transition : undefined}
         levelVisibility={props.levelVisibility ?? visibility}
         onLevelVisibilityChange={props.levelVisibility !== undefined ? props.onLevelVisibilityChange : next => {
@@ -86,6 +96,7 @@ function direction(row: MarketSample) {
 }
 
 function Snapshot(props: PlotProps & {
+  tools: Studies;
   data: readonly MarketSample[];
   surface?: { width: number; height: number };
   onMeasure: (width: number, height: number) => void;
@@ -170,12 +181,13 @@ function Snapshot(props: PlotProps & {
   // Measure a monospace run once per font scale. The first projection estimates
   // the price domain before allocating the final label column.
   const tickCount = Math.max(2, Math.min(9, Math.floor(size.height / (font * 3.5))));
+  const lower = !!props.tools.lower;
   const plot = useMemo(() => {
     if (!(height > 0 && size.width > 0 && size.height > 0)) return null;
     const viewport = resolveWindow(data, window);
     const project = (axis: number) => priceGeometry(data, viewport, size.width, size.height, axis,
       font, props.layers?.currentPrice === false ? null : props.liveQuote, window.centerTimeMs, scale, window.focalX,
-      { includePrices: props.includePrices, relativeX: window.relativeX, levels: shown.map(l => l.value) });
+      { lower, volumes: props.tools.volumes, includePrices: props.includePrices, relativeX: window.relativeX, levels: shown.map(l => l.value) });
     if (axisLock !== null) return project(Math.min(axisLock, size.width * 0.56));
     const estimate = project(48);
     if (!estimate) return null;
@@ -185,7 +197,7 @@ function Snapshot(props: PlotProps & {
     const measured = Math.ceil(Math.max(...labels.map(s => s.length)) * charWidth) + 14;
     const axis = Math.max(48, Math.min(size.width * 0.56, measured));
     return axis === 48 ? estimate : project(axis);
-  }, [data, height, size, window, scale, font, shown, props.includePrices, props.layers?.currentPrice, props.liveQuote, props.formatPrice, format, axisLock, tickCount, charWidth]);
+  }, [lower, props.tools.volumes, data, height, size, window, scale, font, shown, props.includePrices, props.layers?.currentPrice, props.liveQuote, props.formatPrice, format, axisLock, tickCount, charWidth]);
   const center = plot && plot.timeForX((plot.geometry.plotLeft + plot.geometry.plotRight) / 2);
   const lastData = useRef(data);
   // A supplied historical range has no pixel midpoint until the first valid layout.
@@ -261,8 +273,10 @@ function Snapshot(props: PlotProps & {
   }, [active, intervals, props.autoIntervalIds, props.ceilingIntervalId, props.onIntervalRequest,
     props.pendingInterval, initialVisibleCandles]);
 
+  const drawings = useDrawings(props, plot);
   function reset(region: 'plot' | 'price' | 'time') {
     if (region === 'plot') {
+      drawings.done();
       pendingIntent.current = null;
       requestedPage.current = null;
       releaseDivider?.();
@@ -295,8 +309,9 @@ function Snapshot(props: PlotProps & {
     drawings: props.drawings, studies: props.studies,
     onDrawingsChange: props.onDrawingsChange, onStudiesChange: props.onStudiesChange,
   };
-  const { gestures, host, releaseDivider } = usePriceInput({
-    interrupt: discardNotification, lockAxis, plot, window, length: data.length, bounds,
+  const { gestures, plotGesture, host, releaseDivider } = usePriceInput({
+    drawing: drawings.input,
+    interrupt: () => { discardNotification(); drawings.done(); }, lockAxis, plot, window, length: data.length, bounds,
     layerState, layer: props.layer, firstTime: data[0].timeMs, pinned: props.clearInspectionOnRelease === false,
     cancelPinch,
     onPinch: props.autoIntervalIds && props.onIntervalRequest ? (count, time, x, phase) => {
@@ -479,25 +494,26 @@ function Snapshot(props: PlotProps & {
           onLayout={e => setUnit(e.nativeEvent.layout.width / 6)}>012345</Text>
 
         {plot && g && <>
-          <Drawing {...props} layerState={layerState} guides={shown} plot={plot} selected={selected} stamp={stamp} font={font} charWidth={charWidth} tickCount={tickCount} />
-          <GestureDetector gesture={gestures.plot}>
+          <Drawing {...props} shapes={drawings.choices.length ? drawings.content : undefined} layerState={layerState}
+            guides={shown} plot={plot} selected={selected} stamp={stamp} font={font} charWidth={charWidth} tickCount={tickCount} />
+          <GestureDetector gesture={plotGesture}>
             <View ref={host} {...regionProps('plot')} accessibilityRole="image" accessibilityLabel={summary}
               accessibilityActions={[{ name: 'older', label: 'Earlier history' }, { name: 'newer', label: 'Later history' },
                 { name: 'activate', label: points ? 'Inspect point' : 'Inspect candle' }, { name: 'previous', label: points ? 'Previous point' : 'Previous candle' },
                 { name: 'next', label: points ? 'Next point' : 'Next candle' }, { name: 'clear', label: 'Clear inspection' }, { name: 'reset', label: 'Reset chart' }]}
-              style={[styles.hit, { width: g.plotRight, height: g.volumeBottom }, ...feedback('plot')]} />
+              style={[styles.hit, { width: g.plotRight, height: plot.axisTop }, ...feedback('plot')]} />
           </GestureDetector>
           <GestureDetector gesture={gestures.price}>
             <View {...regionProps('price')} accessibilityRole="adjustable" accessibilityLabel="Price scale"
               accessibilityValue={{ text: Math.round(scale * 100) + '%' }}
               accessibilityActions={adjustments}
-              style={[styles.hit, { left: g.plotRight, right: 0, height: g.volumeBottom }, ...feedback('price')]} />
+              style={[styles.hit, { left: g.plotRight, right: 0, height: plot.axisTop }, ...feedback('price')]} />
           </GestureDetector>
           <GestureDetector gesture={gestures.time}>
             <View {...regionProps('time')} accessibilityRole="adjustable" accessibilityLabel="Time scale"
               accessibilityValue={{ text: window.count.toFixed(1) + (points ? ' points' : ' candles') }}
               accessibilityActions={adjustments}
-              style={[styles.hit, { top: g.volumeBottom, right: 0, bottom: 0 }, ...feedback('time')]} />
+              style={[styles.hit, { top: plot.axisTop, right: 0, bottom: 0 }, ...feedback('time')]} />
           </GestureDetector>
           {props.layers?.annotations !== false && props.annotations &&
             createMarketChartAnnotationLayouts(props.annotations, data, g, props.annotationStyle).map(mark => {
@@ -515,16 +531,22 @@ function Snapshot(props: PlotProps & {
           {props.overlay && <View pointerEvents="box-none" {...captureProps('overlay')} style={StyleSheet.absoluteFill}>{props.overlay(g)}</View>}
         </>}
       </View>
-      {(props.panel || renderControls) && <View {...captureProps('toolbar')}>
-        {props.panel && <PriceToolbar capture={gestures.capture} chart={props} controls={controls} intervals={intervals} levels={levels} />}
+      {props.tools.active.filter(r => !Number.isFinite(r.first)).map(r => <Text key={r.id} accessibilityLiveRegion="polite"
+        style={{ color: colors.textDim, backgroundColor: colors.ground }}>{props.tools.choices.find(t => t.result === r)?.label} · Not enough data</Text>)}
+      {drawings.hint && <Text accessibilityLiveRegion="polite" style={{ color: colors.accent, backgroundColor: colors.ground }}>{drawings.hint}</Text>}
+      {(props.panel || props.tools.choices.length > 0 || drawings.choices.length > 0 || renderControls) && <View {...captureProps('toolbar')}>
+        {(props.panel || props.tools.choices.length > 0 || drawings.choices.length > 0) && <PriceToolbar studies={props.tools} bare={!props.panel} drawings={drawings} capture={gestures.capture}
+          chart={drawings.actions.length ? { ...props, editingActions: drawings.actions } : props} controls={controls} intervals={intervals} levels={levels} />}
         {renderControls?.(controls)}
       </View>}
     </>
   );
 }
 
-function Drawing({ data, guides, layerState, layer, mode, layers, series, plot, font, charWidth, tickCount, formatPrice, formatAxisPrice = formatPrice,
+function Drawing({ tools, shapes, data, guides, layerState, layer, mode, series, plot, font, charWidth, tickCount, formatPrice, formatAxisPrice = formatPrice,
   formatTime, selected, stamp }: PriceChartProps & {
+    tools: Studies;
+    shapes?: ReactNode;
     layerState: MarketLayerState;
     guides: readonly MarketLevel[];
     selected: MarketSample | null;
@@ -536,10 +558,11 @@ function Drawing({ data, guides, layerState, layer, mode, layers, series, plot, 
     tickCount: number;
   }) {
   const { geometry: g, live } = plot;
+  const hasTools = shapes !== undefined || tools.choices.length > 0;
   const clip = useId().replace(/[^a-zA-Z0-9]/g, '');
   const bars = series.kind === 'candles' ? data as readonly import('./market-chart.types').MarketCandle[] : null;
   const candles = bars && mode === 'candles' ? buildCandlestickPaths(bars, g) : null;
-  const volumes = bars && layers?.volume !== false ? buildVolumePaths(bars, g, true) : null;
+  const volumes = bars && tools.volume ? buildVolumePaths(bars, g, true, tools.volumes) : null;
   const value = selected ? sampleValue(selected) : live;
   const rawY = value === null ? null : plot.yForValue(value);
   const liveY = rawY === null ? null : clamp(rawY, font / 2 + 4, g.volumeBottom - font / 2 - 4);
@@ -586,7 +609,10 @@ function Drawing({ data, guides, layerState, layer, mode, layers, series, plot, 
           ];
         })}
         <Defs>
+          {/* The primary clip starts at zero. Only inset layers use plotWidth. */}
           <ClipPath id={clip}><Rect width={g.plotRight} height={g.volumeBottom} /></ClipPath>
+          {hasTools && <ClipPath id={clip + 'tools'}><Rect x={g.plotLeft} width={g.plotWidth} height={g.volumeBottom} /></ClipPath>}
+          {tools.lower && <ClipPath id={clip + 'lower'}><Rect x={g.plotLeft} y={g.volumeBottom} width={g.plotWidth} height={plot.axisTop - g.volumeBottom} /></ClipPath>}
         </Defs>
         <G clipPath={`url(#${clip})`}>
           {(['positive', 'negative'] as const).map(side => {
@@ -601,8 +627,12 @@ function Drawing({ data, guides, layerState, layer, mode, layers, series, plot, 
             : <Path d={visibleLine(data, plot)} stroke={colors.viridian} fill="none" strokeWidth={2} />)}
           {positions.map(({ level, raw, arrow }) => !arrow &&
             <Line key={level.id} x1={0} x2={g.plotRight} y1={raw} y2={raw} stroke={levelColor(level)} strokeDasharray="3 4" />)}
+          {tools.active.length > 0 && <StudyLayer results={tools.active} plot={plot} lower={false}
+            clip={clip + 'tools'} inspection={selected} format={formatPrice} />}
+          {shapes !== undefined && <G clipPath={'url(#' + clip + 'tools)'}>{shapes}</G>}
           {layer?.render?.(plot, layerState)}
         </G>
+        {tools.lower && <StudyLayer results={tools.active} plot={plot} lower clip={clip + 'lower'} inspection={selected} format={formatPrice} />}
         {positions.map(({ level, badge, arrow }) => {
           if (badge === null) return null;
           const text = arrow + formatPrice(level.value);
@@ -615,10 +645,10 @@ function Drawing({ data, guides, layerState, layer, mode, layers, series, plot, 
             </Label>
           </G>;
         })}
-        <Line x1={g.plotRight} x2={g.plotRight} y1={0} y2={g.volumeBottom} stroke={colors.borderMuted} />
+        <Line x1={g.plotRight} x2={g.plotRight} y1={0} y2={plot.axisTop} stroke={colors.borderMuted} />
         {selected ? <>
-          <Line x1={x} x2={x} y1={0} y2={g.volumeBottom} stroke={colors.accent} strokeDasharray="3 3" />
-          <Rect x={0} y={g.volumeBottom} width={g.width} height={g.height - g.volumeBottom} fill={colors.walletCore} />
+          <Line x1={x} x2={x} y1={0} y2={plot.axisTop} stroke={colors.accent} strokeDasharray="3 3" />
+          <Rect x={0} y={plot.axisTop} width={g.width} height={g.height - plot.axisTop} fill={colors.walletCore} />
           <Rect x={badgeX} y={g.timeAxisY - (font + inset) / 2} width={badgeWidth} height={font + inset} rx={5} fill={colors.accent} />
           <Label x={badgeX + badgeWidth / 2} y={g.timeAxisY + font * 0.34} textAnchor="middle"
             fontSize={Math.min(font, font * (badgeWidth - inset * 2) / Math.max(1, badge.length * charWidth))}

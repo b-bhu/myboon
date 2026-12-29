@@ -50,6 +50,14 @@ export type RsiPaneData =
 export function computeRsiValues(
   closes: readonly number[],
   period: number = RSI_PERIOD,
+  // Optional per-revision checkpoints for the V2 study cache. Only the
+  // unchanged prefix is reused. Legacy callers still calculate from scratch.
+  checkpoint?: {
+    start: number;
+    previous?: readonly (number | undefined)[];
+    gains: (number | undefined)[];
+    losses: (number | undefined)[];
+  },
 ): readonly (number | null)[] {
   const values: (number | null)[] = new Array(closes.length).fill(null);
   if (period < 1 || closes.length < period + 1) return values;
@@ -66,19 +74,35 @@ export function computeRsiValues(
 
   let avgGain = 0;
   let avgLoss = 0;
-  for (let index = 1; index <= period; index += 1) {
-    const delta = closes[index] - closes[index - 1];
-    avgGain += gainAt(delta);
-    avgLoss += lossAt(delta);
+  let start = period + 1;
+  if (checkpoint && checkpoint.start > period && checkpoint.previous) {
+    start = checkpoint.start;
+    avgGain = checkpoint.gains[start - 1]!;
+    avgLoss = checkpoint.losses[start - 1]!;
+    for (let i = period; i < start; i++) values[i] = checkpoint.previous[i] ?? null;
+  } else {
+    for (let index = 1; index <= period; index += 1) {
+      const delta = closes[index] - closes[index - 1];
+      avgGain += gainAt(delta);
+      avgLoss += lossAt(delta);
+    }
+    avgGain /= period;
+    avgLoss /= period;
+    values[period] = rsiFromAverages(avgGain, avgLoss);
+    if (checkpoint) {
+      checkpoint.gains[period] = avgGain;
+      checkpoint.losses[period] = avgLoss;
+    }
   }
-  avgGain /= period;
-  avgLoss /= period;
-  values[period] = rsiFromAverages(avgGain, avgLoss);
 
-  for (let index = period + 1; index < closes.length; index += 1) {
+  for (let index = start; index < closes.length; index += 1) {
     const delta = closes[index] - closes[index - 1];
     avgGain = (avgGain * (period - 1) + gainAt(delta)) / period;
     avgLoss = (avgLoss * (period - 1) + lossAt(delta)) / period;
+    if (checkpoint) {
+      checkpoint.gains[index] = avgGain;
+      checkpoint.losses[index] = avgLoss;
+    }
     values[index] = rsiFromAverages(avgGain, avgLoss);
   }
 
