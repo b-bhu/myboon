@@ -47,10 +47,15 @@ it('folds a sparse overlapping duration into its wave before voting in either or
   for(const r of sparse.observations) expect(result[0].representative.references)
     .toEqual(expect.arrayContaining([r.observation.id,r.observation.windowId,...r.observation.references]));
   expect(candidates(hour,[full,{...sparse,membershipId:'other'}],entity)).toHaveLength(10);
+  // The tenth-of-a-percent laggard was never part of the wave numerator.
+  full.observations[2].observation.signedPct=0.1;
+  full.observations[2].reason='no_alert';
+  full.group!.numerator=9;
+  sparse.observations[2].observation.metrics!.signedPct=20;
   sparse.observations[0].observation.direction='down';
   sparse.observations[1].reason='outlier';
   const others=candidates(hour,[full,sparse],entity).filter(c=>c.representative.kind==='asset');
-  expect(others.map(c=>c.representative.id).sort()).toEqual(['id-0-4','id-1-4']);
+  expect(others.map(c=>c.representative.id).sort()).toEqual(['id-0-4','id-1-4','id-2-4']);
 });
 
 it('keeps disjoint watch moves separate and joins intervals connected by a longer window',()=>{

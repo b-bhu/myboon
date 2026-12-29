@@ -104,7 +104,7 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
       }
       waves.push(e);
       for (const {observation:o} of b.observations) {
-        if(o.direction!==e.direction) continue;
+        if(o.direction!==e.direction || o.signedPct==null || Math.abs(o.signedPct)<3) continue;
         const k=memberKey(b,{...e,instrument:o.instrument,assetId:o.assetId});
         const prev=covered.get(k);
         if(!prev || compare(e.id,prev.id)<0) covered.set(k,e);
