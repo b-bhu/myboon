@@ -1,0 +1,76 @@
+import type pg from 'pg';
+import { isEntityId } from '../profile.js';
+import { verifiedCandidateIds } from '../verified-candidates.js';
+import { captureItemMarketEvidence, type Snapshot } from './capture.js';
+import type { Instrument } from './anchors.js';
+import { instrumentKey, type Adapters } from './providers.js';
+
+type Reader = Pick<pg.Pool, 'query'>;
+export type Options = {
+  registry: Instrument[]; adapters: Adapters; candidateMappings?: string; clock?: () => number;
+};
+export type Job = { itemId: string; revision: string; signalId: string; ingestedAt: number; cutoff: number };
+
+/** Replay only what had actually been recorded at the requested time.
+ * Newer corrections never rewrite the first observation at this cutoff. */
+export async function replayEvidence(db: Reader, itemId: string, revision: string, asOf: number): Promise<Snapshot[]> {
+  const { rows } = await db.query<{ snapshot: Snapshot }>(`
+    select snapshot from atlas.item_market_evidence
+    where item_id=$1 and revision=$2 and cutoff <= $3 and recorded_at <= $3
+    order by cutoff desc, recorded_at desc, asset_id, instrument, policy`,
+    [itemId, revision, new Date(asOf)]);
+  return rows.map(r => r.snapshot);
+}
+
+export async function saveEvidence(db: Reader, snapshots: Snapshot[]) {
+  if (!snapshots.length) return;
+  // One statement so a failed write can retry the full batch. Never update existing evidence.
+  await db.query(`
+    insert into atlas.item_market_evidence(item_id, revision, asset_id, instrument, cutoff, policy, snapshot)
+    select r.id, r.rev, r.asset, r.instrument, r.cutoff, r.policy, r.snapshot
+    from jsonb_to_recordset($1::jsonb) as r(id uuid, rev bigint, asset uuid, instrument text,
+                                           cutoff timestamptz, policy text, snapshot jsonb)
+    order by r.id, r.asset, r.instrument on conflict do nothing`,
+    [JSON.stringify(snapshots.map(s => ({
+      id: s.itemId, rev: s.revision, asset: s.assetId, cutoff: new Date(s.cutoff), policy: s.policy, snapshot: s,
+      instrument: s.instrument ? instrumentKey(s.instrument) : 'unresolved',
+    })))]);
+}
+
+/** Runs after commit. Retrying this job never claims a signal or republishes an item. */
+export async function captureCommitted(db: Reader, job: Job, options: Options) {
+  const { rows } = await db.query(`select * from atlas.item_market_context($1)`, [job.itemId]);
+  const row = rows[0];
+  if (!row || row.signal_id !== job.signalId || String(row.revision) !== job.revision) return;
+  const assetIds = verifiedCandidateIds(row.entity_id, job.signalId, options.candidateMappings);
+  if (isEntityId(row.primary_id)) assetIds.unshift(row.primary_id);
+  if (!assetIds.length) return;
+  const snapshots = await captureItemMarketEvidence({
+    item: { entityId: row.entity_id, itemId: job.itemId, revision: job.revision, cutoff: job.cutoff,
+      eventAt: row.event_at.getTime(), ingestedAt: job.ingestedAt, predecessorAt: row.predecessor_at?.getTime() ?? null },
+    assetIds, registry: options.registry, adapters: options.adapters, clock: options.clock ?? Date.now,
+  });
+  await saveEvidence(db, snapshots);
+}
+
+type ReactionInput = {
+  entityId: string; itemId: string; revision: string; eventAt: string; cutoff: string;
+  primaryAssetId: string | null; candidateIds: string[];
+};
+export async function itemReactions(db: Reader, input: ReactionInput) {
+  const { rows } = await db.query('select * from atlas.item_market_context($1)', [input.itemId]);
+  const row = rows[0];
+  if (!row || row.entity_id !== input.entityId || String(row.revision) !== input.revision) return [];
+  const items = await replayEvidence(db, input.itemId, input.revision, Date.parse(input.cutoff));
+  const latest = new Map<string, Snapshot>();
+  for (const s of items) {
+    if (s.entityId === input.entityId && s.eventAt === Date.parse(input.eventAt) &&
+        input.candidateIds.includes(s.assetId) && !latest.has(s.assetId)) latest.set(s.assetId, s);
+  }
+  return [...latest.values()].flatMap(s => {
+    if (!s.instrument || s.reaction.value === null || s.end.status !== 'available' ||
+        s.event.status !== 'available' || !s.end.observedAt || s.end.observedAt <= s.eventAt || !s.end.reference) return [];
+    return [{ assetId: s.assetId, itemId: s.itemId, revision: s.revision, observedAt: new Date(s.end.observedAt).toISOString(),
+      reference: s.end.reference, changePercent: s.reaction.value }];
+  });
+}

@@ -87,6 +87,7 @@ describe('#1687 resolved entity profiles', () => {
       if (sql.includes('select handoff')) return { rows: [{ handoff: {
         ...NO_ENTITY_HANDOFF, entity: { slug: 'city', type: 'organization', angle: 'new_story', note: 'n' },
       } }] };
+      if (sql.includes('atlas.item_market_context')) throw Error('private database failure');
       if (sql.includes('atlas.entity_knowledge')) {
         if (knowledge instanceof Error) throw knowledge;
         return { rows: knowledge };
@@ -120,6 +121,19 @@ describe('#1687 resolved entity profiles', () => {
       for (const expected of ['private fixture', 'original summary', 'Recent']) expect(JSON.stringify(input)).toContain(expected);
     }
     expect(JSON.stringify(logs)).not.toContain('private fixture');
+  });
+
+  it('captures after commit, emits a retryable job on failure and leaves publication alone', async () => {
+    vi.stubEnv('ENTITY_MANAGER_MARKET_EVIDENCE', 'true');
+    vi.stubEnv('ENTITY_MANAGER_VERIFIED_INSTRUMENTS', '[{}]');
+    const { result, calls, logs } = await run([], false);
+    const read = calls.findIndex(c => c.sql.includes('atlas.item_market_context'));
+    expect(read).toBeGreaterThan(calls.findIndex(c => c.sql === 'commit'));
+    expect(result).toMatchObject({ story: 1, retry: 0, failed: 0 });
+    expect(logs).toContainEqual([expect.objectContaining({
+      event: 'em_market_evidence_retry', itemId: 'i2', revision: '1', signalId: 'sig-1', cutoff: expect.any(Number),
+    })]);
+    expect(JSON.stringify(logs)).not.toContain('private database failure');
   });
 
   it('keeps V4 inputs and outcome on missing, malformed, oversized and failed reads', async () => {
