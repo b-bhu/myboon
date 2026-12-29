@@ -9,6 +9,9 @@ export const REPLAY = 'december-replay-v1';
 export const SHADOW = 'rolling-shadow-v1';
 export type Policy = typeof REPLAY | typeof SHADOW;
 export const INPUT_VERSION = 'market-windows-v1';
+export function detectionId(policy:Policy, windowId:string) {
+  return createHash('sha256').update(JSON.stringify([INPUT_VERSION,policy,windowId])).digest('hex');
+}
 type Reason = 'qualified' | 'below_move' | 'below_turnover' | 'insufficient_history'
   | 'invalid_window' | 'unsupported_calendar' | 'daily_repeat' | 'ambiguous_input';
 type Comparison = { signedPct: number; absolutePct: number; typicalPct: number; meanTurnover: number;
@@ -159,7 +162,7 @@ export function detect(target:Target, windows:readonly Window[], asOf:number, po
       moves.set(w.id,ratio(w));
     }
     const ids=prior.map(p=>p.id);
-    const id=createHash('sha256').update(JSON.stringify([INPUT_VERSION,policy,w.id])).digest('hex');
+    const id=detectionId(policy,w.id);
     observations.push({id,windowId:w.id,instrument:target.key,assetId:m.assetId,cohort:target.cohort,
       policy,inputVersion:INPUT_VERSION,start:w.start,close:w.close,duration:w.duration,
       session:w.session,index:w.index,unit:w.unit,historical:w.historical,
