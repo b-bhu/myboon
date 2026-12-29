@@ -130,6 +130,7 @@ async function mount(t: TestContext) {
     './navigationSession': session, '@/components/AppProfileButton': {}, '@/components/AppTopBar': {},
   });
   const { WorldHub } = f.load('WorldHub.tsx', {
+    './WorldMap': { WorldMap: 'WorldMap' }, './catalog/worldMap': {},
     './catalog/civic': model, './CivicFeed': components, './PolymarketBrowseShell': shell,
     './catalog/worldStories': { ...world, readWorldStory: async (id: string, signal: AbortSignal) => {
       if (failedStory) { failedStory = false; throw Error('offline'); }

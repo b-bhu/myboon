@@ -129,6 +129,9 @@ export function useNavigationSession(walletKey: string | null | undefined) {
     const story = world?.trail?.at(-1);
     if (session.destination === 'World' && story) {
       update({ world: { ...world, trail: world?.trail?.slice(0, -1) }, ...story.origin }, 'World');
+    } else if (session.destination === 'World' && world?.tab === 'Map' && (world.query != null || world.country)) {
+      update({ world: { ...world, query: undefined, country: undefined }, scrollY: 0,
+        anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'World');
     } else if (session.destination === 'World' && world?.tab && world.tab !== 'Overview') {
       update({ world: { ...world, tab: 'Overview' }, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'World');
     } else if (session.destination === 'More' && session.pages.More?.category) {
