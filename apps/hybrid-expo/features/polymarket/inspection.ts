@@ -13,6 +13,7 @@ export type InspectedMarket = {
   status: 'Open' | 'Closed' | 'Ended' | 'Upcoming' | 'Trading unavailable';
   round?: { start: number; end: number };
   binary?: BinaryDetail;
+  fixture?: boolean;
 };
 
 /** Inspect just the linked event and its parent, never the latest round or a sibling line. */
@@ -50,12 +51,15 @@ export async function inspectMarket(
   const expired = [end, kickoff(root.schedule.endDate), kickoff(market.state.endDate)]
     .some(date => date <= at);
   if (event.version && event.version !== target.version) return null;
-  const grouped = groupedQuestion(event, market);
-  const binary = grouped ? await groupedDetail(event, market, sdk, target.side, root)
+  const fixture = !fast && [event, root].some(e => e.sports.gameId || e.sports.sportsradarMatchId ||
+    e.markets.some(m => m.sports.sportsMarketType || m.sports.gameId));
+  const grouped = !fixture && groupedQuestion(event, market);
+  const binary = fixture ? null : grouped ? await groupedDetail(event, market, sdk, target.side, root)
     : binaryDetail(market, event, target.side);
   if (grouped && !binary) return null;
   return {
     ...(binary && { binary }),
+    ...(fixture && { fixture: true }),
     eventTitle: event.title || root.title || event.slug || 'Polymarket',
     marketTitle: market.question || label(market),
     outcome,

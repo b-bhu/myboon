@@ -1,4 +1,6 @@
 import { useAccessDraft } from './AccessDraftSheet';
+import { isPolymarketPreviewEnabled } from './navigationSession';
+import { PolymarketInspectionScreen } from './PolymarketInspectionScreen';
 import { useDetailBack } from '@/features/polymarket/useDetailBack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
@@ -129,7 +131,12 @@ function DisplayTab({
   );
 }
 
-export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDetailScreenProps) {
+export function PolymarketSportDetailScreen(props: PolymarketSportDetailScreenProps) {
+  if (isPolymarketPreviewEnabled()) return <PolymarketInspectionScreen params={{}} fixtureSlug={props.slug} />;
+  return <LegacySportDetail {...props} />;
+}
+
+function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
   const router = useRouter();
   const poly = usePolymarketWallet();
   const openDraft = useAccessDraft();

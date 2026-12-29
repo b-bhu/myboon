@@ -44,15 +44,20 @@ export async function inspectPreview(
   const closed = event.state.closed || event.state.archived || event.state.ended;
   const available = event.state.active === true && event.state.closed === false;
   if ('fixtureSlug' in link) {
-    if (event.parentEventId || event.slug !== link.fixtureSlug) return null;
+    if (event.slug !== link.fixtureSlug) return null;
     const lines = event.markets.filter(m => m.sports.sportsMarketType === 'moneyline');
-    if (!lines.length) return null;
+    // A child, a fixture with only props, or a newly listed match may
+    // have no Winner here. The browser verifies the complete family.
+    if (!lines.length) return {
+      fixture: true, eventTitle: event.title, marketTitle: event.title, outcome: '',
+      status: closed ? 'Closed' : 'Trading unavailable',
+    };
     sortMoneylines(lines, event.title);
     const names = lines.length === 1
       ? Object.values(lines[0].outcomes).map(o => o.label) : lines.map(label);
     if (names.some(name => !name)) return null;
     return {
-      eventTitle: event.title, marketTitle: 'Match result', outcome: names.join(' / '),
+      fixture: true, eventTitle: event.title, marketTitle: 'Match result', outcome: names.join(' / '),
       status: closed ? 'Closed' : available && lines.every(open) ? 'Open' : 'Trading unavailable',
     };
   }

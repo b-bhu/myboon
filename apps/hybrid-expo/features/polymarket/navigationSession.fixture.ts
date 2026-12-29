@@ -29,6 +29,7 @@ export function navigationFixture() {
   };
   const modules: Record<string, unknown> = {
     react: React,
+    './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
     './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
     '@/features/polymarket/AccessDraftSheet': { useAccessDraft: () => null },
     'react-native': {

@@ -23,7 +23,8 @@ type Props = {
   read: 'loading' | 'failed' | 'ready';
   retry: () => void;
   attempt: number;
-  row?: { label: string; selected: boolean; onInspect: () => void };
+  row?: { label: string; selected: boolean; onInspect: () => void;
+    onPreview?: (target: PolymarketInspectionTarget) => void; onReconnect?: () => void };
 };
 
 function percent(value: number) {
@@ -59,6 +60,15 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
     conditionId: conditionId ?? undefined,
     enabled: read === 'ready' && !detail.resolved && !detail.closed && (deadline == null || deadline > now),
   });
+  const interrupted = useRef(false);
+  const onReconnect = row?.onReconnect;
+  useEffect(() => {
+    if (stream.status === 'degraded') interrupted.current = true;
+    if (stream.status === 'live' && interrupted.current) {
+      interrupted.current = false;
+      onReconnect?.();
+    }
+  }, [stream.status, onReconnect]);
   const { status, verified, outcomes } = binarySelection(detail, stream, now);
   const inspected = outcomes.find(o => o.side === side)!;
   const expandedRow = !row || row.selected;
@@ -91,7 +101,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
     : !inspected.book.asks.length ? 'No asks available for ' + inspected.label + '.' : null;
   const color = inspected === outcomes[0] ? semantic.sentiment.positive : semantic.sentiment.negative;
   const rowStatus = status === 'Open' && outcomes[0].probability != null
-    ? percent(outcomes[0].probability) + '% Yes' : status;
+    ? percent(outcomes[0].probability) + '% ' + outcomes[0].label : status;
   return (
     <View style={[styles.body, row && styles.ladder]}>
       {row && (
@@ -189,6 +199,10 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
               ref={node => { if (o.target) buttons.current[o.target.assetId] = node; }}
               onPress={() => {
                 if (!eligible || !o.target || (deadline != null && Date.now() >= deadline)) return;
+                if (row?.onPreview) {
+                  row.onPreview(o.target);
+                  return;
+                }
                 if (openDraft) {
                   const button = buttons.current[o.target.assetId];
                   openDraft({
