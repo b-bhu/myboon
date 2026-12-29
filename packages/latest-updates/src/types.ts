@@ -94,3 +94,38 @@ export type ErrorCode = 'timeout' | 'bad_json' | 'llm_error';
 export type EditorOutcome =
   | { kind: 'decision'; model: ModelDecision }
   | { kind: 'error'; code: ErrorCode; message: string };
+
+/** V5. Only the accepting worker can supply identity, source bindings and times. */
+export type AcceptedRevision = {
+  itemId: string; revision: string; entityId: string; sourceIds: string[];
+  eventAt: number; recordedAt: number; headline: string; summary: string | null;
+};
+
+export type Citation = {
+  id: string; entityId: string; itemId: string; revision: string;
+  sourceId: string; reference: string; provider: string;
+  observedAt: number; publishedAt: number; availableAt: number;
+};
+export type ItemEvidence = Citation & (
+  | { kind: 'history'; text: string }
+  | { kind: 'fact' | 'followUp' | 'dispute'; text: string }
+  | { kind: 'cause'; mechanism: 'forced_exits' | 'outage' | 'supply_change'; instrument: string;
+      explicitlyVerified: true; measurementId: string }
+  | { kind: 'measurement'; instrument: string; metric: string; value: number;
+      unit: string; period: string; from: number; through: number }
+);
+
+export type ItemBrief = {
+  item: AcceptedRevision; currentRevision: string; cutoff: number;
+  instruments: string[]; evidence: ItemEvidence[];
+};
+export type Section = 'headline' | 'summary' | 'context' | 'interpretation' | 'uncertainty' | 'whatToWatch';
+export type ItemClaim = { section: Section; text: string; evidenceIds: string[] };
+export type ItemDraft = AcceptedRevision & {
+  promptVersion: 'feed-item-v1'; cutoff: number; summary: string; context?: string;
+  interpretation?: string; uncertainty?: string; whatToWatch?: string;
+  claims: ItemClaim[]; cited: ItemEvidence[];
+};
+export type ItemEditFailure = 'bad_input' | 'stale_revision' | 'timeout' | 'llm_error' | 'bad_json' | 'unsupported_claim';
+export type ItemEdit = { kind: 'draft'; draft: ItemDraft }
+  | { kind: 'fallback'; reason: ItemEditFailure; original: AcceptedRevision };

@@ -23,6 +23,7 @@ type Props = {
   read: 'loading' | 'failed' | 'ready';
   retry: () => void;
   attempt: number;
+  row?: { label: string; selected: boolean; onInspect: () => void };
 };
 
 function percent(value: number) {
@@ -31,7 +32,7 @@ function percent(value: number) {
 
 const preview = { blocking: true, title: 'Preview only', message: 'You can review this pick. No order will be placed.' };
 
-export function BinaryQuestion({ detail, read, retry, attempt }: Props) {
+export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
   const { width } = useWindowDimensions();
   const openDraft = useAccessDraft();
   const [panel, setPanel] = useState<'Chart' | 'Order book'>('Chart');
@@ -60,7 +61,8 @@ export function BinaryQuestion({ detail, read, retry, attempt }: Props) {
   });
   const { status, verified, outcomes } = binarySelection(detail, stream, now);
   const inspected = outcomes.find(o => o.side === side)!;
-  const id = inspected.target?.assetId;
+  const expandedRow = !row || row.selected;
+  const id = expandedRow ? inspected.target?.assetId : null;
   const history = useSelectionHistory(id ? [id] : [], interval, inspected.book ? stream.prices : {}, attempt);
   const points = history.lines[0] ?? [];
   const picked = draft && read === 'ready' && outcomes.find(o => o.target?.assetId === draft.assetId &&
@@ -88,8 +90,25 @@ export function BinaryQuestion({ detail, read, retry, attempt }: Props) {
     : !inspected.book ? 'Order book unavailable.'
     : !inspected.book.asks.length ? 'No asks available for ' + inspected.label + '.' : null;
   const color = inspected === outcomes[0] ? semantic.sentiment.positive : semantic.sentiment.negative;
+  const rowStatus = status === 'Open' && outcomes[0].probability != null
+    ? percent(outcomes[0].probability) + '% Yes' : status;
   return (
-    <View style={styles.body}>
+    <View style={[styles.body, row && styles.ladder]}>
+      {row && (
+        <Pressable style={styles.link} onPress={row.onInspect} accessibilityRole="button"
+          accessibilityLabel={'Inspect ' + detail.question} accessibilityValue={{ text: rowStatus }}
+          accessibilityState={{ expanded: row.selected }}>
+          <View style={[styles.row, styles.ladderHeader]}>
+            <Text style={[styles.flex, styles.label, row.selected && styles.highlight]}>{row.label}</Text>
+            <Text style={[styles.status, styles.ladderStatus]}>{rowStatus}</Text>
+            <MaterialIcons name={row.selected ? 'expand-less' : 'expand-more'} size={20} color={semantic.text.dim} />
+          </View>
+          {row.label !== detail.question && <Text style={styles.meta}>{detail.question}</Text>}
+          {!expandedRow && deadline != null && <Text style={styles.meta}>{new Date(deadline).toUTCString()}</Text>}
+          {!expandedRow && read === 'ready' && issue && <Text style={styles.meta}>{issue}</Text>}
+        </Pressable>
+      )}
+      {expandedRow && <>
       <View style={styles.row}>
         {detail.image && detail.image !== broken
           ? <Image style={styles.image} source={{ uri: detail.image }} onError={() => setBroken(detail.image)} />
@@ -101,7 +120,7 @@ export function BinaryQuestion({ detail, read, retry, attempt }: Props) {
           <Text style={styles.status} accessibilityLiveRegion="polite">{status}</Text>
         </View>
       </View>
-      <Text accessibilityRole="header" style={styles.question}>{detail.question}</Text>
+      {!row && <Text accessibilityRole="header" style={styles.question}>{detail.question}</Text>}
       <View style={styles.metadata}>
         <Text style={styles.meta}>{deadline != null ? 'Deadline ' + new Date(deadline).toUTCString() : 'Deadline unavailable'}</Text>
         <Text style={styles.meta}>{detail.volume == null ? 'Volume unavailable' :
@@ -157,13 +176,15 @@ export function BinaryQuestion({ detail, read, retry, attempt }: Props) {
           <Text style={styles.status}>Refresh market</Text>
         </Pressable>
       )}
+      </>}
       {status === 'Open' && <View style={styles.row}>
         {outcomes.map((o, i) => {
           const eligible = read === 'ready' && o.price != null && !!o.target;
           const price = eligible ? percent(o.price!) + '¢' : 'Unavailable';
           const label = 'Buy ' + o.label;
           return (
-            <Pressable key={o.side} accessibilityRole="button" accessibilityLabel={label + ' ' + price}
+            <Pressable key={o.side} accessibilityRole="button"
+              accessibilityLabel={label + ' ' + price + (row ? ' for ' + detail.question : '')}
               accessibilityState={{ disabled: !eligible }} disabled={!eligible}
               ref={node => { if (o.target) buttons.current[o.target.assetId] = node; }}
               onPress={() => {
@@ -190,12 +211,12 @@ export function BinaryQuestion({ detail, read, retry, attempt }: Props) {
           );
         })}
       </View>}
-      <Pressable accessibilityRole="button" accessibilityLabel="How this settles"
+      {expandedRow && <Pressable accessibilityRole="button" accessibilityLabel="How this settles"
         accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={[styles.row, styles.link]}>
         <Text style={[styles.label, styles.flex]}>How this settles</Text>
         <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={22} color={semantic.text.dim} />
-      </Pressable>
-      {expanded && (
+      </Pressable>}
+      {expandedRow && expanded && (
         <>
           <Text selectable style={styles.terms}>{detail.terms || 'Rules unavailable.'}</Text>
           <Text selectable style={styles.meta}>{detail.source ? 'Resolution source ' + detail.source : 'Resolution source unavailable.'}</Text>
@@ -212,6 +233,10 @@ export function BinaryQuestion({ detail, read, retry, attempt }: Props) {
 }
 
 const styles = StyleSheet.create({
+  ladder: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: semantic.border.muted, paddingVertical: 12 },
+  ladderHeader: { flexWrap: 'wrap' },
+  ladderStatus: { maxWidth: '45%' },
+  highlight: { color: semantic.text.accentDim },
   body: { gap: tokens.spacing.md, paddingBottom: tokens.spacing.xl },
   row: { flexDirection: 'row', alignItems: 'center', gap: tokens.spacing.sm },
   flex: { flex: 1 },

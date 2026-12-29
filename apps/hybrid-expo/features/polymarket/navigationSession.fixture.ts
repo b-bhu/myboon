@@ -32,7 +32,12 @@ export function navigationFixture() {
     './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
     '@/features/polymarket/AccessDraftSheet': { useAccessDraft: () => null },
     'react-native': {
+      FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent }: {
+        data: unknown[]; renderItem: (input: { item: unknown }) => React.ReactNode;
+        ListHeaderComponent?: React.ReactNode; ListFooterComponent?: React.ReactNode;
+      }) => React.createElement(React.Fragment, null, ListHeaderComponent, data.map(item => renderItem({ item })), ListFooterComponent),
       ActivityIndicator: 'ActivityIndicator', Image: 'Image', Pressable: 'Pressable',
+      TextInput: 'TextInput',
       RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
       Platform: { OS: 'android' },
       StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
@@ -50,7 +55,7 @@ export function navigationFixture() {
         timing: () => ({ start() {}, stop() {} }),
         View: 'AnimatedView',
       },
-      Keyboard: { isVisible: () => false, addListener: () => ({ remove() {} }) },
+      Keyboard: { isVisible: () => false, dismiss: () => {}, addListener: () => ({ remove() {} }) },
       PanResponder: { create: () => ({ panHandlers: {} }) },
     },
     'react-native-reanimated': { useReducedMotion: () => true },
@@ -76,7 +81,7 @@ export function navigationFixture() {
     },
   };
 
-  function load(file: string, overrides: Record<string, unknown> = {}) {
+  function load(file: string, overrides: Record<string, unknown> = {}, clock: Record<string, unknown> = {}) {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8');
     const code = ts.transpileModule(source, {
       compilerOptions: {
@@ -86,7 +91,7 @@ export function navigationFixture() {
     }).outputText;
     const exports: Record<string, any> = {};
     runInNewContext(code, {
-      exports, React, AbortController, setTimeout, clearTimeout, setInterval, clearInterval,
+      exports, React, AbortController, setTimeout, clearTimeout, setInterval, clearInterval, ...clock,
       requestAnimationFrame: (cb: () => void) => { cb(); return 1; },
       cancelAnimationFrame: () => {},
       require(name: string) {

@@ -5,7 +5,7 @@
 export type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 export type Llm = (messages: ChatMessage[]) => Promise<string>;
 export type JevAnswer = { choice: string; probabilities: Record<string, number> };
-export type Jev = (state: unknown, question: string, choices: string[]) => Promise<JevAnswer>;
+export type Jev = (state: unknown, question: string, choices: string[], signal?: AbortSignal) => Promise<JevAnswer>;
 
 const redact = (text: string, secret: string) => (secret ? text.split(secret).join('[redacted]') : text);
 const snip = (text: string) => text.replace(/\s+/g, ' ').slice(0, 300);
@@ -35,7 +35,7 @@ export const JEV_MODEL = 'jev-1.13.0';
 export function createJev(o: { apiToken: string; endpoint?: string; model?: string; timeoutMs?: number; fetchImpl?: typeof fetch }): Jev {
   const fetchImpl = o.fetchImpl ?? fetch;
   const model = o.model ?? JEV_MODEL;
-  return async (state, question, choices) => {
+  return async (state, question, choices, signal) => {
     const res = await fetchImpl(o.endpoint ?? JEV_ENDPOINT, {
       method: 'POST',
       headers: { Authorization: `Bearer ${o.apiToken}`, 'Content-Type': 'application/json' },
@@ -44,7 +44,7 @@ export function createJev(o: { apiToken: string; endpoint?: string; model?: stri
         state,
         questions: { pick: { type: 'choice', instructions: question, criteria: Object.fromEntries(choices.map((c) => [c, c])) } },
       }),
-      signal: AbortSignal.timeout(o.timeoutMs ?? 30_000),
+      signal: AbortSignal.any([AbortSignal.timeout(o.timeoutMs ?? 30_000), ...(signal ? [signal] : [])]),
     });
     if (!res.ok) throw new Error(`jev HTTP ${res.status}: ${snip(redact(await res.text(), o.apiToken))}`);
     const root = rec(await res.json());

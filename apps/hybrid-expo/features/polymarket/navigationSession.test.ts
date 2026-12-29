@@ -3,6 +3,8 @@ import test, { type TestContext } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { navigationFixture } from './navigationSession.fixture';
+import * as home from './catalog/discoverHome';
+import { parsePreviewLink } from './catalog/previewInspection';
 import * as session from './navigationSession';
 import * as navigation from './polymarket.navigation';
 import type { FeedItemMatch, FeedResponse } from './polymarket.types';
@@ -18,7 +20,14 @@ function match(sport: string, home: string, away: string): FeedItemMatch {
 
 const search = 'Search markets, teams, and leagues';
 
-async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<FeedResponse>, hourly?: object) {
+type SourceOptions = {
+  tags?: string[];
+  fetch?: (tag: string) => Promise<home.Preview[]>;
+  status?: 'live' | 'degraded';
+  time?: number;
+  fetchRound?: () => Promise<object>;
+};
+async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<FeedResponse>, hourly?: object, options?: SourceOptions) {
   session.resetNavigationSession();
   const f = navigationFixture();
   const routes: unknown[] = [];
@@ -26,7 +35,49 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
   f.router.push = f.router.navigate = (href) => { routes.push(href); };
   const items = [match('epl', 'Liverpool', 'Everton'), match('nba', 'Lakers', 'Celtics')];
   const profile = f.load('../../components/AppProfileButton.tsx');
+  let tick: () => void = () => {};
+  const clock = options?.time == null ? {} : {
+    Date: class extends Date { static now() { return options.time!; } },
+    setInterval: (callback: () => void) => { tick = callback; },
+  };
+  const polling = {
+    useFocusedAppStateInterval(callback: (current: () => boolean) => void, _delay: number,
+      settings: { runImmediately: boolean; resetKey?: string }) {
+      const latest = React.useRef(callback);
+      latest.current = callback;
+      React.useEffect(() => {
+        if (settings.runImmediately) latest.current(() => true);
+      }, [settings.resetKey, settings.runImmediately]);
+    },
+  };
+  const mapped = (matches: FeedItemMatch[]) => matches.map(item => ({
+    ...item, id: item.slug, start: Date.now() + 3_600_000, verifiedAt: Date.now(),
+    outcomes: item.outcomes.map(side => ({ ...side, asset: side.label })),
+  }));
+  const feed = {
+    previewSources: (options?.tags ?? ['sports']).map(tag => ({ tag, sports: tag === 'sports', limit: 4 })),
+    fetchPreviewSource: async ({ tag }: { tag: string }) => {
+      if (options?.fetch) return options.fetch(tag);
+      const response: FeedResponse = fetchFeed ? await fetchFeed() : { items, categories: ['Sports'] };
+      return mapped(response.items.filter((item): item is FeedItemMatch => item.type === 'match'));
+    },
+    fetchTrendingPage: async (cursor?: string) => cursor
+      ? { items: mapped([items[0], { ...match('mlb', 'Giants', 'Dodgers'), volume: 200 }]) }
+      : { items: mapped(items), nextCursor: 'second' },
+  };
   const Screen = f.load('PolymarketDiscoverScreen.tsx', {
+    './catalog/discoverHome': home,
+    './DiscoverCards': f.load('DiscoverCards.tsx', {
+      './catalog/discoverHome': home, '@/lib/format': { formatUsdCompact: String },
+    }),
+    './useDiscoverFeed': f.load('useDiscoverFeed.ts', {
+      './catalog/discoverHome': home, './catalog/feed': feed, '@/hooks/useFocusedAppStateInterval': polling,
+    }),
+    './UniversalSearch': f.load('UniversalSearch.tsx', {
+      '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
+      './catalog/search': { searchScopes: [], searchPage: async () => ({ groups: [] }) },
+      './polymarket.navigation': navigation,
+    }),
     './navigationSession': session,
     './PolymarketBrowseShell': f.load('PolymarketBrowseShell.tsx', {
       './navigationSession': session,
@@ -44,13 +95,14 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
     '@/features/discovery/DiscoveryStateCard': { DiscoveryStateCard: 'StateCard' },
     '@/features/polymarket/polymarket.api': {
       fetchFeaturedMarkets: fetchFeed ?? (async () => ({ items, categories: ['Sports'] })),
-      fetchUpDownRounds: async () => ({ btc: { hourly: hourly ?? null } }),
+      fetchUpDownRounds: async () => ({ btc: { hourly: options?.fetchRound ? await options.fetchRound() : hourly ?? null } }),
       fetchUpDownHistory: async () => null,
     },
-    './usePolymarketMarketStream': { usePolymarketMarketStream: () => ({ prices: {}, closed: [] }) },
-    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval() {} },
+    './CryptoHub': { CryptoHub: 'CryptoHub' },
+    './usePolymarketMarketStream': { usePolymarketMarketStream: () => ({ prices: {}, closed: [], status: options?.status ?? 'live' }) },
+    '@/hooks/useFocusedAppStateInterval': polling,
     '@/lib/format': { formatUsdCompact: String },
-  }).default;
+  }, clock).default;
 
   let tree!: ReactTestRenderer;
   const render = () => React.createElement(Screen, { preview });
@@ -78,6 +130,15 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
     routes,
     buttons,
     focused: f.focused,
+    stateCards: () => tree.root.findAll(node => String(node.type) === 'StateCard'),
+    async tick() { await act(async () => tick()); },
+    async rerender() { await act(async () => tree.update(render())); },
+    async swipe(index: number) {
+      const rail = tree.root.find(node => Boolean(node.props.onMomentumScrollEnd));
+      await act(async () => rail.props.onMomentumScrollEnd({
+        nativeEvent: { contentOffset: { x: rail.props.snapToInterval * index } },
+      }));
+    },
     async press(label: string | RegExp) {
       const button = buttons(label)[0];
       assert.ok(button, 'Expected control: ' + label);
@@ -254,4 +315,171 @@ test('the BTC card forwards the displayed round and both assets without selectin
     pathname: '/markets/polymarket/inspect',
     params: { roundSlug: hourly.slug, conditionId: hourly.conditionId, upId: '20', downId: '21' },
   }]);
+});
+
+test('Discover paginates on demand, includes a featured fixture, dedupes and restores the caller', async t => {
+  const ui = await mount(t);
+  await ui.press('See all Trending predictions');
+  assert.equal(ui.buttons(/^Liverpool versus Everton/).length, 1);
+  assert.equal(ui.buttons(/^Giants versus Dodgers/).length, 0);
+  await ui.press('Load more predictions');
+  assert.equal(ui.buttons(/^Liverpool versus Everton/).length, 1);
+  assert.equal(ui.buttons('Load more predictions').length, 0);
+  await ui.press(/^Giants versus Dodgers/);
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.routes)), [{
+    pathname: '/markets/polymarket/sport/[sport]/[slug]', params: { sport: 'mlb', slug: 'mlb-giants' },
+  }]);
+  await ui.androidBack();
+  assert.equal(ui.buttons('See all Trending predictions').length, 1);
+  assert.equal(ui.focused.at(-1), 'See all Trending predictions');
+  assert.equal(ui.buttons(/^Giants versus Dodgers/).length, 0);
+});
+
+test('accessible paging and swipe preserve the chosen slide on refresh', async t => {
+  const hourly = {
+    slug: 'btc-updown-12345', conditionId: '0x' + '1'.repeat(64), clobTokenIds: ['20', '21'],
+    endDate: new Date(Date.now() + 3600000).toISOString(), closed: false,
+    currentPrice: 100, priceToBeat: null, upPrice: .4, downPrice: .6,
+  };
+  const ui = await mount(t, true, undefined, hourly);
+  assert.equal(ui.buttons(/Official price to beat Unavailable/).length, 1);
+  const active = () => ui.buttons(/^Show featured market/).map(b => b.props.accessibilityState.selected);
+  assert.deepEqual(active(), [true, false]);
+  await ui.press('Show featured market 2 of 2');
+  await ui.refresh();
+  assert.deepEqual(active(), [false, true]);
+  await ui.swipe(0);
+  assert.deepEqual(active(), [true, false]);
+  await ui.press('All matches NBA');
+  assert.equal(ui.activeTab(), 'Sports');
+  await ui.press('Back');
+  assert.equal(ui.activeTab(), 'Discover');
+  assert.equal(ui.focused.at(-1), 'All matches NBA');
+});
+
+test('one failed source leaves successful questions clickable and retry only reloads the failed tag', async t => {
+  const calls: string[] = [];
+  const ui = await mount(t, true, undefined, undefined, {
+    tags: ['sports', 'politics'],
+    fetch: async tag => {
+      calls.push(tag);
+      if (tag === 'sports') {
+        if (calls.filter(c => c === tag).length === 1) throw Error('offline');
+        return [];
+      }
+      return [{
+        id: 'q', type: 'binary', title: 'A political question', category: 'Politics',
+        slug: 'vote-ends-2027-12-31', volume: 10, outcomes: [
+          { label: 'Yes', price: 0.5, asset: '10' }, { label: 'No', price: null, asset: '11' },
+        ],
+      }];
+    },
+  });
+  assert.equal(ui.stateCards()[0].props.title, 'Some markets unavailable');
+  await ui.press(/^A political question.*No Unavailable/);
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.routes)), [{
+    pathname: '/markets/polymarket/market/[slug]', params: { slug: 'vote-ends-2027-12-31' },
+  }]);
+  await act(async () => ui.stateCards()[0].props.retry.onPress());
+  assert.deepEqual(calls, ['sports', 'politics', 'sports']);
+  assert.equal(ui.stateCards().length, 0);
+});
+
+test('outage and empty catalog have distinct states', async t => {
+  let attempt = 0;
+  const ui = await mount(t, true, undefined, undefined, {
+    fetch: async () => {
+      if (!attempt++) throw Error('offline');
+      return [];
+    },
+  });
+  assert.equal(ui.stateCards()[0].props.title, 'Markets unavailable');
+  await act(async () => ui.stateCards()[0].props.retry.onPress());
+  assert.equal(ui.stateCards()[0].props.title, 'No active markets');
+  assert.equal(ui.buttons(/^Show featured/).length, 0);
+});
+
+test('disconnect suppresses verified scores on Discover and retains the market in Sports', async t => {
+  const options: SourceOptions = { status: 'live', fetch: async () => [{
+    id: '55', slug: 'epl-liverpool', type: 'match', sport: 'epl', category: 'Sports',
+    title: 'Liverpool vs Everton', status: 'live', score: '2-1', period: '2H',
+    volume: 150, start: Date.now() - 10_000, verifiedAt: Date.now(), outcomes: [
+      { label: 'Liverpool', asset: '1', price: .6 }, { label: 'Everton', asset: '2', price: .4 },
+    ],
+  }] };
+  const ui = await mount(t, true, undefined, undefined, options);
+  assert.equal(ui.buttons(/^Liverpool.*Live.*2-1/).length, 1);
+  options.status = 'degraded';
+  await ui.rerender();
+  assert.equal(ui.buttons(/^Liverpool.*Live/).length, 0);
+  await ui.press('Sports');
+  assert.equal(ui.buttons(/^Liverpool.*Status unavailable/).length, 1);
+  options.status = 'live';
+  await ui.rerender();
+  assert.equal(ui.buttons(/^Liverpool.*Live.*2-1/).length, 1);
+});
+
+test('hourly expiry retires the entire old target and never redirects the previously opened round', async t => {
+  const boundary = Date.parse('2027-01-01T12:00:00Z');
+  const round = (id: number, endDate: number) => ({
+    slug: 'btc-updown-' + id, conditionId: '0x' + String(id).repeat(64), clobTokenIds: [id + '0', id + '1'],
+    endDate: new Date(endDate).toISOString(), closed: false, currentPrice: 100,
+    priceToBeat: id === 1 ? 99 : null, upPrice: .4, downPrice: .6,
+  });
+  let calls = 0;
+  const options = {
+    time: boundary - 1,
+    fetchRound: async () => ++calls === 1 ? round(1, boundary) : round(2, boundary + 3_600_000),
+  };
+  const ui = await mount(t, true, undefined, undefined, options);
+  await ui.press(/^Bitcoin one tap/);
+  options.time = boundary;
+  await ui.tick();
+  assert.equal(calls, 2);
+  assert.equal(ui.buttons(/Official price to beat Unavailable/).length, 1);
+  assert.equal(ui.routes.length, 1);
+  await ui.press(/^Bitcoin one tap/);
+  const routes = ui.routes as { params: { roundSlug: string } }[];
+  assert.deepEqual(routes.map(r => r.params.roundSlug), ['btc-updown-1', 'btc-updown-2']);
+});
+
+test('a whole fixture with a missing quote opens a neutral, verified read-only summary', async t => {
+  const ui = await mount(t, true, undefined, undefined, {
+    fetch: async () => [{
+      id: '77', type: 'match', sport: 'epl', inspectFixture: true, category: 'Sports', slug: 'epl-liv-eve',
+      title: 'Liverpool vs Everton', status: 'upcoming', volume: 10, start: Date.now() + 10_000,
+      verifiedAt: Date.now(), outcomes: [
+        { label: 'Liverpool', asset: '11', price: null }, { label: 'Everton', asset: '12', price: 0.4 },
+      ],
+    }],
+  });
+  await ui.press(/^Liverpool.*Unavailable/);
+  const route = JSON.parse(JSON.stringify(ui.routes[0]));
+  assert.deepEqual(route, {
+    pathname: '/markets/polymarket/inspect', params: { previewEventId: '77', fixtureSlug: 'epl-liv-eve' },
+  });
+  const f = navigationFixture();
+  const Screen = f.load('PolymarketInspectionScreen.tsx', {
+    '@/components/AppProfileButton': { AppProfileButton: 'Profile' },
+    './BinaryQuestion': { BinaryQuestion: 'Binary' },
+    './components/EventOutcomeLadder': { GroupedOutcomeLadder: 'Grouped' },
+    './catalog/details': {},
+    './inspection': {
+      parsePreviewLink,
+      inspectPreview: async (link: unknown) => {
+        assert.deepEqual(link, route.params);
+        return { eventTitle: 'Liverpool vs Everton', marketTitle: 'Winner', outcome: 'Liverpool / Everton', status: 'Open' };
+      },
+    },
+    './navigationSession': { isPolymarketPreviewEnabled: () => true },
+    './polymarket.navigation': navigation,
+  }).PolymarketInspectionScreen;
+  let summary!: ReactTestRenderer;
+  await act(async () => { summary = create(React.createElement(Screen, { params: route.params })); });
+  try {
+    assert.match(JSON.stringify(summary.toJSON()), /Liverpool \/ Everton/);
+    assert.match(JSON.stringify(summary.toJSON()), /View only/);
+  } finally {
+    await act(async () => summary.unmount());
+  }
 });

@@ -3,7 +3,9 @@ import test from 'node:test';
 import { createPublicClient } from '@polymarket/client';
 import { client } from './client';
 import { discoveryFilters } from './config';
-import { fetchFeaturedMarkets, moneylineOutcomes } from './feed';
+import { inspectPreview, parsePreviewLink } from './previewInspection';
+import { rankPreviews } from './discoverHome';
+import { fetchFeaturedMarkets, moneylineOutcomes, fetchPreviewSource, fetchTrendingPage, previewSources, previewFor } from './feed';
 
 const tags = ['premier-league', 'nba', 'international-cricket', 'crypto', 'politics', 'geopolitics'];
 const contract = (id: number, slug: string) => ({
@@ -85,4 +87,140 @@ test('a total outage remains retryable instead of reporting no markets', async t
   t.mock.method(client, 'fetchTag', async () => { throw Error('offline'); });
   t.mock.method(client, 'listMarkets', () => { throw Error('offline'); });
   await assert.rejects(fetchFeaturedMarkets(), /Discovery unavailable/);
+});
+
+const event = (id: number) => ({
+  id: String(id), slug: 'event-' + id, active: true, closed: false,
+  title: 'Event ' + id, markets: [contract(id, 'question-' + id)],
+  tags: [{ id: '1', slug: 'geopolitics' }, { id: '2', slug: 'politics' }],
+});
+
+test('preview fetches one page per source, maps complete events, and uses verified play outside the shortlist', async t => {
+  const requests: URL[] = [];
+  const parent = {
+    ...event(55), slug: 'nhl-ast-liv-2027-12-05', title: 'Aston Villa vs. Liverpool',
+    live: true, score: '2-1', period: '2H', volume24hr: 300,
+    teams: [{ id: 1, name: 'Liverpool', logo: 'https://example.org/away' }],
+    markets: fixture().map((m, index) => ({ ...m,
+      gameStartTime: '2020-01-01T10:00:00Z', outcomePrices: index === 2 ? undefined : '["1","0"]' })),
+  };
+  const child = { ...parent, id: '56', parentEventId: 55 };
+  const sdk = createPublicClient({ fetch: async input => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    requests.push(url);
+    const sports = url.searchParams.get('tag_slug') === 'sports';
+    if (sports) return Response.json({ events: [child, parent, { ...child, id: '57' }], next_cursor: 'ignored' });
+    throw Error('unexpected tag');
+  } });
+  t.mock.method(client, 'listEvents', sdk.listEvents);
+  const page = await fetchPreviewSource(previewSources.find(s => s.tag === 'sports')!);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].searchParams.get('after_cursor'), null);
+  assert.deepEqual(page.map(x => x.id), ['55']);
+  const match = page[0];
+  assert(match.type === 'match');
+  assert.equal(match.sport, 'nhl');
+  assert.equal(match.status, 'live');
+  assert.equal(match.score, '2-1');
+  assert.equal(match.period, '2H');
+  assert.equal(match.volume, 300);
+  assert.equal(match.inspectFixture, true);
+  const link = parsePreviewLink({ previewEventId: '55', fixtureSlug: match.slug });
+  assert.ok(link);
+  const exact = createPublicClient({ fetch: async () => Response.json(parent) });
+  assert.equal((await inspectPreview(link, exact))?.outcome, 'Aston Villa / Draw / Liverpool');
+  assert.equal(await inspectPreview({ ...link, previewEventId: '56' }, exact), null);
+  assert.equal(parsePreviewLink({ ...link, side: 'yes' }), null);
+  assert.deepEqual(match.outcomes.map(o => [o.label, o.price, o.logo]), [
+    ['Aston Villa', 1, undefined], ['Draw', 1, undefined], ['Liverpool', null, 'https://example.org/away'],
+  ]);
+});
+
+test('Trending fetches only the requested cursor, preserving earlier picks and ranking a winner after the cap', async t => {
+  const requests: URL[] = [];
+  const one = contract(1, 'first');
+  const primary = { ...event(1), markets: [one, one, contract(2, 'second')] };
+  const sdk = createPublicClient({ fetch: async input => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    requests.push(url);
+    return Response.json(url.searchParams.has('after_cursor')
+      ? { events: [primary, { ...event(10), volume24hr: 1000 }] }
+      : { events: [primary, { ...event(2), markets: [{ ...contract(20, 'missing'), volume24hr: undefined }] },
+        { ...event(3), slug: 'eth-updown-5m-42' }, ...[4, 5, 6, 7, 8, 9].map(event)], next_cursor: 'next' });
+  } });
+  t.mock.method(client, 'listEvents', sdk.listEvents);
+  const preview = await fetchPreviewSource(previewSources.find(s => s.tag === 'politics')!);
+  assert.equal(preview.length, 4);
+  assert.equal(preview[0].volume, 10);
+  assert.equal(preview.some(item => item.volume === null), false);
+  assert.equal(preview[0].category, 'Politics');
+  assert.equal(preview[0].slug, 'first');
+  assert(!preview.some(item => item.id === '3'));
+  const first = await fetchTrendingPage();
+  assert.ok(first.nextCursor);
+  assert.equal(first.items.find(item => item.id === '2')?.volume, null);
+  assert.equal(requests.length, 2);
+  const second = await fetchTrendingPage(first.nextCursor);
+  assert.equal(requests[2].searchParams.get('after_cursor'), 'next');
+  assert(!requests[2].searchParams.has('tag_slug'));
+  assert.deepEqual(rankPreviews([...first.items, ...second.items]).map(item => item.id),
+    ['10', '1', '4', '5', '6', '7', '8', '9']);
+});
+
+test('Discover and Trending reject resolved and timestamp-closed v2 questions and use the earliest valid deadline', async t => {
+  const past = '2020-04-01T12:00:00Z';
+  const first = '2100-04-01T12:00:00.000Z';
+  const last = '2100-04-05T12:00:00.000Z';
+  const highVolume = (id: number, changes: object, endDate = last) => ({
+    ...event(id), volume24hr: 1_000_000, endDate, markets: [{ ...contract(id, 'ended-' + id), endDate: last, ...changes }],
+  });
+  const sdk = createPublicClient({ fetch: async () => Response.json({ events: [
+    highVolume(1, { resolutionStatus: 'resolved' }),
+    highVolume(2, { closedTime: past }),
+    highVolume(3, {}, past),
+    highVolume(4, { endDate: past }),
+    highVolume(5, { umaResolutionStatus: 'disputed' }),
+    { ...event(6), endDate: first, markets: [{ ...contract(6, 'event-earlier'), endDate: last }] },
+    { ...event(7), endDate: last, markets: [{ ...contract(7, 'market-earlier'), endDate: first }] },
+    { ...event(8), endDate: first, markets: [contract(8, 'event-only')] },
+    { ...event(9), markets: [
+      { ...contract(91, 'resolved-sibling'), resolutionStatus: 'resolved', volume24hr: 1_000_000 },
+      { ...contract(92, 'open-sibling'), endDate: first },
+    ] },
+  ] }) });
+  t.mock.method(client, 'listEvents', sdk.listEvents);
+  const preview = await fetchPreviewSource(previewSources.find(s => s.tag === 'politics')!);
+  const trending = await fetchTrendingPage();
+  for (const page of [preview, rankPreviews(trending.items)]) {
+    assert.deepEqual(page.map(item => item.slug), ['event-earlier', 'market-earlier', 'event-only', 'open-sibling']);
+    assert.ok(page.every(item => item.endDate === first && item.volume === 5));
+  }
+  const parent = await sdk.listEvents().firstPage();
+  assert.equal(previewFor(parent.items.find(item => item.id === '6')!, Date.parse(first)), null);
+});
+
+test('multi-market questions open an exact grouped line with both assets, including No-first ordering', async () => {
+  const question = { ...event(81), markets: [
+    { ...contract(82, 'one'), outcomes: '["No","Yes"]', volume24hr: 15 },
+    contract(83, 'two'),
+  ] };
+  const sdk = createPublicClient({ fetch: async input =>
+    new URL(input instanceof Request ? input.url : input).pathname === '/events/keyset'
+      ? Response.json({ events: [] }) : Response.json(question) });
+  const mapped = previewFor(await sdk.fetchEvent({ id: '81' }), Date.now());
+  assert.ok(mapped && mapped.type === 'binary');
+  assert.deepEqual(mapped.outcomes.map(o => [o.label, o.asset]), [['Yes', '821'], ['No', '820']]);
+  const link = parsePreviewLink({
+    previewEventId: mapped.id, questionSlug: mapped.slug, ...mapped.inspectQuestion,
+    yesId: '821', noId: '820',
+  });
+  assert.ok(link && 'questionSlug' in link);
+  const result = await inspectPreview(link, sdk);
+  assert.equal(result?.marketTitle, 'one');
+  assert.equal(result?.binary?.grouped?.groups[0].lines.length, 2);
+  assert.equal(result?.binary?.outcomes[0].target?.assetId, link.yesId);
+  assert.equal(result?.outcome, 'Yes / No');
+  assert.equal(await inspectPreview({ ...link, noId: '831' }, sdk), null);
+  assert.equal(await inspectPreview({ ...link, questionId: '83' }, sdk), null);
+  assert.equal(parsePreviewLink({ ...link, side: 'no' }), null);
 });

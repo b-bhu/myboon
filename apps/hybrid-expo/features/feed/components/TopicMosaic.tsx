@@ -20,6 +20,7 @@ import {
   tileShowsArrow,
   type MosaicPlacement,
   type MosaicTileKind,
+  type RankedBand,
   type TileMove,
 } from '../feed-mosaic';
 import { useReducedMotion } from '../use-reduced-motion';
@@ -28,6 +29,7 @@ import type { StorySummary } from '../feed.types';
 
 interface TopicMosaicProps {
   stories: StorySummary[];
+  band?: RankedBand;
   now: Date;
   active?: boolean;
   revision?: number;
@@ -35,12 +37,12 @@ interface TopicMosaicProps {
   restore?: { key: string; position: (offset: number) => void };
 }
 
-export function TopicMosaic({ stories, now, active = true, revision = 0, onOpen, restore }: TopicMosaicProps) {
+export function TopicMosaic({ stories, band, now, active = true, revision = 0, onOpen, restore }: TopicMosaicProps) {
   const router = useRouter();
   const grid = useRef<View>(null);
   const tile = useRef<View>(null);
   const reduced = useReducedMotion();
-  const pages = mosaicPages(stories, true);
+  const pages = band ? [band] : mosaicPages(stories, true);
   // A refreshed list can carry a newer quote for the same primary symbol.
   // Never let an older response (including an empty one) mask the new read.
   const sparkKey = pageSparkSymbols(pages, 0).join('|');
@@ -78,6 +80,7 @@ export function TopicMosaic({ stories, now, active = true, revision = 0, onOpen,
           if (grid.current) tile.current?.measureLayout(grid.current, (_, y) => restore.position(y));
         } } : undefined}
         reduced={reduced}
+        compact={!!band}
         story={story}
         kind={placement.kind}
         now={now}
@@ -85,7 +88,7 @@ export function TopicMosaic({ stories, now, active = true, revision = 0, onOpen,
         closes={shown ? sparks[shown.symbol] ?? [] : []}
         onPress={() => {
           onOpen?.(story);
-          router.push(storyHref(story.storySlug, shown?.symbol ?? null));
+          router.push(storyHref(story.storySlug, shown?.symbol ?? null, band ? story.selectedItemId : undefined));
         }}
       />
     );
@@ -97,7 +100,12 @@ export function TopicMosaic({ stories, now, active = true, revision = 0, onOpen,
       ((kind === 'large' || kind === 'tall') && (sparks[market.symbol]?.length ?? 0) >= 2));
   });
   return <>
-    <TileGrid grid={grid} placements={group.placements} renderTile={renderTile} />
+    {band ? <View style={{ height: band.length }}>
+      {band.placements.map(slot => <View key={slot.index} style={{ position: 'absolute',
+        left: slot.left, top: slot.top, width: slot.width, height: slot.height }}>
+        {renderTile(slot)}
+      </View>)}
+    </View> : <TileGrid grid={grid} placements={group.placements} renderTile={renderTile} />}
     {spot && <MarketCredit style={{ color: FEED_TOKENS.colors.textDim, fontSize: 12, marginTop: 6 }} sources="coingecko" />}
   </>;
 }
@@ -147,6 +155,7 @@ function tileStyle(kind: MosaicTileKind) {
 function TopicTile({
   target,
   reduced,
+  compact,
   story,
   kind,
   now,
@@ -156,6 +165,7 @@ function TopicTile({
 }: {
   target?: { ref: React.Ref<View>; layout: () => void };
   reduced: boolean;
+  compact: boolean;
   story: StorySummary;
   kind: MosaicTileKind;
   now: Date;
@@ -191,31 +201,33 @@ function TopicTile({
   const symbol = shown?.displaySymbol.trim() || shown?.symbol.trim();
   const quote = shown && symbol && move ? `Related market ${shown.displayName} (${symbol}) ${move.text} over 24 hours` : null;
   return (
-    <View ref={target?.ref} onLayout={target?.layout} style={styles.tileFrame}>
+    <View ref={target?.ref} onLayout={target?.layout} style={compact ? styles.fill : styles.tileFrame}>
       <GestureDetector gesture={tap}>
         <Animated.View
           accessible
           accessibilityRole="button"
-          accessibilityLabel={`${story.name}, ${count}${quote ? `, ${quote}` : ''}`}
+          accessibilityLabel={`${story.name}, ${compact ? story.latestDevelopment + ', ' : ''}${count}${quote ? `, ${quote}` : ''}`}
           onAccessibilityTap={onPress}
-          style={[tileStyle(kind), pressedStyle]}
+          style={[tileStyle(kind), compact && { minHeight: 0, flex: 1 }, pressedStyle]}
         >
           <Text
             style={[styles.name, kind === 'large' && styles.nameLead, kind === 'tall' && styles.nameTall,
               kind === 'slim' && styles.nameSlim, showArrow && styles.withArrow]}
             textBreakStrategy="simple"
+            numberOfLines={compact ? 1 : undefined}
           >
             {story.name}
           </Text>
-          {lead ? <Text style={styles.excerpt} numberOfLines={shown ? 3 : 5}>{story.latestDevelopment}</Text> : null}
+          {lead ? <Text style={styles.excerpt} numberOfLines={compact ? (closes.length >= 2 ? 1 : 2) : shown ? 3 : 5}>{story.latestDevelopment}</Text> : null}
           <View style={styles.footer}>
             {lead && closes.length >= 2 ? <LeadSpark closes={closes} /> : null}
             {kind !== 'slim' && symbol && move ? (
-              <Text style={styles.marketLabel}>
+              <Text style={styles.marketLabel} numberOfLines={compact ? 1 : undefined}>
                 {symbol} <Text style={[styles.moveText, tileMoveColour(move)]}>{move.text}</Text>
               </Text>
             ) : null}
-            <Text style={styles.meta}>{kind === 'large' && age ? `${age} · ` : ''}{count}</Text>
+            {(!compact || !move || kind === 'slim') &&
+              <Text style={styles.meta} numberOfLines={compact ? 1 : undefined}>{kind === 'large' && age ? `${age} · ` : ''}{count}</Text>}
           </View>
           {showArrow ? (
             <Text style={[styles.direction, { color: tileMoveColour(move)?.color }]}>

@@ -3,7 +3,11 @@ import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
+  findNodeHandle,
+  FlatList,
+  type ViewToken,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -15,8 +19,12 @@ import {
 import Svg, { Line, Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionTray } from '@/components/ui/ActionTray';
+import { UniversalSearch } from './UniversalSearch';
 import { destinations, useNavigationSession, type Destination } from './navigationSession';
 import { BrowseHeader, BrowseCarousel, BrowseRows, useBrowseBack, type BrowseRow } from './PolymarketBrowseShell';
+import { DiscoverCard, DiscoverRound, Heading, Shortcut } from './DiscoverCards';
+import { discoverHome, type Preview } from './catalog/discoverHome';
+import { useDiscoverFeed } from './useDiscoverFeed';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { AppTopBar, AppTopBarLogo } from '@/components/AppTopBar';
 import { POLYMARKET_REQUIREMENT } from '@/features/chain/chain.contract';
@@ -37,7 +45,8 @@ import {
   type UpDownHistory,
   type UpDownRound,
 } from '@/features/polymarket/polymarket.api';
-import { getPolymarketMarketHref } from '@/features/polymarket/polymarket.navigation';
+import { getPolymarketMarketHref, sportForMarketSlug } from '@/features/polymarket/polymarket.navigation';
+import { CryptoHub } from './CryptoHub';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 import type {
   FeedItem,
@@ -702,6 +711,22 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const { width } = useWindowDimensions();
   const session = useNavigationSession(preview ? walletKey : undefined);
   const { state, destination, select, enterLeague } = session;
+  const { items: previews, load, failed, trending, closeTrending, loadTrending, refreshGames } = useDiscoverFeed(preview);
+  const [pageStart, setPageStart] = useState(0);
+  const viewChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<Preview>[] }) => {
+    const index = viewableItems[0]?.index ?? 0;
+    setPageStart(Math.max(0, index - 4));
+  }).current;
+  const trendingRef = useRef<View>(null);
+  const restoreTrending = useRef(false);
+  useEffect(() => {
+    if (trending || !restoreTrending.current) return;
+    restoreTrending.current = false;
+    requestAnimationFrame(() => {
+      const tag = findNodeHandle(trendingRef.current);
+      if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+    });
+  }, [trending]);
   const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [hourly, setRound] = useState<UpDownRound | null>(null);
   const [chart, setHistory] = useState<UpDownHistory | null>(null);
@@ -724,19 +749,24 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const pollInFlight = useRef(false);
   const generation = useRef<symbol | null>(null);
   const searchRef = useRef<View>(null);
+  const inspectingSearch = useRef(false);
   const dismissSheet = useCallback(() => {
     if (searchOpen) setSearchOpen(false);
     else if (leagueOpen) {
       setLeagueOpen(false);
       setLeagueQuery('');
+    } else if (trending) {
+      restoreTrending.current = true;
+      closeTrending();
     } else return false;
     return true;
-  }, [searchOpen, leagueOpen]);
+  }, [searchOpen, leagueOpen, trending, closeTrending]);
   const { remember, tabs, onBack, leaguesRef, leagueCards, leagueInvoker } = useBrowseBack(preview, session, dismissSheet);
   useFocusEffect(useCallback(() => {
     if (!preview) return;
+    inspectingSearch.current = false;
     return () => {
-      setSearchOpen(false);
+      if (!inspectingSearch.current) setSearchOpen(false);
       setLeagueOpen(false);
       setLeagueQuery('');
     };
@@ -745,26 +775,30 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const featuredWidth = Math.min(342, Math.max(272, width - 48));
   const railWidth = Math.min(264, Math.max(236, width - 72));
 
-  const loadDiscover = useCallback(async (showLoading: boolean) => {
+  const loadDiscover = useCallback(async (showLoading: boolean, retry?: { sources: typeof failed; round: boolean }) => {
     const request = Symbol();
     generation.current = request;
     const active = () => generation.current === request;
     if (showLoading) setLoading(true);
-    const feedTask = fetchFeaturedMarkets()
+    const feedTask = preview ? load(retry?.sources) : fetchFeaturedMarkets()
       .then((response) => {
         if (!active()) return;
         setFeed(response);
         setFeedError(null);
       })
       .catch(() => { if (active()) setFeedError('Markets could not be loaded.'); });
-    const roundTask = fetchUpDownRounds()
+    const roundTask = retry && !retry.round ? Promise.resolve() : fetchUpDownRounds()
       .then((response) => {
         if (!active()) return;
         setRound(response.btc.hourly);
-        setUpDownError(response.btc.hourly ? null : 'The next Bitcoin round is not available yet.');
+        setUpDownError(preview || response.btc.hourly ? null : 'The next Bitcoin round is not available yet.');
       })
-      .catch(() => { if (active()) setUpDownError('The Bitcoin fast market could not be loaded.'); });
-    void fetchUpDownHistory('btc', 'hourly')
+      .catch(() => {
+        if (!active()) return;
+        if (preview) setRound(null);
+        setUpDownError('The Bitcoin fast market could not be loaded.');
+      });
+    if (!retry || retry.round) void fetchUpDownHistory('btc', 'hourly')
       .then(result => { if (active()) setHistory(result); })
       .catch(() => {
         // The card remains usable with prices and a clearly labelled chart state.
@@ -774,7 +808,7 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [load, preview]);
 
   useEffect(() => {
     void loadDiscover(true);
@@ -786,8 +820,9 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
     return () => clearInterval(timer);
   }, []);
 
+  const expired = preview && hourly?.endDate && now >= Date.parse(hourly.endDate) ? hourly.slug : null;
   useFocusedAppStateInterval(async (isCurrent) => {
-    if (pollInFlight.current || loading || refreshing) return;
+    if (pollInFlight.current || (!expired && (loading || refreshing))) return;
     const request = generation.current;
     pollInFlight.current = true;
     try {
@@ -796,12 +831,18 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
         fetchUpDownHistory('btc', 'hourly'),
       ]);
       if (!isCurrent() || request !== generation.current) return;
-      if (roundResult.status === 'fulfilled') setRound(roundResult.value.btc.hourly);
+      if (roundResult.status === 'fulfilled') {
+        setRound(roundResult.value.btc.hourly);
+        if (preview) setUpDownError(null);
+      } else if (preview) {
+        setRound(null);
+        setUpDownError('The Bitcoin fast market could not be loaded.');
+      }
       if (historyResult.status === 'fulfilled') setHistory(historyResult.value);
     } finally {
       pollInFlight.current = false;
     }
-  }, 10_000, { enabled: true, runImmediately: false });
+  }, 10_000, { enabled: true, runImmediately: Boolean(expired), resetKey: expired });
 
   const allItems = useMemo(() => feed?.items ?? [], [feed]);
   const visibleItems = useMemo(() => allItems.filter((item) => (
@@ -811,25 +852,40 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const upcomingMatches = useMemo(() => visibleItems.filter((item): item is FeedItemMatch => item.type === 'match' && item.status === 'upcoming'), [visibleItems]);
   const rankedMovers = useMemo(() => [...visibleItems].filter((item) => item.volume > 0).sort((a, b) => b.volume - a.volume), [visibleItems]);
   const movers = showAllMovers ? rankedMovers : rankedMovers.slice(0, 3);
-  const featuredItems = useMemo(() => preview && destination !== 'Discover' ? [] : [...allItems].sort((a, b) => {
+  const featuredItems = useMemo(() => preview ? [] : [...allItems].sort((a, b) => {
     if (a.status === 'live' && b.status !== 'live') return -1;
     if (a.status !== 'live' && b.status === 'live') return 1;
     return b.volume - a.volume;
-  }).slice(0, 3), [allItems, preview, destination]);
+  }).slice(0, 3), [allItems, preview]);
   // Subscribe to the cards mounted in each rail, not the entire catalog.
-  const showRound = !preview || destination === 'Discover' || destination === 'Crypto';
+  const showRound = !preview || destination === 'Discover';
   const current = showRound && hourly?.endDate && !hourly.closed && Date.parse(hourly.endDate) > now ? hourly : null;
-  const tokenIds = collectTokenIds([
-    ...featuredItems,
-    ...(preview ? visibleItems : [
+  const previewItems = previews.filter(item => (!selectedLeague || (item.type === 'match' && item.sport === selectedLeague))
+    && (destination === 'Discover' || destination === item.category));
+  const subscribed = trending ? trending.items.slice(pageStart, pageStart + 24)
+    : destination === 'Crypto' ? [] : previewItems;
+  const tokenIds = preview ? subscribed.flatMap(item => item.outcomes.map(o => o.asset)).slice(0, 78)
+    : collectTokenIds([
+      ...featuredItems,
       ...movers,
       ...(showAllLive ? liveMatches : liveMatches.slice(0, 6)),
       ...(showAllUpcoming ? upcomingMatches : upcomingMatches.slice(0, 8)),
-    ]),
-  ]);
-  const { prices: livePrices, closed } = usePolymarketMarketStream(
-    [...tokenIds, ...(current?.clobTokenIds ?? [])], { books: false },
+    ]);
+  const { prices: livePrices, closed, status } = usePolymarketMarketStream(
+    [...tokenIds, ...(trending ? [] : current?.clobTokenIds ?? [])], { books: false },
   );
+  const [disconnectedAt, setDisconnectedAt] = useState(0);
+  const connection = useRef<'initial' | 'live' | 'lost'>('initial');
+  useEffect(() => {
+    if (!preview) return;
+    if (status === 'degraded' || (status === 'idle' && connection.current === 'live')) {
+      connection.current = 'lost';
+      setDisconnectedAt(Date.now());
+    } else if (status === 'live') {
+      if (connection.current === 'lost') refreshGames();
+      connection.current = 'live';
+    }
+  }, [preview, status, refreshGames]);
   const round = current && !current.clobTokenIds.some(id => closed.includes(id)) ? {
     ...current,
     upPrice: livePrices[current.clobTokenIds[0]] ?? current.upPrice,
@@ -847,14 +903,14 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
 
   const leagues = useMemo(() => {
     const grouped = new Map<string, number>();
-    for (const item of allItems) {
+    for (const item of preview ? previews : allItems) {
       if (item.type !== 'match') continue;
       grouped.set(item.sport, (grouped.get(item.sport) ?? 0) + 1);
     }
     return [...grouped.entries()]
       .map(([sport, count]) => ({ sport, count, label: LEAGUE_LABELS[sport] ?? sport.toUpperCase() }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-  }, [allItems]);
+  }, [allItems, preview, previews]);
   const shownLeagues = leagues.filter((league) => league.label.toLowerCase().includes(leagueQuery.trim().toLowerCase()));
 
   const openItem = useCallback((item: FeedItem) => {
@@ -924,36 +980,79 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
 
   if (preview) {
     const rows: BrowseRow[] = [];
-    const open = (item: FeedItem) => (trigger: RefObject<View | null>) => {
-      remember(trigger);
-      openItem(item);
+    const leagueName = (sport: string) => LEAGUE_LABELS[sport] ?? sport.toUpperCase();
+    const leagueTitle = selectedLeague ? leagueName(selectedLeague) : undefined;
+    const home = destination === 'Discover';
+    const connected = status === 'live';
+    const available = (item: Preview) => !item.outcomes.some(o => closed.includes(o.asset)) &&
+      !(item.type === 'binary' && item.endDate && Date.parse(item.endDate) <= now);
+    const valid = previewItems.filter(available).map(item =>
+      item.type === 'match' && item.verifiedAt < disconnectedAt ? { ...item, verifiedAt: 0 } : item);
+    const { featured, groups, highlights, trending: picks } = discoverHome(home ? valid : [], now, connected);
+    const card = (item: Preview, heroWidth?: number) => (
+      <DiscoverCard
+        key={item.id}
+        item={item}
+        width={heroWidth}
+        league={item.type === 'match' ? leagueName(item.sport) : undefined}
+        prices={livePrices}
+        now={now}
+        connected={connected && (item.type !== 'match' || item.verifiedAt >= disconnectedAt)}
+        onOpen={trigger => {
+          remember(trigger);
+          // Both cards are whole-market links. Never infer a sport from a
+          // dated question slug, or a side from the odds that were tapped.
+          if (item.type === 'match' && item.inspectFixture) {
+            router.push({ pathname: '/markets/polymarket/inspect', params: { previewEventId: item.id, fixtureSlug: item.slug } });
+          } else if (item.type === 'binary' && item.inspectQuestion) {
+            router.push({ pathname: '/markets/polymarket/inspect', params: {
+              previewEventId: item.id, questionSlug: item.slug, ...item.inspectQuestion,
+              yesId: item.outcomes[0].asset, noId: item.outcomes[1].asset,
+            } });
+          } else if (item.type === 'match') {
+            router.push(sportForMarketSlug(item.slug) ? getPolymarketMarketHref(item.slug)
+              : { pathname: '/markets/polymarket/sport/[sport]/[slug]', params: { sport: item.sport, slug: item.slug } });
+          } else {
+            router.push({ pathname: '/markets/polymarket/market/[slug]', params: { slug: item.slug } });
+          }
+        }}
+      />
+    );
+    const add = (item: Preview) => rows.push({ id: item.id, content: card(item) });
+    const showTrending = () => {
+      setPageStart(0);
+      void loadTrending();
     };
-    const leagueTitle = selectedLeague ? LEAGUE_LABELS[selectedLeague] ?? selectedLeague.toUpperCase() : undefined;
-    const browsingMore = destination === 'More';
-    if (browsingMore) {
-      // Keep every wired destination reachable even when this feed returned no cards.
+    const stale = !connected && (tokenIds.length || round)
+      ? <Text accessibilityLiveRegion="polite" style={styles.priceStatus}>Prices stale. Reconnecting…</Text> : null;
+    const leagueRef = (id: string) => (node: View | null) => {
+      if (node) leagueCards.current.set(id, node);
+      else leagueCards.current.delete(id);
+    };
+    if (stale) rows.push({ id: 'prices', content: stale });
+    if (destination === 'More') {
       rows.push({ id: 'directory', content: (
         <View style={styles.previewList}>
           {destinations.filter(name => name !== 'More').map(name => (
-            <SearchRow key={name} title={name} mark={name[0]} subtitle={`Browse ${name.toLowerCase()}`} onPress={() => select(name)} />
+            <SearchRow key={name} title={name} mark={name[0]} subtitle={'Browse ' + name.toLowerCase()} onPress={() => select(name)} />
           ))}
         </View>
       ) });
     }
-    if (loading) {
-      rows.push({ id: 'loading', content: <ActivityIndicator color={tokens.colors.accent} /> });
-    } else if (featuredCount) {
-      const ids = [...(round ? [round.slug] : []), ...featuredItems.map(item => item.slug)];
+    const ids = [...(round ? [round.slug] : []), ...featured.map(item => item.id)];
+    if (ids.length) {
+      const slideWidth = width - 32;
       rows.push({ id: 'featured', content: (
         <View style={styles.featuredSection}>
-          <BrowseCarousel ids={ids} session={session} stride={featuredWidth + 10}>
+          <BrowseCarousel ids={ids} session={session} stride={slideWidth + 10} pending={loading || refreshing}>
             {round && (
-              <OneTapCard
+              <DiscoverRound
+                key={round.slug}
                 round={round}
-                history={history}
-                now={now}
-                width={featuredWidth}
-                onPress={trigger => {
+                chart={history && history.points.length > 1 ? <PriceChart history={{ ...history, priceToBeat: round.priceToBeat }} /> : null}
+                remaining={formatCountdown(round.endDate, now)}
+                width={slideWidth}
+                onOpen={trigger => {
                   remember(trigger);
                   router.push({
                     pathname: '/markets/polymarket/inspect',
@@ -965,61 +1064,71 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
                 }}
               />
             )}
-            {featuredItems.map(item => (
-              <FeaturedMarketCard key={item.slug} item={item} livePrices={livePrices} width={featuredWidth} onPress={open(item)} />
-            ))}
+            {featured.map(item => card(item, slideWidth))}
           </BrowseCarousel>
         </View>
       ) });
     }
+    for (const [sport, games] of groups) {
+      const key = 'competition:' + sport;
+      rows.push({ id: key, content: (
+        <Heading title={leagueName(sport)} action="All matches" triggerRef={leagueRef(key)}
+          onPress={() => { selectLeague(sport); leagueInvoker.current = key; }} />
+      ) });
+      games.forEach(add);
+    }
+    for (const item of highlights) {
+      const category = item.category;
+      if (category === 'Other') continue;
+      rows.push({ id: 'category:' + category, content: (
+        <Heading title={category} action="Explore" onPress={() => select(category)} />
+      ) });
+      add(item);
+    }
 
-    if (leagues.length && (destination === 'Sports' || destination === 'Discover')) {
+    const shortcuts = destinations.filter(name => name !== 'Sports' && name !== 'Discover'
+      && (valid.some(item => item.category === name) || (name === 'Crypto' && round)));
+    if ((home && (leagues.length || shortcuts.length)) || (destination === 'Sports' && !selectedLeague && leagues.length)) {
       rows.push({ id: 'leagues', content: (
-        <View style={styles.shelf}>
-          <SectionHeading
-            title="Browse by league"
-            action="All leagues"
-            actionRef={leaguesRef}
-            onAction={() => setLeagueOpen(true)}
-          />
+        <View>
+          {home ? <Heading title="Browse markets" action="All categories" onPress={() => select('More')} />
+            : <Heading title="Browse by league" action="All leagues"
+                triggerRef={leaguesRef} onPress={() => setLeagueOpen(true)} />}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRail}>
+            {home && shortcuts.map(name => <Shortcut key={name} name={name} onPress={() => select(name)} />)}
             {leagues.map(league => (
-              <LeagueCard
-                key={league.sport}
-                {...league}
-                triggerRef={node => {
-                  if (node) leagueCards.current.set(league.sport, node);
-                  else leagueCards.current.delete(league.sport);
-                }}
-                onPress={() => selectLeague(league.sport)}
-              />
+              <Shortcut key={league.sport} name={league.label} count={league.count}
+                triggerRef={leagueRef(league.sport)}
+                onPress={() => selectLeague(league.sport)} />
             ))}
           </ScrollView>
         </View>
       ) });
     }
-
-    const failure = feedError ?? (destination === 'Crypto' && !round ? upDownError : null);
-    if (!loading && !browsingMore && (failure || (!visibleItems.length && !round))) {
-      rows.push({ id: 'status', content: (
+    if (home && valid.some(item => item.volume !== null)) {
+      rows.push({ id: 'trending', content: (
+        <Heading title="Trending predictions" action="See all" onPress={showTrending} triggerRef={trendingRef} />
+      ) });
+      picks.forEach(add);
+    }
+    if (!home) valid.forEach(add);
+    if (loading) {
+      rows.push({ id: 'loading', content: <ActivityIndicator color={tokens.colors.accent} /> });
+    } else if (destination !== 'More') {
+      const roundFailed = Boolean(showRound && upDownError);
+      const failure = Boolean(failed.length || roundFailed);
+      const hasRows = Boolean(valid.length || round);
+      if (failure || !hasRows) rows.push({ id: 'status', content: (
         <DiscoveryStateCard
           {...stateCardChrome}
-          title={failure ? 'Markets unavailable' : `No ${leagueTitle ?? destination.toLowerCase()} markets`}
-          message={failure ?? 'There are no active markets here right now.'}
-          retry={{ onPress: () => void loadDiscover(true), label: 'TRY AGAIN' }}
+          title={failure ? hasRows ? 'Some markets unavailable' : 'Markets unavailable'
+            : home ? 'No active markets' : 'No ' + (leagueTitle ?? destination.toLowerCase()) + ' markets'}
+          message={failure ? 'Check your connection and try again.' : 'There are no active markets here right now.'}
+          retry={{
+            onPress: () => void loadDiscover(true, failure ? { sources: failed, round: roundFailed } : undefined),
+            label: 'TRY AGAIN',
+          }}
         />
-      ) });
-    }
-
-    for (const item of visibleItems) {
-      rows.push({ id: item.slug, content: (
-        <View style={styles.previewRow}>
-          {item.type === 'match' ? (
-            <MatchCard item={item} livePrices={livePrices} width={width - 32} onPress={open(item)} />
-          ) : (
-            <MoverCard item={item} livePrices={livePrices} onPress={open(item)} />
-          )}
-        </View>
       ) });
     }
 
@@ -1031,27 +1140,51 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
           importantForAccessibility={searchOpen || leagueOpen ? 'no-hide-descendants' : 'auto'}
         >
           <BrowseHeader
-            session={session}
+            session={trending ? { ...session, select: name => { closeTrending(); select(name); } } : session}
             onBack={onBack}
             tabs={tabs}
-            title={leagueTitle}
+            title={trending ? 'Trending predictions' : leagueTitle}
             searchRef={searchRef}
             onSearch={() => setSearchOpen(true)}
             connected={Boolean(walletKey)}
           />
-          <BrowseRows
+          {trending ? (
+            <FlatList
+              data={trending.items.filter(available)}
+              keyExtractor={item => item.id}
+              renderItem={({ item }) => card(item)}
+              onViewableItemsChanged={viewChanged}
+              contentContainerStyle={{ paddingBottom: insets.bottom + 16 }}
+              ListHeaderComponent={stale}
+              ListFooterComponent={trending.pending ? <ActivityIndicator color={tokens.colors.accent} />
+                : trending.error || trending.cursor ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={trending.error ? 'Retry Trending' : 'Load more predictions'}
+                    style={styles.trendingAction}
+                    onPress={() => void loadTrending(trending.cursor)}
+                  >
+                    <Text style={styles.trendingLabel}>{trending.error ? 'Unable to load more. Try again' : 'Load more predictions'}</Text>
+                  </Pressable>
+                ) : !trending.items.some(available) ? <Text style={styles.priceStatus}>No trending predictions</Text> : null}
+            />
+          ) : destination === 'Crypto' ? (
+            <CryptoHub session={session} bottom={insets.bottom} remember={remember} />
+          ) : <BrowseRows
             key={`${destination}:${selectedLeague ?? ''}`}
             rows={rows}
             session={session}
             bottom={insets.bottom}
             onRefresh={refresh}
             refreshing={refreshing}
-          />
+          />}
         </View>
-        <SearchSheet
+        <UniversalSearch
           visible={searchOpen}
           onClose={dismissSheet}
-          onOpenEvent={openSearchEvent}
+          onInspect={() => { inspectingSearch.current = true; }}
+          destination={destination}
+          walletKey={walletKey}
           restoreFocusRef={searchRef}
         />
         <ActionTray
@@ -1260,7 +1393,9 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: tokens.colors.backgroundDark },
   scroll: { flex: 1 },
   trayBody: { flexShrink: 1, paddingHorizontal: 16 },
-  previewRow: { paddingHorizontal: 16, paddingTop: 10 },
+  priceStatus: { color: semantic.text.dim, fontSize: 14, paddingVertical: 12, paddingHorizontal: 16 },
+  trendingAction: { minHeight: 48, justifyContent: 'center', alignItems: 'center' },
+  trendingLabel: { color: tokens.colors.accent, fontSize: 15, fontWeight: '600' },
   previewList: { paddingHorizontal: 16, paddingTop: 10, gap: 8 },
   scrollContent: { paddingBottom: 104 },
   headerBrand: { flexDirection: 'row', alignItems: 'center' },

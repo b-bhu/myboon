@@ -158,6 +158,7 @@ test('mounted inspection ignores a stale result and returns to the same Story by
   const { PolymarketInspectionScreen } = f.load('PolymarketInspectionScreen.tsx', {
     '@/components/AppProfileButton': { AppProfileButton: 'Profile' },
     './BinaryQuestion': { BinaryQuestion: 'Binary' },
+    './components/EventOutcomeLadder': { GroupedOutcomeLadder: 'Grouped' },
     './catalog/details': {},
     './inspection': { inspectMarket: () => new Promise(resolve => pending.push(resolve)) },
     './navigationSession': { isPolymarketPreviewEnabled: () => preview, resetNavigationSession: () => {} },

@@ -7,6 +7,8 @@ import {
   isOfflineMessage,
   mosaicLayout,
   mosaicPages,
+  rankedMosaic,
+  restoreMosaicOffset,
   pageSparkSymbols,
   pickDetailMarket,
   pricedMarkets,
@@ -32,6 +34,88 @@ const story = (
   imageAttribution: null,
   markets: [],
   ...overrides,
+});
+
+const ranked = Array.from({ length: 61 }, (_, i) => story('slug-' + i, 61 - i, {
+  entityId: 'entity-' + i, selectedItemId: 'report-' + i, name: 'Long label '.repeat(40),
+  score: i === 2 ? .87 : i === 3 ? .83 : .5,
+}));
+
+test('the 30-rank plan keeps the server order and uses only the two supplied score gaps', () => {
+  const bands = rankedMosaic(ranked.slice(0, 30), 390, 1);
+  const spans = bands.flatMap(band => band.placements.map(tile => tile.rowSpan === 2 ? -tile.colSpan : tile.colSpan));
+  assert.deepEqual(spans, [-7,-5,7,5,4,4,4,-7,5,5,6,6,8,4,4,4,4,7,5,5,7,4,4,4,6,6,4,4,4,12]);
+  assert.deepEqual(bands[0]!.placements.map(slot => Math.round(slot.width)), [207, 147]);
+  assert.deepEqual(bands[3]!.placements.map(slot => [slot.top, slot.height]), [[0, 126], [0, 61], [65, 61]]);
+  for (const [score, expected] of [[.5, 6], [.53, 6], [.531, 7], [.59, 7], [.591, 8], [undefined, 6]] as const) {
+    const rows = ranked.map((item, i) => ({ ...item, score: i === 10 ? score : .5 }));
+    assert.equal(rankedMosaic(rows, 390, 1)[4]!.placements[0]!.colSpan, expected);
+  }
+  for (const [width, height] of [[369, 68], [370, 61], [480, 61], [481, 68]] as const) {
+    assert.equal(rankedMosaic(ranked, width, 1)[1]!.placements[0]!.height, height);
+  }
+});
+
+test('each partial page fills every cell once at phone, wide and enlarged text sizes', () => {
+  for (const width of [320, 390, 600]) {
+    for (const scale of [1, 1.3, 1.31, 1.79, 1.8, 2.2]) {
+      for (let n = 0; n <= ranked.length; n++) {
+        const rows = ranked.slice(0, n);
+        const bands = rankedMosaic(rows, width, scale);
+        assert.deepEqual(bands.flatMap(b => b.items.map(story => story.selectedItemId)), rows.map(s => s.selectedItemId));
+        let start = 0, y = 0;
+        for (const band of bands) {
+          assert.equal(band.offset, y);
+          assert.equal(band.start, start);
+          const step = Math.ceil((width === 390 ? 61 : 68) * scale) + 4;
+          const cells = new Set<number>();
+          const perRow = [0, 0];
+          for (const [i, tile] of band.placements.entries()) {
+            assert.equal(tile.index, i);
+            assert.ok(tile.width > 0 && tile.left >= 0 && tile.left + tile.width <= width - 32 + 1e-8);
+            assert.ok(tile.height > 0 && tile.top >= 0 && tile.top + tile.height <= band.length - 4);
+            assert.equal(tile.height, tile.rowSpan * step - 4);
+            assert.equal(tile.top, tile.row * step);
+            assert.ok(Math.abs(tile.left - tile.col * (width - 28) / 12) < 1e-8);
+            assert.ok(Math.abs(tile.width + 4 - tile.colSpan * (width - 28) / 12) < 1e-8);
+            for (let r = tile.row; r < tile.row + tile.rowSpan; r++) {
+              perRow[r]!++;
+              for (let c = tile.col; c < tile.col + tile.colSpan; c++) {
+                assert.ok(c < 12 && !cells.has(12 * r + c));
+                cells.add(12 * r + c);
+              }
+            }
+          }
+          assert.ok(Math.max(...perRow) <= (scale >= 1.8 ? 1 : scale > 1.3 ? 2 : 3));
+          assert.equal(cells.size, 12 * band.length / step);
+          y += band.length;
+          start += band.items.length;
+        }
+      }
+    }
+  }
+});
+
+test('a partial stack shortens, a lone lead fills the width and appending leaves every earlier page intact', () => {
+  for (const n of [1, 2, 5, 6, 8, 9, 10, 20, 29, 30]) {
+    const first = rankedMosaic(ranked.slice(0, n), 390, 1);
+    assert.deepEqual(rankedMosaic(ranked, 390, 1, [n, n + 15]).slice(0, first.length), first);
+    if (n === 1) assert.equal(first[0]!.placements[0]!.colSpan, 12);
+    if (n === 8 || n === 9) assert.equal(first.at(-1)!.length, 65);
+  }
+});
+
+test('restoration follows entity identity into the lower companion and falls back to the closest survivor', () => {
+  const source = ranked.slice(0, 15);
+  const before = rankedMosaic(source, 390, 1);
+  const after = source.slice();
+  [after[2], after[9]] = [after[9]!, { ...after[2]!, storySlug: 'renamed' }];
+  const y = before[1]!.offset + 17;
+  assert.equal(restoreMosaicOffset(before, rankedMosaic(after, 390, 1), y), 260 + 65 + 17);
+  const neighbor = rankedMosaic([source[5]!, source[1]!, source[3]!], 390, 1);
+  assert.equal(restoreMosaicOffset(before, neighbor, y), 130);
+  assert.equal(restoreMosaicOffset(before, rankedMosaic(ranked.slice(30), 390, 1), y), 0);
+  assert.equal(restoreMosaicOffset(before, [], y), 0);
 });
 
 const market = (

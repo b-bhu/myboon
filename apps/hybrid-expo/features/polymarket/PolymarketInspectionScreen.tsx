@@ -10,13 +10,17 @@ import { useChainSigner } from '@/features/chain/useChainSigner';
 import { semantic, tokens } from '@/theme';
 import { AccessDraftScope } from './AccessDraftSheet';
 import { BinaryQuestion } from './BinaryQuestion';
+import { GroupedOutcomeLadder } from './components/EventOutcomeLadder';
 import { fetchBinaryDetail, sameBinaryTargets, type BinaryDetail } from './catalog/details';
-import { inspectMarket, inspectRound, parseRoundLink, type InspectedMarket, type RoundLink } from './inspection';
+import {
+  inspectMarket, inspectPreview, inspectRound, parsePreviewLink, parseRoundLink,
+  type InspectedMarket, type PreviewLink, type RoundLink,
+} from './inspection';
 import { isPolymarketPreviewEnabled, resetNavigationSession } from './navigationSession';
 import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
 
 function Inspection({ target, slug, marketSlug }: {
-  target: PolymarketInspectionTarget | RoundLink | null;
+  target: PolymarketInspectionTarget | RoundLink | PreviewLink | null;
   slug?: string;
   marketSlug?: string;
 }) {
@@ -31,9 +35,10 @@ function Inspection({ target, slug, marketSlug }: {
     if (attempt > 0) setResult(previous => previous?.binary ? previous : undefined);
     setRead('loading');
     if (marketSlug || target) {
-      const request = target
-        ? 'upId' in target ? inspectRound(target) : inspectMarket(target, slug)
-        : fetchBinaryDetail(marketSlug!).then(binary => binary && { binary });
+      const request = !target
+        ? fetchBinaryDetail(marketSlug!).then(binary => binary && { binary })
+        : 'previewEventId' in target ? inspectPreview(target)
+        : 'upId' in target ? inspectRound(target) : inspectMarket(target, slug);
       void request.then(market => {
         if (!active) return;
         if (market?.binary && verified.current && !sameBinaryTargets(verified.current, market.binary)) {
@@ -50,6 +55,9 @@ function Inspection({ target, slug, marketSlug }: {
     return () => { active = false; };
   }, [target, slug, marketSlug, attempt]));
 
+  if (result?.binary?.grouped) {
+    return <GroupedOutcomeLadder detail={result.binary.grouped} read={read} retry={retry} attempt={attempt} />;
+  }
   if (result?.binary) {
     return <BinaryQuestion detail={result.binary} read={read} retry={retry} attempt={attempt} />;
   }
@@ -77,7 +85,7 @@ function Inspection({ target, slug, marketSlug }: {
         {new Date(result.round.start).toUTCString()} – {new Date(result.round.end).toUTCString()}
       </Text>}
       {result.marketTitle !== result.eventTitle && <Text style={styles.question}>{result.marketTitle}</Text>}
-      <Text style={styles.secondary}>Outcome</Text>
+      <Text style={styles.secondary}>{target && 'previewEventId' in target ? 'Outcomes' : 'Outcome'}</Text>
       <Text style={styles.outcome}>{result.outcome}</Text>
       <Text style={styles.secondary}>View only</Text>
     </View>
@@ -109,7 +117,8 @@ export function PolymarketInspectionScreen({ params, marketSlug }: { params: Rec
   }, [back]));
 
   const { slug } = params;
-  const target = params.upId !== undefined || params.downId !== undefined
+  const target = params.previewEventId !== undefined ? parsePreviewLink(params)
+    : params.upId !== undefined || params.downId !== undefined
     ? parseRoundLink(params)
     : slug === undefined || typeof slug === 'string' ? parseInspectionTarget(params) : null;
   return (
