@@ -28,6 +28,7 @@ type Props = {
   restoreFocusRef: RefObject<View | null>;
   allMarkets?: boolean;
   calendar?: boolean;
+  initialCriteria?: FinderCriteria;
   dismissPanel?: RefObject<(() => boolean) | null>;
 };
 
@@ -71,8 +72,8 @@ function Chip({ label, selected, press }: { label: string; selected: boolean; pr
   );
 }
 
-function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMarkets = false, calendar, setMode,
-  panel, show, guestSaved, setGuestSaved }: Pick<Props, 'walletKey' | 'destination' | 'onInspect' | 'allMarkets' | 'calendar'> & {
+function SearchBody({ initialCriteria, walletKey, destination, onInspect, guest, setGuest, allMarkets = false, calendar, setMode,
+  panel, show, guestSaved, setGuestSaved }: Pick<Props, 'initialCriteria' | 'walletKey' | 'destination' | 'onInspect' | 'allMarkets' | 'calendar'> & {
     setMode: (calendar: boolean) => void;
     guest: string[]; setGuest: (list: string[]) => void; guestSaved: SavedSearch[]; setGuestSaved: (list: SavedSearch[]) => void;
     panel: Panel | null; show: (panel: Panel | null) => void;
@@ -80,14 +81,15 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
   const router = useRouter();
   const key = walletKey?.toLowerCase();
   const [recent, setRecent] = useState(() => key ? walletRecents.get(key) ?? [] : guest);
-  const [text, setText] = useState('');
-  const [scope, setScope] = useState<SearchScope>(allMarkets || destination === 'Discover' ||
-    (calendar && destination === 'More') ? 'Everywhere' : destination);
-  const [milestone, setMilestone] = useState<Milestone | undefined>(calendar ? 'all' : undefined);
-  const [finder, setFinder] = useState(() => calendar ? { ...defaults(), sort: 'soon' as const } : defaults(allMarkets));
+  const [text, setText] = useState(initialCriteria?.text ?? '');
+  const [topic, setTopic] = useState(initialCriteria?.topic);
+  const [scope, setScope] = useState<SearchScope>(initialCriteria?.scope ?? (allMarkets || destination === 'Discover' ||
+    (calendar && destination === 'More') ? 'Everywhere' : destination));
+  const [milestone, setMilestone] = useState<Milestone | undefined>(initialCriteria?.milestone ?? (calendar ? 'all' : undefined));
+  const [finder, setFinder] = useState(() => initialCriteria?.finder ?? (calendar ? { ...defaults(), sort: 'soon' as const } : defaults(allMarkets)));
   const [categories, setCategories] = useState(false);
   const query = text.trim().replace(/\s+/g, ' ');
-  const criteria = { text: query, scope, shortcut: null, finder, milestone };
+  const criteria = { text: query, scope, ...(topic ? { topic } : {}), shortcut: null, finder, milestone };
   const quick = { Live: finder.status === 'live', Today: finder.window === 'today', Settled: finder.status === 'resolved' };
   const custom = JSON.stringify(finder) !== JSON.stringify(defaults(allMarkets));
   function apply(next: FinderCriteria) {
@@ -95,6 +97,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
     setMilestone(next.milestone);
     setText(next.text);
     choose(next.scope);
+    setTopic(next.topic);
     setFinder(next.finder);
   }
 
@@ -109,6 +112,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
   }
   function choose(next: SearchScope) {
     setScope(next);
+    setTopic(undefined);
     setCategories(false);
   }
   function open(target: PolymarketInspectionTarget) {
@@ -138,6 +142,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
           <Text style={styles.accent}>{scope === 'Everywhere' ? 'All categories' : scope}</Text>
           <MaterialIcons name={categories ? 'expand-less' : 'expand-more'} size={18} color={tokens.colors.accent} />
         </Pressable>
+        {topic && <Chip label={'Remove ' + topic} selected press={() => setTopic(undefined)} />}
         {scope !== 'Everywhere' && <Chip label="Everywhere" selected={false} press={() => choose('Everywhere')} />}
         {milestone ? (Object.keys(shortcuts) as (keyof typeof shortcuts)[]).map(window =>
           <Chip key={window} label={shortcuts[window]} selected={finder.window === window}
@@ -204,7 +209,7 @@ type Page = {
   received?: number;
 };
 
-function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
+export function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
   criteria: SearchCriteria;
   onInspect: (target: PolymarketInspectionTarget) => void;
   broaden: () => void;
@@ -222,7 +227,7 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
   const invoker = useRef<View | null>(null);
   const list = useRef<FlatList<SearchGroup>>(null);
   const offset = useRef(0);
-  const { text, scope, shortcut, finder } = criteria;
+  const { text, scope, shortcut, finder, topic } = criteria;
 
   // The criteria key remounts this reader on edits. Older promises may
   // finish after cancellation, including after a scope switch or sign-out.
@@ -239,7 +244,7 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
     }
     setPage(prev => ({ ...prev, pending: true }));
     try {
-      const result = await searchPage({ text, scope, shortcut, finder }, cursor, controller.signal);
+      const result = await searchPage({ text, scope, shortcut, finder, ...(topic ? { topic } : {}) }, cursor, controller.signal);
       if (controller.signal.aborted) return;
       if (cursor) cursors.current.add(cursor);
       const next = result.cursor;
@@ -255,7 +260,7 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
     } finally {
       if (pending.current === controller) pending.current = null;
     }
-  }, [text, scope, shortcut, finder]);
+  }, [text, scope, shortcut, finder, topic]);
 
   useEffect(() => {
     const timer = setTimeout(() => { void load(); }, text ? 250 : 0);
