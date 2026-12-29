@@ -6,8 +6,9 @@ import { parseAnalystHandoff, type AnalystHandoff } from '@myboon/contracts';
 import pg from 'pg';
 
 import type { Jev, Llm } from './clients.js';
-import type { ClaimScope } from './config.js';
+import { profileApprovals, type ClaimScope } from './config.js';
 import { decide, emOutcome, MAX_RECENT_ITEMS, signalImage, type DecideResult, type EntityRow, type RecentItem } from './decide.js';
+import { isEntityId, loadEntityProfile, utcCutoff, type ProfileApproval } from './profile.js';
 
 export type Claim = { decision_id: string; signal_id: string; claim_token: string; attempts: number };
 export type RunSummary = { claimed: number; story: number; parked: number; duplicate: number; deferred_no_entity: number; parked_stale_no_entity: number; failed: number; retry: number; lost: number };
@@ -29,14 +30,38 @@ export async function loadEntity(db: Q, slug: string): Promise<EntityRow | null>
   return r.rows[0] ?? null;
 }
 
-export async function loadRecentItems(db: Q, entityId: string): Promise<RecentItem[]> {
+export async function loadRecentItems(db: Q, entityId: string, cutoff?: string): Promise<RecentItem[]> {
+  // Only replay needs version timestamps. Keep the live role's existing column grants sufficient.
+  const visible = cutoff === undefined ? '' :
+    'and created_at <= $3::timestamptz and updated_at <= $3 and coalesce(occurred_at, created_at) <= $3';
   const r = await db.query<{ id: string; title: string; summary: string | null; date: Date | null }>(
     `select id, title, summary, coalesce(occurred_at, created_at) as date from atlas.entity_items
-      where main_entity_id = $1 and status = 'active'
+      where main_entity_id = $1 and status = 'active' ${visible}
       order by coalesce(occurred_at, created_at) desc, id desc limit $2`,
-    [entityId, MAX_RECENT_ITEMS],
+    cutoff === undefined ? [entityId, MAX_RECENT_ITEMS] : [entityId, MAX_RECENT_ITEMS, cutoff],
   );
   return r.rows.map((x) => ({ id: x.id, title: x.title, summary: x.summary, date: x.date ? x.date.toISOString() : null }));
+}
+
+/** Read-only inputs for #1690's operator replay, separate from live claims.
+ * Atlas timestamps edits but has no historical copy of every summary or item.
+ * Withhold anything we can't establish was already available at the cutoff. */
+export async function loadReplayInputs(
+  db: Q, entityId: string, asOf: string | Date, approvals: readonly ProfileApproval[] = profileApprovals(),
+) {
+  const cutoff = utcCutoff(asOf);
+  if (!isEntityId(entityId) || !cutoff) throw new Error('Invalid replay entity ID or cutoff');
+  const result = await db.query<EntityRow>(
+    `select id, slug, name, type,
+            case when created_at <= $2::timestamptz and updated_at <= $2 then summary end as summary
+       from atlas.entities where id = $1::uuid and status = 'active'`,
+    [entityId, cutoff],
+  );
+  const entity = result.rows[0];
+  if (!entity) return null;
+  const items = await loadRecentItems(db, entity.id, cutoff);
+  const knowledge = await loadEntityProfile(db, entity.id, cutoff, approvals);
+  return { entity, items, knowledge };
 }
 
 export async function loadHandoff(db: Q, decisionId: string): Promise<AnalystHandoff> {
@@ -141,11 +166,16 @@ export function claimQuery(scope: ClaimScope | undefined): string {
     : 'select * from atlas.em_claim_scoped($1, $3, make_interval(secs => $2), 3)';
 }
 
-export type WorkerDeps = { pool: pg.Pool; llm: Llm; jev?: Jev; worker: string; limit: number; scope?: ClaimScope; leaseSeconds?: number; log?: (e: Record<string, unknown>) => void };
+export type WorkerDeps = {
+  pool: pg.Pool; llm: Llm; jev?: Jev; worker: string; limit: number; scope?: ClaimScope;
+  leaseSeconds?: number; log?: (e: Record<string, unknown>) => void;
+  approvals?: readonly ProfileApproval[];
+};
 
 export async function runOnce(deps: WorkerDeps): Promise<RunSummary> {
   const sum: RunSummary = { claimed: 0, story: 0, parked: 0, duplicate: 0, deferred_no_entity: 0, parked_stale_no_entity: 0, failed: 0, retry: 0, lost: 0 };
   const log = deps.log ?? ((e) => console.log(JSON.stringify(e)));
+  const approvals = deps.approvals ?? profileApprovals();
   for (let i = 0; i < deps.limit; i++) {
     const params: unknown[] = [deps.worker, deps.leaseSeconds ?? 300];
     if (deps.scope !== undefined) params.push(deps.scope);
@@ -160,6 +190,7 @@ export async function runOnce(deps: WorkerDeps): Promise<RunSummary> {
     const c = r.rows[0];
     if (!c) break;
     sum.claimed++;
+    let enriched = false;
     try {
       const h = await loadHandoff(deps.pool, c.decision_id);
       if (!h.entity) {
@@ -176,14 +207,18 @@ export async function runOnce(deps: WorkerDeps): Promise<RunSummary> {
       }
       const entity = await loadEntity(deps.pool, h.entity.slug);
       if (!entity) throw new Error(`entity ${h.entity.slug} not found or not active`);
+      const cutoff = new Date();
       const items = await loadRecentItems(deps.pool, entity.id);
-      const d = await decide(entity, items, h, deps);
+      const { profile } = await loadEntityProfile(deps.pool, entity.id, cutoff, approvals);
+      enriched = profile !== null;
+      const d = await decide(entity, items, h, deps, profile);
       const ok = await apply(deps.pool, c, h, entity, d);
       if (!ok) { sum.lost++; continue; }
       sum[d.decision === 'park' ? 'parked' : d.decision]++;
-      log({ event: 'em_decision', decision_id: c.decision_id, signal_id: c.signal_id, entity: entity.slug, decision: d.decision, jev: d.jev?.choice, reason: d.reason });
+      // Neither model replies nor HTTP error text are guaranteed free of quoted profile data.
+      log({ event: 'em_decision', decision_id: c.decision_id, signal_id: c.signal_id, entity: entity.slug, decision: d.decision, jev: d.jev?.choice, ...(enriched ? {} : { reason: d.reason }) });
     } catch (e) {
-      const msg = (e instanceof Error ? e.message : String(e)).slice(0, 1000);
+      const msg = enriched ? 'Entity Manager decision or apply failed' : (e instanceof Error ? e.message : String(e)).slice(0, 1000);
       const f = await deps.pool.query<{ r: string }>('select atlas.em_fail($1, $2, $3) as r', [c.decision_id, c.claim_token, msg]);
       const outcome = f.rows[0]?.r;
       if (outcome === 'failed') sum.failed++; else if (outcome === 'retry') sum.retry++; else sum.lost++;

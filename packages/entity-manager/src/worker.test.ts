@@ -53,6 +53,98 @@ describe('#621 claimQuery', () => {
   });
 });
 
+describe('#1687 resolved entity profiles', () => {
+  const entity = {
+    id: '01900000-0000-4000-8000-000000000001', slug: 'city', type: 'organization', name: 'City', summary: 'original summary',
+  };
+  const row = {
+    entity_id: entity.id, entity_type: entity.type, batch_id: 'report', source_batch: 'synthetic', proposed_subtype: 'public_company',
+    recorded_at: '2026-01-01T00:00:00Z', fields: { purpose: { value: 'private fixture', sources: ['filing'] } },
+    review_flags: [], research: [],
+  };
+  const approvals = [{ entity_id: entity.id, batch_id: 'report', approved_at: row.recorded_at }];
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime('2026-02-01T00:00:00Z');
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  async function run(knowledge: unknown, enabled = true, modelError = false) {
+    const log = vi.fn();
+    const llm = vi.fn(async () => {
+      if (modelError) throw new Error('HTTP error echoed private fixture');
+      return '{"decision":"story","title":"Title","summary":"Summary","reason":"private fixture"}';
+    });
+    const jev = vi.fn(async () => ({ choice: 'story', probabilities: {} }));
+    const calls: Call[] = [];
+    const query = async (statement: string | { text: string; values: unknown[] }, params: unknown[] = []) => {
+      const sql = typeof statement === 'string' ? statement : statement.text;
+      calls.push({ sql, params: typeof statement === 'string' ? params : statement.values });
+      if (sql.includes('atlas.em_claim')) return { rows: [{ decision_id: 'd1', signal_id: 'sig-1', claim_token: 't1', attempts: 1 }] };
+      if (sql.includes('select handoff')) return { rows: [{ handoff: {
+        ...NO_ENTITY_HANDOFF, entity: { slug: 'city', type: 'organization', angle: 'new_story', note: 'n' },
+      } }] };
+      if (sql.includes('atlas.entity_knowledge')) {
+        if (knowledge instanceof Error) throw knowledge;
+        return { rows: knowledge };
+      }
+      if (sql.includes('from atlas.entities')) return { rows: [entity] };
+      if (sql.includes('from atlas.entity_items')) return { rows: [{ id: 'i1', title: 'Recent', summary: null, date: null }] };
+      if (sql.includes('insert into atlas.entity_items')) return { rows: [{ id: 'i2' }] };
+      if (sql.includes('atlas.em_finish')) return { rows: [{ ok: true }] };
+      if (sql.includes('atlas.em_fail')) return { rows: [{ r: 'retry' }] };
+      return { rows: [] };
+    };
+    const pool = { query, connect: async () => ({ query, release() {} }) } as unknown as pg.Pool;
+    vi.stubEnv('ENTITY_MANAGER_PROFILE_APPROVALS', enabled ? JSON.stringify(approvals) : undefined);
+    const result = await runOnce(deps(pool, { llm, jev, limit: 1, log }));
+    return { result, calls, logs: log.mock.calls, text: llm.mock.calls, state: jev.mock.calls };
+  }
+
+  it('loads by the resolved UUID before apply and preserves original item attribution', async () => {
+    const { result, calls, logs, text, state } = await run([row]);
+    expect(result).toMatchObject({ story: 1, claimed: 1, failed: 0, retry: 0 });
+    const readAt = calls.findIndex(call => call.sql.includes('atlas.entity_knowledge'));
+    expect(readAt).toBeGreaterThan(calls.findIndex(call => call.sql.includes('from atlas.entities')));
+    expect(readAt).toBeLessThan(calls.findIndex(call => call.sql === 'begin'));
+    expect(calls[readAt]!.params).toEqual([entity.id, '2026-02-01T00:00:00.000000Z', ['report']]);
+    expect(calls.find(call => call.sql.includes('insert into atlas.entity_items'))?.params.slice(0, 6)).toEqual([
+      'sig-1:city', 'Title', 'Summary', entity.id, NO_ENTITY_HANDOFF.signal.occurred_at, 'sig-1',
+    ]);
+    expect(calls.find(call => call.sql.includes('insert into atlas.item_signals'))?.params).toEqual(['i2', 'sig-1']);
+    for (const input of [text, state]) {
+      expect(input).toHaveLength(1);
+      for (const expected of ['private fixture', 'original summary', 'Recent']) expect(JSON.stringify(input)).toContain(expected);
+    }
+    expect(JSON.stringify(logs)).not.toContain('private fixture');
+  });
+
+  it('keeps V4 inputs and outcome on missing, malformed, oversized and failed reads', async () => {
+    const baseline = await run([row], false);
+    expect(baseline.calls.some(call => call.sql.includes('atlas.entity_knowledge'))).toBe(false);
+    expect(baseline.result).toMatchObject({ story: 1, claimed: 1, failed: 0, retry: 0 });
+    for (const source of [
+      [], [{ ...row, review_flags: ['pending'] }], [{ ...row, fields: { purpose: { value: 'x'.repeat(8000), sources: ['ref'] } } }],
+      new Error('Query read timeout'), Object.assign(new Error('sensitive database error'), { code: '42P01' }),
+    ]) {
+      const actual = await run(source);
+      expect(actual.text).toEqual(baseline.text);
+      expect(actual.state).toEqual(baseline.state);
+      expect(actual.result).toEqual(baseline.result);
+      expect(actual.logs).toEqual(baseline.logs);
+    }
+  });
+
+  it('retains model retry behavior without logging profile data echoed by a provider', async () => {
+    const { result, calls, logs } = await run([row], true, true);
+    expect(result.retry).toBe(1);
+    expect(JSON.stringify([logs, calls.find(call => call.sql.includes('atlas.em_fail'))])).not.toContain('private fixture');
+  });
+});
+
 describe('#621 runOnce claim scope', () => {
   it('flag off (no scope): uses atlas.em_claim with the original two parameters', async () => {
     const { pool, calls } = fakePool(1);

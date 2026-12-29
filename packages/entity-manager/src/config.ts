@@ -10,6 +10,18 @@
  * once a day, batch ENTITY_MANAGER_RETRY_MAX_PER_RUN (default 2000).
  */
 import { isStageEnabled, type ProcessEnvLike } from '@myboon/shared/v4-runtime';
+import type { ProfileApproval } from './profile.js';
+
+/** Server-only JSON list of {entity_id, batch_id, approved_at, revoked_at?}.
+ * The reader checks exact IDs and dates at the decision cutoff. Never log this list. */
+export function profileApprovals(env: ProcessEnvLike = process.env): readonly ProfileApproval[] {
+  try {
+    const parsed: unknown = JSON.parse(env.ENTITY_MANAGER_PROFILE_APPROVALS ?? '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 export type ClaimScope = 'entity' | 'no_entity';
 export type RunConfig = { scope: ClaimScope | undefined; limit: number };
