@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { isEntityId } from '../profile.js';
-import { verifiedCandidateIds } from '../verified-candidates.js';
+import { resolveItemCandidateIds } from '../verified-candidates.js';
 import { captureItemMarketEvidence, type Snapshot } from './capture.js';
 import type { Instrument } from './anchors.js';
 import { instrumentKey, type Adapters } from './providers.js';
@@ -13,12 +13,14 @@ export type Job = { itemId: string; revision: string; signalId: string; ingested
 
 /** Replay only what had actually been recorded at the requested time.
  * Newer corrections never rewrite the first observation at this cutoff. */
-export async function replayEvidence(db: Reader, itemId: string, revision: string, asOf: number): Promise<Snapshot[]> {
+export async function replayEvidence(db: Reader, itemId: string, revision: string, asOf: number | string): Promise<Snapshot[]> {
+  // The association worker freezes a PostgreSQL instant. Converting its text
+  // through Date would hide records in the final fraction of that millisecond.
   const { rows } = await db.query<{ snapshot: Snapshot }>(`
     select snapshot from atlas.item_market_evidence
     where item_id=$1 and revision=$2 and cutoff <= $3 and recorded_at <= $3
     order by cutoff desc, recorded_at desc, asset_id, instrument, policy`,
-    [itemId, revision, new Date(asOf)]);
+    [itemId, revision, typeof asOf === 'number' ? new Date(asOf) : asOf]);
   return rows.map(r => r.snapshot);
 }
 
@@ -42,7 +44,10 @@ export async function captureCommitted(db: Reader, job: Job, options: Options) {
   const { rows } = await db.query(`select * from atlas.item_market_context($1,$2)`, [job.itemId, new Date(job.cutoff)]);
   const row = rows[0];
   if (!row || row.signal_id !== job.signalId || String(row.revision) !== job.revision) return;
-  const assetIds = verifiedCandidateIds(row.entity_id, job.signalId, options.candidateMappings);
+  const assetIds = await resolveItemCandidateIds(db, { ...job, entityId: row.entity_id }, {
+    registry: options.registry, candidateMappings: options.candidateMappings,
+    automatic: process.env.ENTITY_MANAGER_ITEM_ASSETS_ENABLED === 'true',
+  }) ?? [];
   if (isEntityId(row.primary_id)) assetIds.unshift(row.primary_id);
   if (!assetIds.length) return;
   const snapshots = await captureItemMarketEvidence({
@@ -61,7 +66,7 @@ export async function itemReactions(db: Reader, input: ReactionInput) {
   const { rows } = await db.query('select * from atlas.item_market_context($1,$2)', [input.itemId, input.cutoff]);
   const row = rows[0];
   if (!row || row.entity_id !== input.entityId || String(row.revision) !== input.revision) return [];
-  const items = await replayEvidence(db, input.itemId, input.revision, Date.parse(input.cutoff));
+  const items = await replayEvidence(db, input.itemId, input.revision, input.cutoff);
   // A correction can supply a new snapshot but cannot renew an old association.
   // replayEvidence is newest first. Keep the original observation per asset.
   const original = new Map<string, Snapshot>();
@@ -70,6 +75,11 @@ export async function itemReactions(db: Reader, input: ReactionInput) {
         input.candidateIds.includes(s.assetId) && !original.has(s.assetId)) original.set(s.assetId, s);
   }
   return [...original.values()].flatMap(s => {
+    // A failed capture is distinct from having no mapped observation. Signal
+    // the worker's retry path before Jev can commit a partial or empty decision.
+    if (s.reaction.reason === 'provider_failed' || s.reaction.reason === 'timeout') {
+      throw new Error('Original market observation failed');
+    }
     if (!s.instrument || s.reaction.value === null || s.end.status !== 'available' ||
         s.event.status !== 'available' || !s.event.observedAt || !s.end.observedAt || s.end.observedAt <= s.eventAt || !s.end.reference) return [];
     return [{ assetId: s.assetId, itemId: s.itemId, revision: s.revision, observedAt: new Date(s.end.observedAt).toISOString(),

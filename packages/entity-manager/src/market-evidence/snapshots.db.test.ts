@@ -48,6 +48,14 @@ it.skipIf(!url)('preserves exact item evidence, eligibility and availability acr
     const reaction = (await itemReactions(worker,input))[0];
     expect(reaction.changePercent).toBeCloseTo(20);
     expect(reaction.baselineAt).toBe(input.eventAt);
+    // The item pass freezes a Postgres timestamp, including all six fractional digits.
+    const { rows: [boundary] } = await admin.query(`
+      select to_char(recorded_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as exact,
+             to_char((recorded_at - interval '1 microsecond') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as prior
+        from atlas.item_market_evidence where item_id=$1 and asset_id=$2 and cutoff=$3`,
+    [item.itemId, assetId, new Date(cutoff)]);
+    expect(await itemReactions(worker, { ...input, cutoff: boundary.prior })).toEqual([]);
+    expect(await itemReactions(worker, { ...input, cutoff: boundary.exact })).toEqual([reaction]);
     expect(await itemReactions(worker,{...input,cutoff:new Date(await dbTime()+1).toISOString()})).toEqual([reaction]);
     await admin.query('update atlas.entity_items set story_override=false where id=$1',[item.itemId]);
     expect(await itemReactions(worker,input)).toEqual([]);
