@@ -1,4 +1,5 @@
 import { NotificationListener } from '@/features/feed/components/feed-notifications';
+import { AlertListener } from '@/features/polymarket/AlertListener';
 import React from 'react';
 import { Platform, View } from 'react-native';
 import { router, Stack } from 'expo-router';
@@ -42,6 +43,7 @@ export default function RootLayout() {
                 <View style={{ flex: 1 }}>
                   <ErrorBoundary>
                     <NotificationListener />
+                    <AlertListener />
                     <Stack>
                         <Stack.Screen name="index" options={{ headerShown: false }} />
                         <Stack.Screen name="feed" options={{ headerShown: false }} />

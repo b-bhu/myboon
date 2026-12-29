@@ -18,6 +18,14 @@ export function sameContract(a: Target, b: Target) {
     a.conditionId.toLowerCase() === b.conditionId.toLowerCase() && !a.roundSlug && !b.roundSlug;
 }
 
+// Keep the SDK side order. Watchlist saves the same label shown on the match.
+export function fixtureLabels(market: Market) {
+  const labels = searchLabels(market);
+  const name = label(market);
+  return labels.map(text => /^(yes|no)$/i.test(text) && market.groupItemTitle ? name + ' ' + text
+    : /^(over|under)$/i.test(text) && market.sports.line != null ? text + ' ' + market.sports.line : text);
+}
+
 function section(m: Market, base: string) {
   const type = m.sports.sportsMarketType || '';
   const half = /half/.test(type);
@@ -77,13 +85,11 @@ export async function readFixture(
       detail.closed ||= confirmedFinish(root, now) || confirmedFinish(event, now);
       detail.active &&= !detail.closed && (!!cleared || (!event.state.restricted && !root.state.restricted)) &&
         !(root.version && market.version !== root.version);
-      const labels = searchLabels(market);
+      const labels = fixtureLabels(market);
       const name = label(market);
       for (const o of detail.outcomes) {
         const text = labels[o.side === 'yes' ? 0 : 1];
-        if (!text) continue;
-        o.label = /^(yes|no)$/i.test(text) && market.groupItemTitle ? name + ' ' + text
-          : /^(over|under)$/i.test(text) && market.sports.line != null ? text + ' ' + market.sports.line : text;
+        if (text) o.label = text;
       }
       lines.push({ id: market.id, ...section(market, base), label: name, detail, market, event });
     }
