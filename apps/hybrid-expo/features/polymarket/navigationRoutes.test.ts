@@ -30,8 +30,13 @@ test('preview requires explicit enablement and a partial rich link cannot open a
     const sport = f.load(base + '/sport/[sport]/[slug].tsx', dependencies).default;
     const market = f.load(base + '/market/[slug].tsx', dependencies).default;
     assert.equal(home().props.preview, false);
+    params = { competition: 'epl', date: '2027-01-21', tab: 'matches' };
+    assert.equal(home().props.entry, undefined);
     process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW = '1';
     assert.equal(home().props.preview, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(home().props.entry)), {
+      league: 'epl', date: '2027-01-21', tab: 'matches',
+    });
     params = { sport: 'epl', slug: 'epl-liv-eve' };
     assert.equal(sport().props.children.type, 'Match');
     assert.equal(market().props.children.type, 'Market');

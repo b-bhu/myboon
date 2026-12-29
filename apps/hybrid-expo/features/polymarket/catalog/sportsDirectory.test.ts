@@ -7,6 +7,7 @@ import { navigationFixture } from '../navigationSession.fixture';
 import * as nav from '../polymarket.navigation';
 import { client } from './client';
 import * as home from './discoverHome';
+import * as competition from './competition';
 import { previewFor } from './feed';
 import { inspectPreview } from './previewInspection';
 import * as directory from './sportsDirectory';
@@ -151,6 +152,17 @@ async function mount(t: TestContext, sportsPage: typeof directory.sportsPage, li
     },
   }, clock);
   let refresh!: () => void;
+  const browse = {
+    BrowseRows: ({ rows, onRefresh }: { rows: { id: string; content: React.ReactNode }[]; onRefresh: () => void }) => {
+      refresh = onRefresh;
+      return rows.map(row => React.createElement(React.Fragment, { key: row.id }, row.content));
+    },
+  };
+  const screen = f.load('CompetitionScreen.tsx', {
+    './catalog/competition': { ...competition, readMatchday: async () => [] },
+    './catalog/sportsDirectory': catalog, './PolymarketBrowseShell': browse,
+    '@/components/ui/ActionTray': { ActionTray: 'Calendar' },
+  }, clock);
   const cards = f.load('DiscoverCards.tsx', { './catalog/discoverHome': home, '@/lib/format': { formatUsdCompact: String } });
   const { SportsHub } = f.load('SportsHub.tsx', {
     'react-native': {
@@ -159,12 +171,7 @@ async function mount(t: TestContext, sportsPage: typeof directory.sportsPage, li
     },
     './catalog/sportsDirectory': catalog, './useSportsDirectory': hook,
     './catalog/discoverHome': home, './catalog/feed': { previewFor }, './DiscoverCards': cards, './polymarket.navigation': nav,
-    './PolymarketBrowseShell': {
-      BrowseRows: ({ rows, onRefresh }: { rows: { id: string; content: React.ReactNode }[]; onRefresh: () => void }) => {
-        refresh = onRefresh;
-        return rows.map(row => React.createElement(React.Fragment, { key: row.id }, row.content));
-      },
-    },
+    './CompetitionScreen': screen, './PolymarketBrowseShell': browse,
   }, clock);
   const { useNavigationSession } = f.load('navigationSession.ts') as typeof import('../navigationSession');
   let session!: ReturnType<typeof useNavigationSession>;

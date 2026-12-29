@@ -699,19 +699,26 @@ function SearchSheet({
   );
 }
 
-export default function PolymarketDiscoverScreen({ preview = false }: { preview?: boolean } = {}) {
+type CompetitionEntry = { league: string; date: string | null; tab: string | null };
+export default function PolymarketDiscoverScreen({ preview = false, entry }: {
+  preview?: boolean; entry?: CompetitionEntry;
+} = {}) {
   const { signer } = useChainSigner(POLYMARKET_REQUIREMENT);
   const walletKey = signer?.descriptor.address ?? null;
   // Sheet state and in-flight searches must never follow a different account.
-  return <Discovery key={preview ? walletKey ?? 'guest' : 'legacy'} preview={preview} walletKey={walletKey} />;
+  return <Discovery key={preview ? walletKey ?? 'guest' : 'legacy'} preview={preview} walletKey={walletKey} entry={entry} />;
 }
 
-function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string | null }) {
+function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey: string | null; entry?: CompetitionEntry }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const session = useNavigationSession(preview ? walletKey : undefined);
   const { state, destination, select, enterLeague } = session;
+  const { league: requestedLeague, date: requestedDate, tab: requestedTab } = entry ?? {};
+  useEffect(() => {
+    if (preview && requestedLeague) enterLeague(requestedLeague, requestedDate, requestedTab);
+  }, [preview, requestedLeague, requestedDate, requestedTab, enterLeague]);
   const { items: previews, load, failed, trending, closeTrending, loadTrending, refreshGames } = useDiscoverFeed(preview);
   const [pageStart, setPageStart] = useState(0);
   const viewChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<Preview>[] }) => {

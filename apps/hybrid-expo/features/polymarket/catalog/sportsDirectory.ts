@@ -37,6 +37,7 @@ export type Competition = {
   sport: string;
   seriesId?: number;
   tagId?: number;
+  titleTags?: number[];
   image?: string;
 };
 
@@ -59,17 +60,19 @@ export function competitionsFrom(leagues: League[]) {
     const key = seriesId ? 'series-' + seriesId : 'league-' + league.id;
     const name = league.name?.trim() || code.toUpperCase();
     const identity = key + ':' + name.toLowerCase();
-    const existing = result.get(identity);
-    if (existing) {
-      if (!existing.aliases.includes(code)) existing.aliases.push(code);
-      continue;
-    }
     const tags = (league.tags ?? '').split(',').map(id => id.trim());
     const sport = sportName(code, tags);
     const ids = tags.filter(id => id !== '1' && id !== '100639'
       && !categories.some(([, , ids]) => ids.some(tag => tag === id)));
+    const titleTags = ids.flatMap(id => positiveId(id) ?? []);
+    const existing = result.get(identity);
+    if (existing) {
+      if (!existing.aliases.includes(code)) existing.aliases.push(code);
+      existing.titleTags = [...new Set([...(existing.titleTags ?? []), ...titleTags])];
+      continue;
+    }
     result.set(identity, {
-      key, code, name, sport, seriesId, sharedSeries: false, aliases: [code],
+      key, code, name, sport, seriesId, sharedSeries: false, aliases: [code], titleTags,
       tagId: ids.length === 1 ? positiveId(ids[0]) : undefined,
       image: league.image || undefined,
     });
@@ -84,6 +87,15 @@ export function competitionsFrom(leagues: League[]) {
       other.key = item.key + '-' + other.code;
       item.key += '-' + item.code;
     } else seen.set(item.key, item);
+  }
+  // An outright may carry the league tag but no series (EPL champion).
+  // Tags shared by different competitions cannot establish that identity.
+  const counts = new Map<number, number>();
+  for (const entry of result.values()) {
+    for (const id of entry.titleTags ?? []) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  for (const entry of result.values()) {
+    entry.titleTags = entry.titleTags?.filter(id => counts.get(id) === 1);
   }
   return [...result.values()].sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key));
 }
@@ -111,10 +123,14 @@ export function competitionFor(directory: Competition[], key?: string | null) {
 export function eventInCompetition(event: Match, competition: Competition) {
   const ids = event.series.map(s => positiveId(s.id));
   const embedded = event.sports.sport;
-  if (competition.sharedSeries) return !!embedded && competition.aliases.includes(embedded.sport);
+  if (competition.sharedSeries && (ids.length || embedded)) {
+    return !!embedded && competition.aliases.includes(embedded.sport);
+  }
   if (competition.seriesId && ids.length) return ids.includes(competition.seriesId);
   if (competition.seriesId && embedded?.series) return positiveId(embedded.series) === competition.seriesId;
-  return (!!embedded && competition.aliases.includes(embedded.sport)) || Boolean(competition.tagId && event.tags.some(t => Number(t.id) === competition.tagId));
+  if (embedded) return competition.aliases.includes(embedded.sport);
+  return event.tags.some(tag => competition.titleTags?.includes(Number(tag.id)) ??
+    (competition.tagId != null && Number(tag.id) === competition.tagId));
 }
 
 export const sections = ['Live now', 'Starting soon', 'Results', 'Tournaments'] as const;
@@ -133,7 +149,9 @@ export function eligibleFor(event: Match, scope: Scope) {
 export async function sportsPage(section: Section, scope: Scope, anchor: Date, signal: AbortSignal, cursor?: Cursor): Promise<SportsPage> {
   const { competition, sport } = scope;
   const slug = categories.find(([name]) => name === sport)?.[1];
-  const category: Filters = competition?.seriesId ? { seriesIds: [competition.seriesId] }
+  const category: Filters = section === 'Tournaments' && competition?.titleTags?.length
+    ? { tagIds: competition.titleTags, excludeTagIds: [100639] }
+    : competition?.seriesId ? { seriesIds: [competition.seriesId] }
     : competition?.tagId ? { tagIds: [competition.tagId] }
     : { tagSlug: slug ?? (section === 'Tournaments' ? 'sports' : 'games') };
   const query: Filters = section === 'Live now' ? { live: true, closed: false, order: 'startTime', ascending: true }

@@ -11,6 +11,7 @@ export interface BrowseState {
   league: string | null;
   sportsQuery?: string;
   leagueCount?: number;
+  competitionKickoff?: number;
   localDate: string | null;
   segment: string | null;
   filters: readonly string[];
@@ -87,7 +88,7 @@ export function useNavigationSession(walletKey: string | null | undefined) {
     publish({ ...session, pages: { ...session.pages, [page]: { ...old, ...patch } } });
   }, [destination, walletKey]);
 
-  const enterLeague = useCallback((league: string) => {
+  const enterLeague = useCallback((league: string, localDate: string | null = null, segment: string | null = null) => {
     if (walletKey === undefined || walletKey !== session.wallet) return;
     const sports = session.pages.Sports ?? empty;
     const leagueReturn = session.destination === 'Sports' && session.leagueReturn
@@ -95,14 +96,14 @@ export function useNavigationSession(walletKey: string | null | undefined) {
       : { origin: session.destination, sports };
     publish({
       ...session, destination: 'Sports', leagueReturn,
-      pages: { ...session.pages, Sports: { ...empty, league } },
+      pages: { ...session.pages, Sports: { ...empty, league, localDate, segment } },
     });
   }, [walletKey]);
 
   const back = useCallback(() => {
     if (walletKey === undefined || walletKey !== session.wallet) return false;
     const current = session.pages.Sports;
-    if (session.destination === 'Sports' && current?.segment) {
+    if (session.destination === 'Sports' && current?.segment && !current.league) {
       update({ segment: null, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Sports');
     } else if (session.destination === 'Sports' && !current?.league && current?.filters.length) {
       update({ filters: [], scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Sports');
