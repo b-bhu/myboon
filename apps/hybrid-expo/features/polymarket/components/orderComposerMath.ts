@@ -1,4 +1,18 @@
 import { numberOf, UNIT, units } from '../orderUnits';
+import { marketBuy, type BuyContext } from '../marketBuy';
+import type { DepthSelection } from '../catalog/selectedDepth';
+export { maxCash } from '../marketBuy';
+
+// The preview composer owns one review at a time. The legacy order path
+// cannot take this as executable input, and changing mode discards it.
+export function reviewComposerBuy(buy: BuyContext | null, selection: DepthSelection | undefined,
+  amount: string, mode: 'market' | 'limit', now: number) {
+  if (mode !== 'market' || !buy || !selection || !amount || amount === '0') return null;
+  if (!/^\d*\.?\d{0,2}$/.test(amount) || !Number(amount)) {
+    return { ok: false as const, message: 'Enter a positive amount with at most two decimals.' };
+  }
+  return marketBuy(buy, selection, Number(amount), now);
+}
 
 /**
  * Pure math for the shared OrderComposerSheet (Polymarket redesign PRD §6).

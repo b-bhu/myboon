@@ -14,10 +14,15 @@ import { readDraft, type RequestedSelection } from './accessReads';
 import { TicketRules } from './MarketRules';
 import type { ContractRules } from './catalog/marketRules';
 import { normalizePolymarketError } from './polymarket.errors';
-import { buildExecutableBuyQuote, depthLevels, getBestAsk } from './orderbookQuote';
+import { depthLevels, getBestAsk } from './orderbookQuote';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
+import { isPolymarketTradeEvent, usePolymarketUserStream } from './usePolymarketUserStream';
+import type { BuyContext } from './marketBuy';
+import type { Orderbook } from './polymarket.types';
 
 type Request = {
+  /** Fast and sports already own a verified stream and never initiate setup. */
+  inspection?: { book: Orderbook | null };
   rules?: ContractRules;
   target: RequestedSelection;
   question: string;
@@ -63,7 +68,10 @@ function Scope({ children }: { children: ReactNode }) {
 
 type Read = NonNullable<Awaited<ReturnType<typeof readDraft>>>;
 
-export function AccessDraftSheet({ request, close }: { request: Request; close: () => void }) {
+export function AccessDraftSheet({ request, close: dismiss }: { request: Request; close: () => void }) {
+  const dismissRef = useRef(dismiss);
+  useLayoutEffect(() => { dismissRef.current = dismiss; }, [dismiss]);
+  const close = useCallback(() => dismissRef.current(), []);
   const router = useRouter();
   const poly = usePolymarketWallet();
   const privy = usePrivyWallet();
@@ -103,14 +111,30 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
   const [pending, setPending] = useState(false);
   const sequence = useRef(0);
   const { target } = request;
+  const inspection = !!request.inspection;
+  const ttl = target.roundSlug ? 15_000 : 30_000;
+  const identity = JSON.stringify([target, request.side, request.label, request.rules?.key, inspection]);
+  const original = useRef(identity);
   const account = { user, signer, wallet };
   const previous = binding.current;
-  const wrongOwner = user !== undefined && (
+  const wrongOwner = original.current !== identity || user !== undefined && (
     (previous.user != null && previous.user !== user) ||
     (previous.user === null && user !== null && !connecting.current) ||
     (!!previous.signer && signer !== previous.signer && (!restoring || !!signer)) ||
     (!!previous.wallet && wallet !== previous.wallet && (!restoring || !!wallet))
   );
+  const refresh = () => setRevision(r => r + 1);
+  const subscribed = visible && !wrongOwner && !restoring ? poly.client : null;
+  const activeSubscription = useRef<typeof subscribed>(null);
+  useEffect(() => () => { activeSubscription.current = null; }, [subscribed]);
+  usePolymarketUserStream(subscribed, event => {
+    if (isPolymarketTradeEvent(event) || (event && typeof event === 'object' && 'type' in event &&
+      event.type === 'order')) refresh();
+  }, () => {
+    // The first subscription resync is already covered by the initial read.
+    if (activeSubscription.current === subscribed) refresh();
+    activeSubscription.current = subscribed;
+  });
   useLayoutEffect(() => {
     if (wrongOwner) {
       close();
@@ -136,15 +160,17 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
     const generation = ++sequence.current;
     const active = () => generation === sequence.current && current.current === scope && isCurrent();
     setPending(true);
+    const at = Date.now();
     try {
       const value = await readDraft(target, scope.client, scope.wallet);
       if (!active()) return;
-      if (!value) {
+      if (!value || (request.rules && (value.rules.key !== request.rules.key ||
+          (request.rules.fast && request.rules.target !== value.rules.target)))) {
         if (target.roundSlug) close();
         else setRead({ scope, generation, at: Date.now(), failure: 'unavailable' });
         return;
       }
-      setRead({ scope, generation, value, at: Date.now() });
+      setRead({ scope, generation, value, at });
     } catch (error) {
       if (!active()) return;
       const { kind } = normalizePolymarketError(error);
@@ -154,10 +180,20 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
     } finally {
       if (active()) setPending(false);
     }
-  }, 30_000, { enabled: visible && !busy && !wrongOwner && !restoring, runImmediately: true, resetKey: scope });
+  }, ttl, { enabled: visible && !busy && !wrongOwner && !restoring, runImmediately: true, resetKey: scope });
 
   const checked = scope === read?.scope ? read : undefined;
   const result = checked?.value;
+  // An interval is not a deadline. A delayed network read or suspended
+  // screen must never extend the lifetime of the last successful quote.
+  const [, expire] = useState(0);
+  useEffect(() => {
+    if (!checked?.value) return;
+    const remaining = checked.at + ttl - Date.now();
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => expire(n => n + 1), remaining);
+    return () => clearTimeout(timer);
+  }, [checked, ttl]);
   const rules = result?.rules ?? request.rules;
   const cutoff = [result?.cutoff, request.cutoff, latest.current?.cutoff].reduce<number | null>((min, date) =>
     date == null ? min : Math.min(min ?? date, date), null);
@@ -182,30 +218,33 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
     else if (draft === null) close();
   }, [draft, close]);
   const stream = usePolymarketMarketStream([target.assetId], {
-    conditionId: target.conditionId, enabled: visible && !wrongOwner && !restoring, refreshKey: revision,
+    conditionId: target.conditionId, enabled: !inspection && visible && !wrongOwner && !restoring, refreshKey: revision,
   });
   const book = stream.books[target.assetId];
-  const verifiedBook = stream.status === 'live' && !stream.closed.includes(target.assetId) && book?.assetId === target.assetId &&
+  const verifiedBook = request.inspection ? request.inspection.book :
+    stream.status === 'live' && !stream.closed.includes(target.assetId) && book?.assetId === target.assetId &&
     book.conditionId?.toLowerCase() === target.conditionId.toLowerCase() ? book : null;
-  const quote = buildExecutableBuyQuote(verifiedBook, Number(input.amount));
   const state = checked?.failure ?? accessState({
     account, ready: !!poly.client && poly.isReady && poly.canSignLocally, restoring,
     unsupported: poly.signerStatus === 'unsupported', amount: Number(input.amount),
-    evidence: result && { ...result.access, fresh: Date.now() - checked!.at < 30_000 },
+    evidence: result && { ...result.access, fresh: Date.now() - checked!.at < ttl },
     pending: pending || !checked,
   });
-  const unavailable = stream.closed.includes(target.assetId);
+  const unavailable = !inspection && stream.closed.includes(target.assetId);
   useEffect(() => {
     if (unavailable && target.roundSlug) close();
   }, [unavailable, target.roundSlug, close]);
-  const display = unavailable ? 'unavailable' : state === 'review' && depthLevels(verifiedBook).issue ? 'stale' : state;
+  const missingFees = state === 'review' && result?.fees === null;
+  const display = unavailable ? 'unavailable' : missingFees ? 'failed' :
+    state === 'review' && depthLevels(verifiedBook).issue ? 'stale' : state;
   const [label, message] = accessCopy[display];
+  const retry = display === 'failed' || display === 'stale';
 
   async function advance() {
-    if (lock.current || current.current !== scope || !visible || wrongOwner || pending || unavailable) return;
+    if ((inspection && !retry) || lock.current || current.current !== scope || !visible || wrongOwner || pending || unavailable) return;
     if (checked?.generation !== sequence.current) return;
     if (cutoff != null && cutoff <= Date.now()) return close();
-    if (checked && Date.now() - checked.at >= 30_000) {
+    if (checked && Date.now() - checked.at >= ttl) {
       setRevision(r => r + 1);
       return;
     }
@@ -240,21 +279,31 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
   }
 
   if (wrongOwner || draft === null || (user === undefined && !!previous.user)) return null;
-  const actionable = ['guest', 'provision', 'setup', 'approval', 'reconnect', 'fund', 'close-only', 'failed', 'stale'].includes(display);
+  const actionable = retry || (!inspection && ['guest', 'provision', 'setup', 'approval', 'reconnect', 'fund', 'close-only'].includes(display));
+  const buy: BuyContext | null = result && checked && draft ? {
+    target: result.target, event: result.title, question: rules?.question ?? request.question,
+    termsKey: JSON.stringify(rules ?? request.question), reference: rules?.target ?? null,
+    accountKey: user && signer && wallet ? JSON.stringify([user, signer, wallet]) : null,
+    eligible: display === 'review' && !pending && !busy && visible && !restoring && !sheet.visible,
+    cash: result.access.availableCash, cutoff, checked: checked.at, fees: result.fees, exposure: result.exposure,
+  } : null;
   return (
     <>
       <OrderComposerSheet
+        buy={buy}
+        disabled={inspection}
+        guardrail={inspection ? { blocking: true, title: 'Preview only', message } : null}
         rules={rules && <TicketRules rules={rules} />}
         selectedDepth={{ assetId: target.assetId, conditionId: target.conditionId, book: verifiedBook, expectedPrice: request.price }}
         visible={visible && !sheet.visible}
         side={request.side} pickLabel={request.label} question={request.question}
         amount={input.amount} onAmountChange={amount => setInput(prev => ({ ...prev, amount }))}
         currentPrice={getBestAsk(verifiedBook)}
-        executableAvgPrice={quote.executable ? quote.averagePrice : null}
+        executableAvgPrice={null}
         minimumOrderSize={verifiedBook?.minOrderSize} availableCash={result?.access.availableCash ?? null}
         access={{
-          ...input, label: busy ? 'Checking wallet' : label,
-          message: notice ?? message,
+          ...input, label: busy ? 'Checking wallet' : inspection && !retry ? 'Preview only' : label,
+          message: notice ?? (missingFees ? 'Fees unavailable. Retry before reviewing this order.' : message),
           edit: patch => setInput(prev => ({ ...prev, ...patch })),
           onPress: actionable && !busy && !pending ? advance : undefined,
         }}

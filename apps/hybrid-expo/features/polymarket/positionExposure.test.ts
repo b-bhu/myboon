@@ -11,6 +11,7 @@ import * as model from './catalog/model';
 import * as quotes from './orderbookQuote';
 import * as nav from './polymarket.navigation';
 import * as projection from './position/exposure';
+import { readBuyExposure } from './position/buyExposure';
 import * as links from './position/positionLink';
 import { isPolymarketTradeEvent } from './usePolymarketUserStream';
 import type { OpenOrder } from './polymarket.api';
@@ -74,6 +75,41 @@ const orders = [
   { id: 'one', asset_id: '12', side: 'SELL', original_size: '3.5', size_matched: '1.5' },
   { id: 'two', asset_id: '11', side: 'SELL', original_size: '2', size_matched: '1' },
 ] as OpenOrder[];
+
+test('prospective review warns on an opposing or exclusive hold without inventing incomplete event returns', async () => {
+  const event = await sdk(true).fetchEvent({ id: '90' });
+  const selected = projection.positionMarket(event, { conditionId: cid('1'), heldAsset: '11' })!;
+  let held = [no, another];
+  let activity = fills.filter(row => 'assetId' in row && row.assetId !== '11');
+  let incomplete = false;
+  const client = {
+    account: { wallet: owner },
+    listPositions: ({ status }: { status: string }) => ({
+      firstPage: async () => ({ items: status === PositionStatus.Open ? held : [], hasMore: false }),
+    }),
+    listActivity: () => ({ firstPage: async () => ({ items: activity, hasMore: incomplete }) }),
+  } as unknown as Parameters<typeof readBuyExposure>[0];
+  const read = () => readBuyExposure(client, owner, event, selected.link);
+  const combined = await read();
+  assert(combined?.conflict);
+  assert.deepEqual(combined.cases, [
+    { label: 'Candidate 1', payout: 0, net: -3.85, wins: true },
+    { label: 'Candidate 2', payout: 9, net: 5.15, wins: false },
+  ]);
+  incomplete = true;
+  assert.deepEqual(await read(), { conflict: true, cases: null });
+  incomplete = false;
+  activity = activity.slice(1);
+  assert.deepEqual(await read(), { conflict: true, cases: null });
+  held = [another];
+  assert.equal((await read())?.conflict, true);
+  const independent = await sdk().fetchEvent({ id: '90' });
+  assert.deepEqual(await readBuyExposure(client, owner, independent, selected.link), { conflict: false, cases: null });
+  held = [position('12', 6, { wallet: other })];
+  assert.equal(await read(), null);
+  held = [];
+  assert.deepEqual(await read(), { conflict: false, cases: [] });
+});
 
 test('Wallet routes the actual No asset and owner without using a defaulted outcome index or a cash-out action', () => {
   const held = mapSdkPosition(no);

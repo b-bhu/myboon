@@ -8,7 +8,7 @@ import {
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { semantic, tokens } from '@/theme';
 import { readVenueAccess } from './accessReads';
-import { MarketRules, TicketRules, useRuleEvidence } from './MarketRules';
+import { MarketRules, useRuleEvidence } from './MarketRules';
 import { fastAssets } from './catalog/config';
 import {
   fetchSpot, fetchSpotHistory, findLiveRound, fixedRound, phaseAt, refreshFixedRound, roundOrders, roundPositions,
@@ -19,16 +19,14 @@ import { useSelectionHistory } from './catalog/selectionHistory';
 import { CycleChart } from './components/CycleChart';
 import { MultiLineChart } from './components/MultiLineChart';
 import { OrderbookView } from './components/OrderbookView';
-import { OrderComposerSheet } from './components/OrderComposerSheet';
+import { AccessDraftSheet } from './AccessDraftSheet';
 import { inspectMarket, inspectRound, type RoundLink } from './inspection';
-import { buildExecutableBuyQuote } from './orderbookQuote';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
 import { ownedPositionHref } from './position/positionLink';
 import { useRoundClock, useRoundRead } from './useFixedRound';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 
 type Target = RoundLink | PolymarketInspectionTarget;
-const preview = { blocking: true, title: 'Preview only', message: 'You can review this pick. No order will be placed.' };
 const price = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
 const percent = (value: number) => Number((value * 100).toFixed(2));
 const utc = (t: number) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
@@ -103,7 +101,6 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
   const [asset, setAsset] = useState(selected);
   const [rules, setRules] = useState(false);
   const [historyAttempt, retryHistory] = useState(0);
-  const [amount, setAmount] = useState('0');
   const [bookAttempt, refreshBook] = useState(0);
   const [draft, setDraft] = useState<{ id: string; session: number; target: number | null; price: number }>();
   const trigger = useRef<View>(null);
@@ -139,7 +136,6 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
   const ticks = current && current.t > (points.at(-1)?.t ?? 0) ? [...points, current] : points;
   const approved = draft && draft.session === session && draft.target === round.target && draft.id === asset &&
     quote.price != null && quote.book;
-  const execution = approved && buildExecutableBuyQuote(approved, Number(amount));
   const close = () => {
     setDraft(undefined);
     requestAnimationFrame(() => {
@@ -264,19 +260,21 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
       onPress={() => {
         const price = quoteFor(asset, Math.max(now, Date.now())).price;
         if (!evidence.allow(Date.now()) || price == null) return;
-        setAmount('0');
         setDraft({ id: asset, session, target: round.target, price });
       }}>
       <Text style={[s.label, quote.price != null && s.dark]}>
         {quote.price == null ? 'Entry paused' : 'Buy ' + side + '   ' + percent(quote.price) + '¢'}
       </Text>
     </Pressable>}
-    {!!execution && <OrderComposerSheet visible side={side === 'Up' ? 'yes' : 'no'} pickLabel={side}
-      rules={<TicketRules rules={round.evidence} />}
-      selectedDepth={{ assetId: asset, conditionId: link.conditionId, expectedPrice: draft?.price, book: quote.book }}
-      question={round.question} currentPrice={quote.price} amount={amount} onAmountChange={setAmount}
-      executableAvgPrice={execution.executable ? execution.averagePrice : null} minimumOrderSize={quote.book?.minOrderSize}
-      availableCash={null} guardrail={preview} onClose={close} onConfirm={() => {}} />}
+    {!!approved && draft && round.version && <AccessDraftSheet close={close} request={{
+      inspection: { book: approved }, rules: round.evidence, question: round.question, cutoff: end,
+      side: side === 'Up' ? 'yes' : 'no', label: side, price: draft.price,
+      target: {
+        rootEventId: round.row.id, eventId: round.row.id, marketId: round.marketId, version: round.version,
+        conditionId: link.conditionId, assetId: asset, roundSlug: link.roundSlug,
+        side: (asset === link.upId) === round.upFirst ? 'yes' : 'no',
+      },
+    }} />}
   </>;
 }
 

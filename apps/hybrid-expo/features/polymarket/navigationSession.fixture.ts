@@ -29,6 +29,8 @@ export function navigationFixture() {
   };
   const modules: Record<string, unknown> = {
     react: React,
+    '@/components/ui/AmountInput': { AmountInput: 'AmountInput' },
+    './usePolymarketUserStream': { usePolymarketUserStream() {} },
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
     './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
     './MarketRules': {

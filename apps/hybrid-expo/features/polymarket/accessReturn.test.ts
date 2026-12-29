@@ -80,12 +80,19 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
   };
   const { readDraft, resolveDraftSelection, readVenueAccess } = navigationFixture().load('accessReads.ts', {
     '@polymarket/client/actions': {
-      fetchMarketInfo: async () => { feeReads++; return { tokens: [{ assetId: '102' }], feeInfo: { rate: 0 } }; },
+      fetchMarketInfo: async () => { feeReads++; return { tokens: [{ assetId: '102' }], tickSize: .01,
+        feeInfo: { rate: .05, exponent: 1 } }; },
+      fetchBuilderFeeRates: async (_: unknown, params: { builderCode: string }) => {
+        assert.equal(params.builderCode, 'test-builder');
+        return { taker: .002 };
+      },
     },
     '@/lib/api': { fetchWithTimeout: async () => Response.json({ blocked, country: 'US' }) },
     './accountOverview': { projectAccountOverview: () => ({ spendableCash: 2 }) },
     './catalog/client': { client: sdk }, './catalog/model': model, './catalog/rounds': rounds,
-    './catalog/marketRules': marketRules,
+    './catalog/marketRules': { ...marketRules, readResolution: async () => null },
+    './polymarket.signing': { POLYMARKET_BUILDER_CODE: 'test-builder' },
+    './position/buyExposure': { readBuyExposure: async () => null },
     './polymarket.navigation': navigation,
     './polymarket.api': {
       fetchPortfolio: async () => ({}), fetchOpenOrders: async () => [], fetchClobBalance: async () => ({ balance: 3 }),
@@ -107,6 +114,18 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
   assert.equal(result.rules.ids[1], '102');
   assert.equal(result.cutoff, Date.parse('2100-01-01T00:00:00Z'));
   assert.equal(feeReads, 1);
+  assert.equal(result.fees.builder, .002);
+  assert.equal(result.fees.rate, .05);
+  const live = createPublicClient({ fetch: async () => Response.json({
+    id: '11', title: 'Liverpool v Everton', slug: 'match', active: true, closed: false, live: true,
+    startTime: '2001-01-01T00:00:00Z', endDate: '2001-01-01T00:00:00Z',
+    markets: [{ id: '17', active: true, closed: false, acceptingOrders: true,
+      version: 'v2', conditionId: target.conditionId, outcomes: '["Yes","No"]',
+      positionIds: '["101","102"]', sportsMarketType: 'moneyline', endDate: '2001-01-01T00:00:00Z' }],
+  }) });
+  const fixture = await resolveDraftSelection(target, live);
+  assert.equal(fixture.cutoff, null);
+  assert.equal(fixture.accepting, true);
   assert.equal(await resolveDraftSelection({ ...target, side: 'yes' }), null);
   assert.equal(await resolveDraftSelection({ ...target, version: 'v1' }), null);
   assert.equal(await resolveDraftSelection({ ...target, assetId: '802' }), null);

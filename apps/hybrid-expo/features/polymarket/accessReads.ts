@@ -1,12 +1,14 @@
 import type { SecureClient } from '@polymarket/client';
-import { fetchMarketInfo } from '@polymarket/client/actions';
+import { fetchBuilderFeeRates, fetchMarketInfo } from '@polymarket/client/actions';
 import { fetchWithTimeout } from '@/lib/api';
 import { projectAccountOverview } from './accountOverview';
 import type { AccessEvidence } from './accessReturn';
 import { client } from './catalog/client';
-import { contractRules } from './catalog/marketRules';
-import { assetId, kickoff, open } from './catalog/model';
-import { isCurrentRound } from './catalog/rounds';
+import { contractRules, readResolution, resolutionAllowsEntry } from './catalog/marketRules';
+import { assetId } from './catalog/model';
+import { isCurrentRound, isFastRound } from './catalog/rounds';
+import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
+import { readBuyExposure } from './position/buyExposure';
 import { fetchClobBalance, fetchOpenOrders, fetchPortfolio } from './polymarket.api';
 import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
 
@@ -33,13 +35,13 @@ export async function resolveDraftSelection(request: RequestedSelection, sdk = c
     || target.marketId !== request.marketId || target.version !== request.version || target.side !== request.side))) return null;
   const parent = event.parentEventId ? await sdk.fetchEvent({ id: event.parentEventId }) : event;
   if (parent.id !== target.rootEventId || parent.parentEventId) return null;
-  const deadlines = [m.state.endDate, event.schedule.endDate, parent.schedule.endDate].map(kickoff).filter(Number.isFinite);
-  const cutoff = deadlines.length ? Math.min(...deadlines) : null;
-  if (request.roundSlug && (request.roundSlug !== event.slug || !isCurrentRound(event) || !cutoff)) return null;
-  const accepting = [event, parent].every(e => e.state.active && e.state.closed === false && !e.state.archived && !e.state.ended)
-    && open(m) && !m.state.closedTime && !m.resolution.umaResolutionStatus && m.resolution.resolutionStatus !== 'resolved'
-    && (cutoff == null || cutoff > Date.now());
-  return { target, cutoff, accepting, rules: contractRules(m, event, parent) };
+  const rules = contractRules(m, event, parent);
+  const { cutoff } = rules;
+  if ((event.version && event.version !== m.version) || (parent.version && parent.version !== m.version) ||
+      (!!request.roundSlug !== isFastRound(event)) || (request.roundSlug &&
+        (request.roundSlug !== event.slug || !isCurrentRound(event) || !cutoff || !rules.target))) return null;
+  const accepting = resolutionAllowsEntry(rules, null, Date.now()) && !m.resolution.umaResolutionStatus;
+  return { target, cutoff, accepting, rules, event, title: parent.title || event.title || rules.question };
 }
 
 export async function readVenueAccess(secure: SecureClient | null, wallet: string | null): Promise<AccessEvidence> {
@@ -74,10 +76,19 @@ export async function readDraft(
 ) {
   const selection = await resolveDraftSelection(request);
   if (!selection?.accepting) return null;
-  const [access, market] = await Promise.all([
+  const { event, ...selected } = selection;
+  const [access, market, builder, resolution] = await Promise.all([
     readVenueAccess(secure, wallet),
     fetchMarketInfo(client, { conditionId: selection.target.conditionId }),
+    fetchBuilderFeeRates(client, { builderCode: POLYMARKET_BUILDER_CODE }).catch(() => null),
+    readResolution(selection.rules, new AbortController().signal),
   ]);
-  if (!market.tokens.some(t => t.assetId === selection.target.assetId) || !market.feeInfo) return null;
-  return { ...selection, access, feeInfo: market.feeInfo };
+  if (!resolutionAllowsEntry(selected.rules, resolution, Date.now()) ||
+      market.tokens.filter(t => t.assetId === selected.target.assetId).length !== 1) return null;
+  const fees = market.feeInfo && builder?.taker != null ? {
+    ...market.feeInfo, builder: builder.taker, builderCode: POLYMARKET_BUILDER_CODE, tickSize: market.tickSize,
+  } : null;
+  const exposure = secure && wallet && access.venue === 'open' && access.approved
+    ? await readBuyExposure(secure, wallet, event, selected.target).catch(() => null) : null;
+  return { ...selected, access, fees, exposure };
 }

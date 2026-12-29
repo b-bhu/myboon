@@ -64,7 +64,7 @@ export function ordinaryTrade(row: Activity) {
 
 type Fill = NonNullable<ReturnType<typeof ordinaryTrade>>;
 
-function slate(event: Match, line: Market) {
+export function slate(event: Match, line: Market) {
   const all = event.markets;
   // A winner slate must include every real candidate and both sides of each
   // contract. A shared event, title or cutoff alone never implies exclusivity.
@@ -81,7 +81,7 @@ function slate(event: Match, line: Market) {
  */
 export function exposure(
   selected: Selection, owner: string, positions: Position[], closed: Position[], activity: Activity[],
-  complete: boolean,
+  complete: boolean, prospective = false,
 ) {
   if (!complete) return null;
   const markets = slate(selected.event, selected.line);
@@ -135,7 +135,7 @@ export function exposure(
   }
 
   const active = positions.filter(inScope);
-  if (!held.has(selected.link.assetId) || !active.some(p => p.assetId === selected.link.assetId)
+  if ((!prospective && (!held.has(selected.link.assetId) || !active.some(p => p.assetId === selected.link.assetId)))
     || active.some(p => !held.has(p.assetId))) return null;
   let basis = 0;
   let realized = 0;
@@ -172,7 +172,9 @@ export function exposure(
       const wins = markets.length === 1 ? id === winner : (market.id === winner) === yes;
       if (wins) payout += balance.shares;
     }
-    return { label, payout, net: payout - basis + realized };
+    const wins = markets.length === 1 ? winner === selected.link.assetId :
+      (selected.line.id === winner) === /^yes$/i.test(selected.label);
+    return { label, payout, net: payout - basis + realized, ...(prospective ? { wins } : {}) };
   });
   return { grouped: markets.length > 1, costs, sales, fees, basis, realized, scenarios };
 }

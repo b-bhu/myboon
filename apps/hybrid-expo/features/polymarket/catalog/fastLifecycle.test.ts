@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { inertDraft } from '../marketBuy.fixture';
 import test, { type TestContext } from 'node:test';
 import { createPublicClient, type SecureClient } from '@polymarket/client';
 import React from 'react';
@@ -243,7 +244,7 @@ async function mount(t: TestContext, now: number, restricted = false) {
     }) },
     './components/CycleChart': { CycleChart: 'Underlying' },
     './components/MultiLineChart': { MultiLineChart: 'OddsChart' },
-    './components/OrderComposerSheet': { OrderComposerSheet: 'Sheet' },
+    './AccessDraftSheet': inertDraft(f, 'Sheet', clock),
     './components/OrderbookView': { OrderbookView: 'Book' },
   }, clock);
   const { PolymarketInspectionScreen } = f.load('PolymarketInspectionScreen.tsx', {
@@ -294,6 +295,8 @@ test('a deliberate exact price tap alone opens an inert sheet and no setup, sign
   const sheet = h.sheets()[0];
   assert.equal(sheet.props.pickLabel, 'Down');
   assert.equal(sheet.props.guardrail.blocking, true);
+  assert.equal(sheet.props.access.onPress, undefined);
+  assert.equal(sheet.props.selectedDepth.assetId, '301');
   await act(async () => { sheet.props.onAmountChange('2'); sheet.props.onConfirm(); });
   assert.equal(h.sheets()[0].props.amount, '2');
   await act(async () => sheet.props.onClose());
