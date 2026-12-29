@@ -5,12 +5,13 @@ import type { DiscoverySelection } from '@myboon/shared/stories';
 import { fixture, fixtureJev, observations } from './fixtures/selection-v1.js';
 import { compareIds } from './grouping.js';
 import { selectDiscoveryCandidates } from './selection.js';
+import { utc, type DiscoveryRow } from './snapshot.js';
 
 // The synthetic snapshot is entirely public, inside seven days, and pre-review.
 // Reproduce story_recent_discovery's three-report threshold, order and page limit.
-function recency() {
-  const latest = [...fixture.rows].sort((a, b) =>
-    compareIds(b.occurred_at!, a.occurred_at!) || compareIds(b.id, a.id));
+export function recency(rows: readonly DiscoveryRow[] = fixture.rows) {
+  const latest = rows.map(row => ({ ...row, occurred_at: utc(row.occurred_at)! })).sort((a, b) =>
+    compareIds(b.occurred_at, a.occurred_at) || compareIds(b.id, a.id));
   return latest.filter((item, index) =>
     latest.findIndex(other => other.main_entity_id === item.main_entity_id) === index &&
     latest.filter(other => other.main_entity_id === item.main_entity_id).length >= 3)

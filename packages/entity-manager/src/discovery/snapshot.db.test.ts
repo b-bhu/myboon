@@ -41,8 +41,12 @@ it.skipIf(!url)('matches public Stories with service_role across pages, concurre
         from atlas.entities e cross join generate_series(1,501) n;
       insert into atlas.entities(slug,name,type,status) values
         ('Bad!','Bad slug','topic','active'),('blank',' ','topic','active'),('closed','Closed','topic','retired');
-      insert into atlas.entity_items(main_entity_id,item_key,title,occurred_at,story_automated)
-        select id, slug, 'Announcement', now()-interval '1 hour', true from atlas.entities;
+      insert into atlas.signals (signal_id, schema_version, source, source_id, type, text, link)
+        select id, 1, 'tokens_xyz', id, 'news', 'Report', 'https://example.org/'||id
+        from (values ('origin'), ('additional'), ('future')) v(id);
+      insert into atlas.entity_items(main_entity_id,item_key,title,occurred_at,story_automated,signal_id)
+        select id, slug, 'Announcement', now()-interval '1 hour', true,
+          case when slug='river' then 'origin' end from atlas.entities;
       insert into atlas.entity_items(main_entity_id,item_key,title,occurred_at,created_at,story_automated,story_override,story_legacy)
         select e.id, label, title, now()+age, now()+ingestion, auto, manual, legacy
         from atlas.entities e cross join (values
@@ -56,6 +60,9 @@ it.skipIf(!url)('matches public Stories with service_role across pages, concurre
         ) v(label,title,age,ingestion,auto,manual,legacy) where e.slug='river';
       insert into atlas.entity_items(main_entity_id,item_key,title,occurred_at,story_automated,status,merged_into_id)
         select main_entity_id,'merged','Merged',occurred_at,true,'merged',id from atlas.entity_items where item_key='river';
+      insert into atlas.item_signals (item_id, signal_id, created_at)
+        select i.id, s.signal_id, now() + case when s.signal_id='future' then interval '1 day' else interval '0' end
+        from atlas.entity_items i cross join atlas.signals s where i.item_key='river';
     `);
 
     const publicIds = async () => (await service.query(`
@@ -93,6 +100,7 @@ it.skipIf(!url)('matches public Stories with service_role across pages, concurre
     const result = await selected(frozen);
     expect(frozen.reviewed).toBe(false);
     expect(result.evidence.map(item => item.itemId)).toEqual(before);
+    expect(result.evidence.find(item => item.signalId === 'origin')?.originSignalIds).toEqual(['additional', 'origin']);
     expect(result.groups).toHaveLength(3);
     expect(result.evidence.some(item => item.headline === 'New revision')).toBe(false);
     const after = await readDiscoverySnapshot(service);

@@ -69,6 +69,8 @@ export interface DiscoveryEvidence {
   entitySlug: string
   storyRevision: string
   signalId: string | null
+  /** Additional origin links on this specific item, when provided by the snapshot. */
+  originSignalIds?: string[]
   headline: string
   summary: string | null
   occurredAt: string
@@ -109,6 +111,7 @@ export interface DiscoveryDiagnostics {
   renewals: {
     itemId: string
     decision: 'independent' | 'renewed' | 'recap' | 'uncertain' | 'unavailable' | 'malformed'
+    newFact?: DiscoveryCandidate['newFact']
   }[]
   exclusions: {
     itemId: string | null
@@ -126,4 +129,53 @@ export interface DiscoverySelection {
   /** Public seven-day evidence, keyed by itemId. Only the group members compete. */
   evidence: DiscoveryEvidence[]
   diagnostics: DiscoveryDiagnostics
+}
+
+/** Internal edition candidate. The development and reason cite this exact revision. */
+export interface DiscoveryRankedItem {
+  rank: number
+  score: number
+  groupId: string
+  mainEntityId: string
+  itemId: string
+  storyRevision: string
+  headline: string
+  reason: string
+  occurredAt: string
+  signalIds: string[]
+  sourceCount: number
+}
+
+export interface DiscoveryRanking {
+  version: 1
+  cutoff: string
+  status: 'ok' | 'failed'
+  /** Only a complete result from an approved production policy can replace an edition. */
+  publishable: boolean
+  ordered: DiscoveryRankedItem[]
+  firstPage: DiscoveryRankedItem[]
+  coverage: {
+    members: number
+    groups: number
+    comparedMembers: number
+    connected: boolean
+    plannedPairs: number
+    completePairs: number
+  }
+  diagnostics: {
+    model: string
+    mode: 'reference' | 'bounded'
+    promptVersion: string
+    policyVersion: string
+    maxCalls: number
+    calls: number
+    missingVotes: number
+    failedVotes: number
+    invalidVotes: number
+    orderDisagreements: number
+    elapsedMs: number
+    costUnavailable: string
+    issues: ('invalid_input' | 'degraded_selection' | 'budget_exhausted' | 'incomplete_schedule'
+      | 'uncovered_member' | 'disconnected' | 'reference_only' | 'unverified_policy')[]
+  }
 }

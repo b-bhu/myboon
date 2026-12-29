@@ -5,6 +5,8 @@ export type {
   DiscoveryGroup,
   DiscoveryObservation,
   DiscoveryPair,
+  DiscoveryRankedItem,
+  DiscoveryRanking,
   DiscoverySelection,
   DiscoveryVote,
   HyperliquidCandlesResponse,
