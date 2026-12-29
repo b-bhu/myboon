@@ -83,6 +83,13 @@ export function countriesFor(event: Match) {
     const country = tags.get(tag);
     if (country) members.add(country);
   }
+  const raw = event.display.countryName?.trim();
+  if (raw) {
+    const name = raw.toLowerCase();
+    const country = codes.get(raw.toUpperCase()) ??
+      [...codes.values()].find(c => c.name.toLowerCase() === name);
+    if (country) members.add(country);
+  }
   return [...members];
 }
 

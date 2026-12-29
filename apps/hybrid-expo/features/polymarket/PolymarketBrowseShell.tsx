@@ -10,6 +10,8 @@ import { AppTopBarLogo } from '@/components/AppTopBar';
 import { semantic, tokens } from '@/theme';
 import { destinations, nearestAnchor, type Destination, type useNavigationSession } from './navigationSession';
 
+import type { Category } from './catalog/moreDirectory';
+
 type Navigation = ReturnType<typeof useNavigationSession>;
 
 export function useBrowseBack(
@@ -17,16 +19,16 @@ export function useBrowseBack(
 ) {
   const router = useRouter();
   const returnTarget = useRef<RefObject<View | null> | null>(null);
-  const tabs = useRef(new Map<Destination, View>());
+  const tabs = useRef(new Map<string, View>());
   const leaguesRef = useRef<View>(null);
   const leagueCards = useRef(new Map<string, View>());
   const leagueInvoker = useRef<string | null>(null);
   const pendingFocus = useRef<{ tab: Destination; returnToLeagues: boolean } | null>(null);
-  const { back, state: { league }, destination, leagueOrigin } = session;
+  const { back, state: { league, category }, destination, leagueOrigin } = session;
   const onBack = useCallback(() => {
     if (dismissSheet()) return true;
     pendingFocus.current = {
-      tab: league ? leagueOrigin ?? destination : 'Discover',
+      tab: category ? 'More' : league ? leagueOrigin ?? destination : 'Discover',
       returnToLeagues: Boolean(league),
     };
     if (back()) return true;
@@ -37,7 +39,7 @@ export function useBrowseBack(
       router.replace('/');
     }
     return true;
-  }, [back, destination, dismissSheet, league, leagueOrigin, router]);
+  }, [back, category, destination, dismissSheet, league, leagueOrigin, router]);
 
   // A league drill-down remounts the list. Resolve the invoking card from the
   // restored page after commit, never from the old native view.
@@ -51,7 +53,7 @@ export function useBrowseBack(
       : null;
     const tag = findNodeHandle(target ?? tabs.current.get(destination) ?? null);
     if (tag) requestAnimationFrame(() => AccessibilityInfo.setAccessibilityFocus(tag));
-  }, [destination, league]);
+  }, [destination, league, category]);
 
   // Rebind the handler without treating a sheet change as the screen gaining focus.
   useFocusEffect(useCallback(() => {
@@ -76,25 +78,28 @@ export function useBrowseBack(
 }
 
 export function BrowseHeader({
-  session, onBack, tabs, connected, onSearch, searchRef, title,
+  session, onBack, tabs, connected, onSearch, searchRef, title, pins = [],
 }: {
   session: Navigation;
   onBack: () => void;
-  tabs: RefObject<Map<Destination, View>>;
+  tabs: RefObject<Map<string, View>>;
   connected: boolean;
   onSearch: () => void;
   searchRef: RefObject<View | null>;
   title?: string;
+  pins?: { id: Category; label: string }[];
 }) {
   const router = useRouter();
   const { width, fontScale } = useWindowDimensions();
   const { destination, select } = session;
+  const category = session.state.category;
+  const selected = destination === 'More' && pins.some(pin => pin.id === category) ? category! : destination;
   const rail = useRef<ScrollView>(null);
-  const positions = useRef(new Map<Destination, number>());
+  const positions = useRef(new Map<string, number>());
   const reveal = useCallback(() => {
-    const x = positions.current.get(destination);
+    const x = positions.current.get(selected);
     if (x != null) rail.current?.scrollTo({ x: Math.max(0, x - width / 3), animated: false });
-  }, [destination, width]);
+  }, [selected, width]);
   useEffect(reveal, [reveal]);
   return (
     <>
@@ -138,8 +143,11 @@ export function BrowseHeader({
         accessibilityRole="tablist"
         accessibilityLabel="Destinations"
       >
-        {destinations.map(name => {
-          const active = destination === name;
+        {destinations.flatMap(name => {
+          const tab = { id: name, label: name, press: () => name === 'More' && (destination === 'More' || pins.some(pin => pin.id === session.moreCategory)) ? session.openCategory() : select(name) };
+          return name === 'Discover' ? [tab, ...pins.map(pin => ({ ...pin, press: () => session.openCategory(pin.id) }))] : [tab];
+        }).map(({ id: name, label, press }) => {
+          const active = selected === name;
           return (
             <Pressable
               key={name}
@@ -149,12 +157,12 @@ export function BrowseHeader({
                 if (active) reveal();
               }}
               accessibilityRole="tab"
-              accessibilityLabel={name}
+              accessibilityLabel={label}
               accessibilityState={{ selected: active }}
-              onPress={() => select(name)}
+              onPress={press}
               style={[styles.tab, active && styles.active]}
             >
-              <Text style={[styles.label, active && styles.selected]}>{name}</Text>
+              <Text style={[styles.label, active && styles.selected]}>{label}</Text>
             </Pressable>
           );
         })}
@@ -171,7 +179,7 @@ export function BrowseRows({ rows, session, bottom, onRefresh, refreshing }: {
   rows: BrowseRow[];
   session: Navigation;
   bottom: number;
-  onRefresh: () => void;
+  onRefresh?: () => void;
   refreshing: boolean;
 }) {
   const { state, update } = session;
@@ -193,7 +201,7 @@ export function BrowseRows({ rows, session, bottom, onRefresh, refreshing }: {
       ref={scroll}
       contentContainerStyle={{ paddingBottom: bottom + 16 }}
       showsVerticalScrollIndicator={false}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={tokens.colors.accent} />}
+      refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={tokens.colors.accent} /> : undefined}
       scrollEventThrottle={120}
       onScroll={event => remember(event.nativeEvent.contentOffset.y)}
     >

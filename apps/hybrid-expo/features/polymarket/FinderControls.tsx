@@ -141,7 +141,7 @@ export function FinderControls({ criteria, apply, walletKey, guest, setGuest, pa
           : 'Dates use event time when available, then trading deadlines. All times in UTC.'}</Text>
         <Text style={s.header}>Category</Text>
         <View style={s.row}>{searchScopes.map(scope =>
-          <Action key={scope} title={scope} active={draft.scope === scope} press={() => setDraft({ ...draft, scope })} />)}</View>
+          <Action key={scope} title={scope} active={draft.scope === scope} press={() => setDraft({ ...draft, scope, topic: scope === draft.scope ? draft.topic : undefined })} />)}</View>
         {calendar && <>
           <Text style={s.header}>Schedule by</Text>
           {draft.finder.window === 'releases' ? <Text style={s.secondary}>Release time</Text>

@@ -4,6 +4,7 @@ import { fetchWithTimeout } from '@/lib/api';
 import { projectAccountOverview } from './accountOverview';
 import type { AccessEvidence } from './accessReturn';
 import { client } from './catalog/client';
+import { contractRules } from './catalog/marketRules';
 import { assetId, kickoff, open } from './catalog/model';
 import { isCurrentRound } from './catalog/rounds';
 import { fetchClobBalance, fetchOpenOrders, fetchPortfolio } from './polymarket.api';
@@ -38,7 +39,7 @@ export async function resolveDraftSelection(request: RequestedSelection, sdk = c
   const accepting = [event, parent].every(e => e.state.active && e.state.closed === false && !e.state.archived && !e.state.ended)
     && open(m) && !m.state.closedTime && !m.resolution.umaResolutionStatus && m.resolution.resolutionStatus !== 'resolved'
     && (cutoff == null || cutoff > Date.now());
-  return { target, cutoff, accepting };
+  return { target, cutoff, accepting, rules: contractRules(m, event, parent) };
 }
 
 export async function readVenueAccess(secure: SecureClient | null, wallet: string | null): Promise<AccessEvidence> {
