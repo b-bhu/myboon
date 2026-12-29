@@ -413,6 +413,11 @@ function HomeContent() {
           prefillMint={prefillMint}
           onPrefillHandled={() => router.setParams({ prefillMint: undefined })}
           openApp={openApp}
+          onReturnToMarket={() => {
+            if (!router.canGoBack()) return false;
+            router.back();
+            return true;
+          }}
           onOpenAppHandled={() => router.setParams({ openApp: undefined })}
           onConnect={() => {
             Keyboard.dismiss();

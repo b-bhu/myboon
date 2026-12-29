@@ -98,6 +98,8 @@ function phoenixTabs(positions: WalletPerpPositionDetail[] | null): Record<Portf
 export const AppView = memo(function AppView({
   app,
   polymarketTab,
+  onPolymarketTab,
+  fromMarket,
   solana,
   evm,
   onBack,
@@ -124,7 +126,9 @@ export const AppView = memo(function AppView({
 }: {
   /** The selected app id; titles resolve from it so callers stay generic. */
   app: string;
-  polymarketTab?: 'orders';
+  polymarketTab?: PortfolioTabKey;
+  onPolymarketTab?: (tab: PortfolioTabKey) => void;
+  fromMarket?: boolean;
   /** Wallet addresses for the app's summary call (#852). */
   solana: string | null;
   evm: string | null;
@@ -251,7 +255,7 @@ export const AppView = memo(function AppView({
         <Pressable
           onPress={onBack}
           accessibilityRole="button"
-          accessibilityLabel="Back to Portfolio"
+          accessibilityLabel={fromMarket ? 'Back to markets' : 'Back to Portfolio'}
           hitSlop={8}
           style={styles.back}
         >
@@ -347,7 +351,7 @@ export const AppView = memo(function AppView({
         // #774: PolymarketAppView owns its ScrollView (top block, strip and
         // tabs scroll together), so it is not wrapped here. The shell's back
         // control and title above stay as they are.
-        <PolymarketAppView initialTab={polymarketTab} solana={solana} evm={evm} onOpenMove={onOpenMove} />
+        <PolymarketAppView initialTab={polymarketTab} onTabChange={onPolymarketTab} solana={solana} evm={evm} onOpenMove={onOpenMove} />
       ) : app === 'spot' && onSwapFromSpot ? (
         <View style={{ flex: 1 }}>
           <SpotTokenList

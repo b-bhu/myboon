@@ -23,6 +23,7 @@ export interface PolymarketPositionsTabProps {
   redeemingId: string | null;
   redeemError: { id: string; message: string } | null;
   actionsDisabled: boolean;
+  lockedShares?: ReadonlyMap<string, number>;
   polyClient: SecureClient | null;
   onCollect: (position: PortfolioPosition) => Promise<void>;
   onCashOut: (position: PortfolioPosition) => void;
@@ -41,6 +42,7 @@ export function buildPolymarketPositionsTab({
   redeemingId,
   redeemError,
   actionsDisabled,
+  lockedShares,
   polyClient,
   onCollect,
   onCashOut,
@@ -67,6 +69,7 @@ export function buildPolymarketPositionsTab({
   }));
 
   const positionRows = positions.map((position) => {
+    const locked = lockedShares?.get(position.asset) ?? 0;
     const quote = getPositionSellQuote(sellQuotes, position);
     const pnl = quote?.cashPnl ?? null;
     const currentValue = quote?.estimatedProceeds ?? null;
@@ -79,9 +82,9 @@ export function buildPolymarketPositionsTab({
       valueTone: (pnl !== null ? (pnl < 0 ? 'neg' : 'pos') : undefined) as 'pos' | 'neg' | undefined,
       subValue: pnl === null ? undefined : `${pnl >= 0 ? '+' : ''}${truncateUsd(pnl)}`,
       subValueTone: (pnl !== null ? (pnl < 0 ? 'neg' : 'pos') : undefined) as 'pos' | 'neg' | undefined,
-      actionLabel: quote?.loading ? 'Checking…' : 'Cash out',
+      actionLabel: locked ? `${locked} shares locked` : quote?.loading ? 'Checking…' : 'Cash out',
       actionAccessibilityLabel: ['Cash out', position.title, position.outcome].join(' '),
-      actionDisabled: actionsDisabled || !polyClient || !quote?.executable || !quote.bestBid || quote.loading || !!quote.error,
+      actionDisabled: actionsDisabled || !!locked || !polyClient || !quote?.executable || !quote.bestBid || quote.loading || !!quote.error,
       onActionPress: () => onCashOut(position),
       onPress: position.slug ? () => onOpenMarket(position.slug) : undefined,
     };
