@@ -45,6 +45,7 @@ import {
   type UpDownRound,
 } from '@/features/polymarket/polymarket.api';
 import { getPolymarketMarketHref, sportForMarketSlug } from '@/features/polymarket/polymarket.navigation';
+import { SportsHub } from './SportsHub';
 import { CryptoHub } from './CryptoHub';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 import type {
@@ -978,7 +979,7 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   if (preview) {
     const rows: BrowseRow[] = [];
     const leagueName = (sport: string) => LEAGUE_LABELS[sport] ?? sport.toUpperCase();
-    const leagueTitle = selectedLeague ? leagueName(selectedLeague) : undefined;
+    const leagueTitle = selectedLeague ? (/^(series|league)-/.test(selectedLeague) ? 'Sports' : leagueName(selectedLeague)) : undefined;
     const home = destination === 'Discover';
     const connected = status === 'live';
     const available = (item: Preview) => !item.outcomes.some(o => closed.includes(o.asset)) &&
@@ -1129,6 +1130,16 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
       ) });
     }
 
+    const browseList = (
+      <BrowseRows
+        key={`${destination}:${selectedLeague ?? ''}`}
+        rows={rows}
+        session={session}
+        bottom={insets.bottom}
+        onRefresh={refresh}
+        refreshing={refreshing}
+      />
+    );
     return (
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <View
@@ -1167,14 +1178,9 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
             />
           ) : destination === 'Crypto' ? (
             <CryptoHub session={session} bottom={insets.bottom} remember={remember} />
-          ) : <BrowseRows
-            key={`${destination}:${selectedLeague ?? ''}`}
-            rows={rows}
-            session={session}
-            bottom={insets.bottom}
-            onRefresh={refresh}
-            refreshing={refreshing}
-          />}
+          ) : destination === 'Sports' ? (
+            <SportsHub session={session} bottom={insets.bottom} remember={remember} fallback={browseList} />
+          ) : browseList}
         </View>
         <SearchSheet
           visible={searchOpen}

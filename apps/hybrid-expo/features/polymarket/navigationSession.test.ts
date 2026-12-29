@@ -93,6 +93,7 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
       fetchUpDownRounds: async () => ({ btc: { hourly: options?.fetchRound ? await options.fetchRound() : hourly ?? null } }),
       fetchUpDownHistory: async () => null,
     },
+    './SportsHub': { SportsHub: ({ fallback }: { fallback: React.ReactNode }) => fallback },
     './CryptoHub': { CryptoHub: 'CryptoHub' },
     './usePolymarketMarketStream': { usePolymarketMarketStream: () => ({ prices: {}, closed: [], status: options?.status ?? 'live' }) },
     '@/hooks/useFocusedAppStateInterval': polling,
