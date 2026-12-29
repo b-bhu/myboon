@@ -240,9 +240,9 @@ test('a disappearing sell order does not free shares against stale holdings', as
   h.data.readPositions = () => new Promise(resolve => { finish = resolve; });
   h.data.orders = [];
   await h.refresh(7000);
-  const cashOut = () => h.tree.root.findAllByType('Pressable' as never)
-    .find(node => /Cash out Liverpool/.test(node.props.accessibilityLabel))!.props;
-  assert.equal(cashOut().disabled, true);
+  const actions = h.tree.root.findAllByType('Pressable' as never);
+  assert.ok(!actions.some(node => /Cash out Liverpool/.test(node.props.accessibilityLabel)));
+  assert.equal(actions.find(node => /Manage Liverpool/.test(node.props.accessibilityLabel))!.props.disabled, true);
   await act(async () => finish({ ...portfolio, positions: [winner], openOutcomes: [] }));
   assert.doesNotMatch(h.text(), /Liverpool/);
   assert.deepEqual(h.operations, []);

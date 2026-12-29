@@ -28,6 +28,7 @@ export interface PolymarketPositionsTabProps {
   onCollect: (position: PortfolioPosition) => Promise<void>;
   onCashOut: (position: PortfolioPosition) => void;
   onOpenMarket: (slug: string) => void;
+  onOpenPosition?: (position: PortfolioPosition) => void;
 }
 
 export interface PolymarketPositionsTabRows {
@@ -47,6 +48,7 @@ export function buildPolymarketPositionsTab({
   onCollect,
   onCashOut,
   onOpenMarket,
+  onOpenPosition,
 }: PolymarketPositionsTabProps): PolymarketPositionsTabRows {
   const redeemableRows = redeemablePositions.map((position) => ({
     key: `ready:${positionKey(position)}`,
@@ -65,11 +67,25 @@ export function buildPolymarketPositionsTab({
       truncateUsd(position.currentValue), position.title, position.outcome].join(' '),
     actionDisabled: actionsDisabled || !!redeemingId || !polyClient || !(position.currentValue >= 0.01),
     onActionPress: () => void onCollect(position),
-    onPress: undefined,
+    onPress: onOpenPosition ? () => onOpenPosition(position) : undefined,
   }));
 
   const positionRows = positions.map((position) => {
     const locked = lockedShares?.get(position.asset) ?? 0;
+    if (onOpenPosition) return {
+      key: positionKey(position),
+      title: formatPolymarketTitle({ title: position.title, slug: position.slug || position.eventSlug }),
+      titleAccent: position.outcome,
+      subtitle: position.size + ' shares  Entry ' + truncateUsd(position.avgPrice) +
+        (locked ? '  ' + locked + ' shares locked' : ''),
+      value: truncateUsd(position.currentValue),
+      subValue: 'Marked value',
+      actionLabel: 'Manage',
+      actionAccessibilityLabel: ['Manage', position.title, position.outcome].join(' '),
+      actionDisabled: actionsDisabled,
+      onPress: () => onOpenPosition(position),
+      onActionPress: () => onOpenPosition(position),
+    };
     const quote = getPositionSellQuote(sellQuotes, position);
     const pnl = quote?.cashPnl ?? null;
     const currentValue = quote?.estimatedProceeds ?? null;

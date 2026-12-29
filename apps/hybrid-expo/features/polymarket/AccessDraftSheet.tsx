@@ -37,6 +37,7 @@ export function AccessDraftScope({ children }: { children: ReactNode }) {
     params.slug, params.rootEventId, params.eventId, params.marketId, params.assetId, params.side, params.roundSlug,
     params.previewEventId, params.fixtureSlug, params.questionId, params.questionSlug,
     params.conditionId, params.version, params.yesId, params.noId, params.upId, params.downId,
+    params.heldAsset, params.owner, params.outcomeIndex,
   ]);
   if (parent) return children;
   return <Scope key={key}>{children}</Scope>;

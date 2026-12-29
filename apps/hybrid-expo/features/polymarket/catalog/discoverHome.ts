@@ -45,6 +45,13 @@ export function fixtureStart(event: Match) {
 }
 
 // No betting price, elapsed time or estimated game length proves a game is in play.
+export function confirmedFinish(event: Match, now: number) {
+  const status = event.sports.gameStatus?.trim().toLowerCase() ?? '';
+  if (/postpon|cancel|abandon|suspend|delay/.test(status)) return false;
+  return !!event.state.ended || kickoff(event.schedule.finishedAt) <= now ||
+    ['final', 'finished', 'ended', 'ft'].includes(status);
+}
+
 export function verifiedSportsStatus(event: Match, now = Date.now()): FeedItemStatus {
   if (event.state.closed || event.state.ended || event.state.archived) return 'closed';
   if (!event.state.active) return 'n/a';

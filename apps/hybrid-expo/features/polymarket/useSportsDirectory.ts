@@ -98,7 +98,7 @@ export function useSportsDirectory(league?: string | null, sport?: string) {
   useFocusedAppStateInterval(() => {
     if (!live?.pending && !live?.failure) void load('Live now');
   }, 45_000);
-  useFocusedAppStateInterval(() => setNow(Date.now()), 10_000);
+  useFocusedAppStateInterval(() => setNow(Date.now()), 10_000, { runImmediately: true });
   const events = useMemo(() => {
     const rows = new Map<string, Match>();
     for (const name of ['Tournaments', 'Starting soon', 'Live now', 'Results'] as const) {

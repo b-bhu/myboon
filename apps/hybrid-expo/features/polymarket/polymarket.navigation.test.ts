@@ -264,6 +264,8 @@ test('changing account discards pending position loads and unavailable rows offe
     '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => wallet },
     '@/features/polymarket/usePolymarketUserStream': { usePolymarketUserStream() {} },
     './SellForm': { SellForm: 'SellForm' },
+    '../navigationSession': { isPolymarketPreviewEnabled: () => false },
+    './PositionOverview': { PositionOverview: 'PositionOverview' },
     './positionLink': { readLinkedPosition: () => new Promise(resolve => pending.push(resolve)) },
   });
   const show = () => React.createElement(PositionDetailScreen, { target });

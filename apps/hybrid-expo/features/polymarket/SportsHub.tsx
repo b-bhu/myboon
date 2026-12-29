@@ -4,7 +4,8 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 import { semantic, tokens } from '@/theme';
 import { BrowseRows, type BrowseRow } from './PolymarketBrowseShell';
 import { DiscoverCard } from './DiscoverCards';
-import { fixtureStart } from './catalog/discoverHome';
+import { CompetitionScreen } from './CompetitionScreen';
+import { confirmedFinish, fixtureStart } from './catalog/discoverHome';
 import { previewFor } from './catalog/feed';
 import type { Match } from './catalog/model';
 import { directorySports, eventSport, sectionEvents, sections, tournamentTarget } from './catalog/sportsDirectory';
@@ -41,12 +42,12 @@ function EventRow({ event, now, observed, remember, fresh }: {
       ? getPolymarketMarketHref(event.slug)
       : { pathname: '/markets/polymarket/inspect', params: { previewEventId: event.id, fixtureSlug: event.slug } });
   };
-  if (item?.type === 'match' && item.status !== 'n/a') return (
+  const finished = confirmedFinish(event, now);
+  if (!finished && item?.type === 'match' && item.status !== 'n/a') return (
     <DiscoverCard item={item} prices={{}} now={now} connected={fresh} league={name} onOpen={open} />
   );
   const start = fixtureStart(event);
   const time = Number.isFinite(start) ? new Date(start).toLocaleString() : 'Time unavailable';
-  const finished = event.state.ended || event.state.closed;
   const result = finished ? ['Finished', event.sports.score].filter(Boolean).join('  ') : 'Status unavailable';
   if (match) return (
     <Pressable ref={trigger} accessibilityRole="button" disabled={!event.slug} onPress={() => open(trigger)} style={s.row}>
@@ -92,7 +93,13 @@ export function SportsHub({ session, bottom, remember, fallback }: {
   const sport = league ? undefined : state.filters[0];
   const query = state.sportsQuery ?? '';
   const shown = state.leagueCount ?? 24;
-  const { events, pages, directory, competition, failed, retryDirectory, refresh, load, now } = useSportsDirectory(league, sport);
+  const hub = useSportsDirectory(league, sport);
+  const { events, pages, directory, competition, failed, retryDirectory, refresh, load, now } = hub;
+  if (competition) return (
+    <CompetitionScreen key={competition.key} competition={competition} hub={hub} session={session}
+      bottom={bottom} remember={remember}
+      card={(event, observed, fresh) => <EventRow {...{ event, now, observed, remember, fresh }} />} />
+  );
   const sports = directorySports(directory ?? [], events);
   const rows: BrowseRow[] = [];
   const row = (id: string, content: ReactNode) => rows.push({ id, content });
@@ -117,7 +124,7 @@ export function SportsHub({ session, bottom, remember, fallback }: {
   row('title', (
     <View style={s.heading}>
       <Text style={s.headingText} accessibilityRole="header">
-        {segment || competition?.name || (league ? 'Competition' : sport || 'All sports')}
+        {segment || (league ? 'Competition' : sport || 'All sports')}
       </Text>
       {!league ? <Action text={segment || sport ? 'All sports' : 'Browse leagues'}
         onPress={() => segment || sport ? choose() : view('Browse leagues')} />
@@ -161,7 +168,7 @@ export function SportsHub({ session, bottom, remember, fallback }: {
     if (browse && filtered.length > shown) row('reveal', <Action text="More leagues" onPress={() => update({ leagueCount: shown + 24 })} />);
   }
 
-  if (!more && !browse && (!league || competition)) {
+  if (!more && !browse && !league) {
     for (const name of [...sections, 'Schedule'] as const) {
       const source = name === 'Schedule' ? 'Starting soon' : name;
       if (segment && segment !== name) continue;
