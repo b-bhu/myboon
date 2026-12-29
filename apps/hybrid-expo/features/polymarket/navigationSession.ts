@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react';
 import type { WorldView } from './catalog/worldStories';
 
+import type { Category } from './catalog/moreDirectory';
+
 export function isPolymarketPreviewEnabled(): boolean {
   return process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW === '1';
 }
@@ -12,6 +14,8 @@ export interface BrowseState {
   league: string | null;
   sportsQuery?: string;
   leagueCount?: number;
+  category?: Category;
+  categoryPages?: number;
   politicsCalendar?: boolean;
   world?: WorldView;
   competitionKickoff?: number;
@@ -43,6 +47,8 @@ type Session = {
   destination: Destination;
   leagueReturn?: { origin: Destination; sports: BrowseState };
   pages: Partial<Record<Destination, BrowseState>>;
+  directory?: BrowseState;
+  categories?: Partial<Record<Category, BrowseState>>;
 };
 
 const initial: Session = { wallet: undefined, destination: 'Discover', pages: {} };
@@ -66,6 +72,15 @@ export function nearestAnchor(ids: readonly string[], id: string | null, previou
   return found >= 0 ? found : Math.max(0, Math.min(previous, ids.length - 1));
 }
 
+function withCategory(current: Session, category?: Category): Session {
+  const page = current.pages.More ?? empty;
+  const directory = page.category ? current.directory : page;
+  const categories = { ...current.categories };
+  if (page.category) categories[page.category] = page;
+  const target = category ? categories[category] ?? { ...empty, category } : directory ?? empty;
+  return { ...current, destination: 'More', directory, categories, pages: { ...current.pages, More: target } };
+}
+
 export function useNavigationSession(walletKey: string | null | undefined) {
   const snapshot = useCallback(
     () => walletKey !== undefined && session.wallet === walletKey ? session : initial,
@@ -76,6 +91,10 @@ export function useNavigationSession(walletKey: string | null | undefined) {
     if (walletKey !== undefined && walletKey !== session.wallet) {
       publish({ ...initial, wallet: walletKey });
     }
+  }, [walletKey]);
+
+  const openCategory = useCallback((category?: Category) => {
+    if (walletKey !== undefined && walletKey === session.wallet) publish(withCategory(session, category));
   }, [walletKey]);
 
   const select = useCallback((next: Destination) => {
@@ -112,6 +131,8 @@ export function useNavigationSession(walletKey: string | null | undefined) {
       update({ world: { ...world, trail: world?.trail?.slice(0, -1) }, ...story.origin }, 'World');
     } else if (session.destination === 'World' && world?.tab && world.tab !== 'Overview') {
       update({ world: { ...world, tab: 'Overview' }, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'World');
+    } else if (session.destination === 'More' && session.pages.More?.category) {
+      publish(withCategory(session));
     } else if (session.destination === 'Politics' && session.pages.Politics?.politicsCalendar) {
       update({ politicsCalendar: false, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Politics');
     } else if (session.destination === 'Sports' && current?.segment && !current.league) {
@@ -130,5 +151,5 @@ export function useNavigationSession(walletKey: string | null | undefined) {
     }
     return true;
   }, [walletKey, select, update]);
-  return { destination, state: pages[destination] ?? empty, select, update, back, enterLeague, leagueOrigin: leagueReturn?.origin ?? null };
+  return { destination, moreCategory: pages.More?.category, state: pages[destination] ?? empty, select, update, back, enterLeague, openCategory, leagueOrigin: leagueReturn?.origin ?? null };
 }

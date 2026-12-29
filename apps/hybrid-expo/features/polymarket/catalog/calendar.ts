@@ -121,7 +121,7 @@ export async function calendarPage(source: CalendarSource, criteria: CalendarCri
   // then tests its chosen milestone, rather than the finder's event clock.
   const filters = { ...finder, window: 'all' as const, sort: 'rank' as const };
   if (source === 'search') {
-    const result = await searchPage({ text, scope, shortcut: null, finder: filters }, cursor, signal, now);
+    const result = await searchPage({ text, scope, topic: criteria.topic, shortcut: null, finder: filters }, cursor, signal, now);
     if (result.groups.some(group => group.failed)) throw Error('Incomplete calendar search');
     return result;
   }
@@ -130,7 +130,7 @@ export async function calendarPage(source: CalendarSource, criteria: CalendarCri
   const from = Number.isFinite(start) ? new Date(historicalRange ? start : Math.max(start, anchor)) : undefined;
   const until = Number.isFinite(end) ? new Date(end - 1) : undefined;
   const closed = historicalRange ? 'any' : false;
-  const tag = scopeTag(scope);
+  const tag = scopeTag(scope, criteria.topic);
   const page = source === 'close' || source === 'archive'
     ? await deadlines(tag, from, until, cursor, signal, source === 'archive')
     : await listCatalogEvents({
@@ -140,7 +140,7 @@ export async function calendarPage(source: CalendarSource, criteria: CalendarCri
           startTimeMin: from, startTimeMax: until }),
     }, { signal }).firstPage();
   signal.throwIfAborted?.();
-  const groups = page.items.flatMap(event => calendarGroup(event, scope, now) ?? []);
+  const groups = page.items.flatMap(event => calendarGroup(event, scope, now, criteria.topic) ?? []);
   const included = 'included' in page ? page.included : undefined;
   if (included instanceof Set) {
     for (const group of groups) group.lines = group.lines.filter(line => included.has(line.id));
