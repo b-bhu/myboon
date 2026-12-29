@@ -1,8 +1,9 @@
-import { CancelledSigningError, TransactionFailedError, type SecureClient } from '@polymarket/client';
-import { fetchTransaction } from '@polymarket/client/actions';
-import { hasPermission, permission } from './tradePermissions';
+import { AssetType, CancelledSigningError, RequestRejectedError, TransactionFailedError, type SecureClient } from '@polymarket/client';
+import { fetchTransaction, updateBalanceAllowance } from '@polymarket/client/actions';
+import { hasPermission, permission, permissionContracts } from './tradePermissions';
 import type { DispatchContext, OperationAttempt, OperationOwner, OperationResult } from './operationGuard';
 import { orderMatches } from './orderReceipt';
+import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
 
 export function matchesOwner(client: SecureClient, owner: OperationOwner) {
   try {
@@ -41,16 +42,49 @@ export async function recoverOrder(
   return 'pending';
 }
 
-export async function recoverApproval(
-  client: SecureClient, owner: OperationOwner, row: OperationAttempt,
+function cacheRequest(grant: ReturnType<typeof permission>, target?: PolymarketInspectionTarget) {
+  if (target && (!parseInspectionTarget(target) ||
+      (target.version === 'v2') !== (grant.spender === permissionContracts.exchangeV3))) return null;
+  if (grant.standard === 'erc20') return { assetType: AssetType.COLLATERAL };
+  return target ? {
+    assetType: target.version === 'v2' ? AssetType.CONDITIONAL_V2 : AssetType.CONDITIONAL,
+    assetId: target.assetId,
+  } : null;
+}
+
+// The explicit approve actions do not refresh CLOB. Keep a cache failure
+// recoverable without ever replaying the already confirmed wallet grant.
+async function syncApproval(
+  client: SecureClient, request: Parameters<typeof updateBalanceAllowance>[1], valid: () => boolean,
 ): Promise<OperationResult> {
-  if (row.kind !== 'setup' || !matchesOwner(client, owner)) return 'pending';
-  const approved = await hasPermission(owner.wallet, row.subject);
-  if (!matchesOwner(client, owner)) return 'pending';
-  if (approved) return 'completed';
+  if (!valid()) return 'pending';
+  try {
+    await updateBalanceAllowance(client, request);
+  } catch (error) {
+    // Same optional endpoint handling as the SDK's trade recovery.
+    if (!(error instanceof RequestRejectedError && error.status === 404)) return 'pending';
+  }
+  return valid() ? 'completed' : 'pending';
+}
+
+export async function recoverApproval(
+  client: SecureClient, owner: OperationOwner, row: OperationAttempt, current: () => boolean, check = hasPermission,
+): Promise<OperationResult> {
+  const valid = () => current() && matchesOwner(client, owner);
+  if (row.kind !== 'setup' || row.state !== 'pending' || !valid()) return 'pending';
+  const grant = permission(row.subject);
+  const approved = await check(owner.wallet, row.subject);
+  if (!valid()) return 'pending';
+  if (approved) {
+    // Pre-migration share grants lack an asset. Preserve their original
+    // on-chain check without guessing a token from a different draft.
+    if (grant.standard === 'erc1155' && !row.target) return 'completed';
+    const request = cacheRequest(grant, row.target);
+    return request ? syncApproval(client, request, valid) : 'pending';
+  }
   if (row.transactionId) {
     const tx = await fetchTransaction(client, { transactionId: row.transactionId });
-    if (matchesOwner(client, owner) && tx.transactionId === row.transactionId &&
+    if (valid() && tx.transactionId === row.transactionId &&
         (!row.transactionHash || tx.transactionHash === row.transactionHash) &&
         (tx.state === 'STATE_FAILED' || tx.state === 'STATE_INVALID')) return 'failed';
   }
@@ -61,11 +95,12 @@ export async function recoverApproval(
 // grant list. Bind a single SDK approval to the reviewed token and spender.
 export async function approveTrading(
   client: SecureClient, owner: OperationOwner, subject: string, attempt: DispatchContext,
-  allowed: () => Promise<boolean>, check = hasPermission,
+  allowed: () => Promise<boolean>, target: PolymarketInspectionTarget, check = hasPermission,
 ): Promise<OperationResult> {
   const valid = () => attempt.current() && matchesOwner(client, owner);
   const grant = permission(subject);
-  if (!valid() || !(await allowed()) || !valid() || await check(owner.wallet, subject) || !valid()) return 'failed';
+  const request = target && cacheRequest(grant, target);
+  if (!request || !valid() || !(await allowed()) || !valid() || await check(owner.wallet, subject) || !valid()) return 'failed';
   await attempt.beforeDispatch();
   if (!valid()) return 'failed';
   try {
@@ -81,5 +116,6 @@ export async function approveTrading(
     if (CancelledSigningError.isError(error) || TransactionFailedError.isError(error)) return 'failed';
     throw error;
   }
-  return valid() && await check(owner.wallet, subject) && valid() ? 'completed' : 'pending';
+  if (!valid() || !(await check(owner.wallet, subject))) return 'pending';
+  return syncApproval(client, request, valid);
 }

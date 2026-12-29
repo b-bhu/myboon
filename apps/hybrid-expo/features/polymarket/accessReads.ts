@@ -9,7 +9,7 @@ import { assetId } from './catalog/model';
 import { isCurrentRound, isFastRound } from './catalog/rounds';
 import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
 import { readBuyExposure } from './position/buyExposure';
-import { missingPermissions, type PermissionScope } from './tradePermissions';
+import { missingBuyPermissions, type PermissionScope } from './tradePermissions';
 import { fetchClobBalance, fetchOpenOrders, fetchPortfolio } from './polymarket.api';
 import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
 
@@ -61,11 +61,8 @@ export async function readVenueAccess(secure: SecureClient | null, wallet: strin
   if (!wallet || wallet.toLowerCase() !== secure.account.wallet.toLowerCase()) return denied('unknown');
   const closeOnly = await secure.fetchClosedOnlyMode();
   if (closeOnly !== false) return denied(closeOnly === true ? 'close-only' : 'unknown');
-  const approved = scope ? (await missingPermissions(wallet, scope)).length === 0
-    : (await secure.fetchTradingApprovalsState()).isFullyApproved;
-  if (approved !== true) {
-    return { ...denied('open'), approved: approved === false ? false : null };
-  }
+  if (!scope) return denied('open');
+  if ((await missingBuyPermissions(wallet, scope)).length) return { ...denied('open'), approved: false };
   const orders = await fetchOpenOrders(secure);
   const [portfolio, cash] = await Promise.all([fetchPortfolio(secure), fetchClobBalance(secure)]);
   if (orders.current && !orders.current()) throw Error('Orders changed');

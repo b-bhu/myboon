@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { CancelledSigningError, SignatureType, WalletType, type SecureClient } from '@polymarket/client';
+import { CancelledSigningError, RequestRejectedError, SignatureType, WalletType, type SecureClient } from '@polymarket/client';
 import { resolvePolygonRpcUrl } from '@/lib/rpc';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -155,6 +155,16 @@ test('SDK approval calls are scoped to the correct protocol and include both neg
   assert.ok(grants.every(g => g.spender === contracts.negRiskAdapter));
   assert.deepEqual(new Set(reads), new Set([contracts.standardExchange, contracts.exchangeV3, contracts.negRiskExchange,
     contracts.negRiskAdapter].map(x => x.toLowerCase())));
+  reads.length = 0;
+  const onlyCash: typeof read = async (url, init) => {
+    assert.equal(JSON.parse(String(init?.body)).params[0].to, contracts.collateralToken);
+    return read(url, init);
+  };
+  assert.deepEqual(await permissions.missingBuyPermissions(wallet, 'v1', onlyCash), []);
+  assert.deepEqual(await permissions.missingBuyPermissions(wallet, 'v2', onlyCash), []);
+  assert.deepEqual(await permissions.missingBuyPermissions(wallet, 'v1-neg-risk', onlyCash), [grants[0]]);
+  assert.deepEqual(reads, [contracts.standardExchange, contracts.exchangeV3, contracts.negRiskExchange,
+    contracts.negRiskAdapter].map(x => x.toLowerCase()));
   assert.throws(() => permissions.permission('erc20:' + contracts.collateralToken + ':' + contracts.perpsDepositContract));
   assert.throws(() => permissions.permission('erc1155:' + contracts.positionManager + ':' + contracts.autoRedeemOperator));
   await assert.rejects(permissions.hasPermission(wallet, grants[0].subject, async () => Response.json({ id: 2 })));
@@ -164,12 +174,21 @@ test('setup approves exactly one verified grant, checkpoints before waiting and 
   const disk = store();
   const journal = guard.createOperationGuard(disk, yes);
   const contracts = permissions.permissionContracts;
-  const setup: guard.OperationIntent = { owner, kind: 'setup',
+  const setup: guard.OperationIntent = { owner, kind: 'setup', target,
     subject: 'erc20:' + contracts.collateralToken + ':' + contracts.exchangeV3 };
   let calls = 0;
   let granted = true;
+  const requests: string[] = [];
   const secure = {
-    account: owner,
+    account: { ...owner, walletType: WalletType.EOA },
+    secureClob: {
+      getWorkflow: async (path: string, { params }: { params: URLSearchParams }) => {
+        assert.equal((await journal.list(owner))[0].transactionHash, 'hash');
+        assert.equal(granted, true);
+        requests.push(path + '?' + params.toString());
+      },
+      get: async (path: string) => { requests.push(path); },
+    },
     approveErc20: async (request: unknown) => {
       assert.deepEqual(request, { tokenAddress: contracts.collateralToken, spenderAddress: contracts.exchangeV3, amount: 'max' });
       calls++;
@@ -182,7 +201,7 @@ test('setup approves exactly one verified grant, checkpoints before waiting and 
     },
   } as unknown as SecureClient;
   const grantAccess = (ctx: guard.DispatchContext) => recovery.approveTrading(secure, owner, setup.subject, ctx,
-    async () => true, async () => granted);
+    async () => true, target, async () => granted);
   const changed = await journal.start(setup, null, yes, grantAccess);
   assert.equal(changed?.state, 'failed');
   assert.equal(calls, 0);
@@ -192,11 +211,88 @@ test('setup approves exactly one verified grant, checkpoints before waiting and 
   await assert.rejects(journal.start(setup, changed!.id, yes, grantAccess));
   assert.equal((await journal.start(setup, rejected!.id, yes, grantAccess))?.state, 'completed');
   assert.equal(calls, 2);
+  assert.deepEqual(requests, ['/balance-allowance/update?asset_type=COLLATERAL&signature_type=0', '/balance-allowance']);
   assert.equal((await journal.list(owner))[0].transactionHash, 'hash');
   assert.equal(guard.latestAttempt(await journal.list(owner), buy), undefined);
   assert.doesNotMatch([...disk.saved.values()].join(), /Allowance|ERC-20|spender|amount|max/);
 });
 
+
+test('a confirmed share grant recovers only its exact conditional cache, never another grant or order', async () => {
+  const contracts = permissions.permissionContracts;
+  for (const version of ['v1', 'v2'] as const) {
+    const selected = { ...target, version, assetId: version === 'v2' ? '127' : '219' };
+    const token = version === 'v2' ? contracts.positionManager : contracts.conditionalTokens;
+    const operator = version === 'v2' ? contracts.exchangeV3 : contracts.negRiskAdapter;
+    const setup: guard.OperationIntent = { owner, kind: 'setup', target: selected, subject: 'erc1155:' + token + ':' + operator };
+    const disk = store();
+    const journal = guard.createOperationGuard(disk, yes);
+    const updates: string[] = [];
+    let grants = 0;
+    let approved = false;
+    let offline = true;
+    const secure = {
+      account: { ...owner, walletType: WalletType.EOA },
+      approveErc1155ForAll: async (args: unknown) => {
+        assert.deepEqual(args, { tokenAddress: token, operatorAddress: operator, approved: true });
+        grants++;
+        return { transactionId: 'grant', wait: async () => {
+          approved = true;
+          return { transactionId: 'grant', transactionHash: 'hash' };
+        } };
+      },
+      secureClob: {
+        getWorkflow: async (_path: string, { params }: { params: URLSearchParams }) => {
+          updates.push(params.toString());
+          if (offline) throw new RequestRejectedError('Unavailable', { status: 503 });
+          if (version === 'v1') throw new RequestRejectedError('Unsupported', { status: 404 });
+        },
+        get: async () => ({}),
+      },
+    } as unknown as SecureClient;
+    const check = async () => approved;
+    const dispatch = (ctx: guard.DispatchContext) => recovery.approveTrading(secure, owner, setup.subject, ctx,
+      async () => true, selected, check);
+    const pending = await journal.start(setup, null, yes, dispatch);
+    assert.equal(pending?.state, 'pending');
+    assert.equal(pending?.transactionHash, 'hash');
+    const restarted = guard.createOperationGuard(disk, yes);
+    await assert.rejects(restarted.start(setup, pending!.id, yes, dispatch));
+    offline = false;
+    const done = await restarted.check({ ...setup, target }, pending!.id, yes,
+      (row, current) => recovery.recoverApproval(secure, owner, row, current, check));
+    assert.equal(done?.state, 'completed');
+    const query = 'asset_type=' + (version === 'v2' ? 'CONDITIONAL-V2' : 'CONDITIONAL') +
+      '&token_id=' + selected.assetId + '&signature_type=0';
+    assert.deepEqual(updates, [query, query]);
+    assert.equal(grants, 1);
+    assert.equal((await restarted.list(owner)).length, 1);
+  }
+});
+
+test('approval sync stops on changed review or owner, and unsupported errors must come from the SDK', async () => {
+  const contracts = permissions.permissionContracts;
+  const subject = 'erc20:' + contracts.collateralToken + ':' + contracts.exchangeV3;
+  const row: guard.OperationAttempt = { kind: 'setup', id: 'a', subject, state: 'pending', createdAt: 1, target };
+  let active = true;
+  let updates = 0;
+  const account = { ...owner, walletType: WalletType.EOA };
+  const secure = { account, secureClob: { getWorkflow: async () => { updates++; throw { status: 404 }; } } } as unknown as SecureClient;
+  const current = () => active;
+  const check = (read: () => Promise<boolean>) => recovery.recoverApproval(secure, owner, row, current, read);
+  assert.equal(await check(async () => { active = false; return true; }), 'pending');
+  active = true;
+  assert.equal(await check(async () => { account.wallet = 'another'; return true; }), 'pending');
+  account.wallet = owner.wallet;
+  assert.equal(await check(async () => false), 'pending');
+  const mismatched = { ...row, target: { ...target, version: 'v1' as const } };
+  assert.equal(await recovery.recoverApproval(secure, owner, mismatched, current, async () => true), 'pending');
+  const historic = { ...row, subject: 'erc1155:' + contracts.positionManager + ':' + contracts.exchangeV3, target: undefined };
+  assert.equal(await recovery.recoverApproval(secure, owner, historic, current, async () => true), 'completed');
+  assert.equal(updates, 0);
+  assert.equal(await check(async () => true), 'pending');
+  assert.equal(updates, 1);
+});
 
 test('setup hold rejects any fresh condition or permission scope different from the reviewed selection', async t => {
   const f = navigationFixture();
@@ -207,10 +303,11 @@ test('setup hold rejects any fresh condition or permission scope different from 
     './accessReads': { readDraft: async (selection: unknown) => { assert.equal(selection, original); return fresh; } },
     './accessReturn': accessReturn, './operationGuard': guard, './marketBuy': market, './limitBuy': limit,
     './orderUnits': math, './OperationConfirm': { OperationConfirm: 'Confirm' }, './polymarket.api': {},
-    './tradePermissions': { missingPermissions: async () => [{ subject: 'selected', standard: 'erc20' }] },
+    './tradePermissions': { missingBuyPermissions: async () => [{ subject: 'selected', standard: 'erc20' }] },
     './operationRecovery': { ...recovery, approveTrading: async (_client: unknown, _owner: unknown, subject: string,
-      _attempt: unknown, allowed: () => Promise<boolean>) => {
+      _attempt: unknown, allowed: () => Promise<boolean>, selected: unknown) => {
       assert.equal(subject, 'selected');
+      assert.equal(selected, original);
       return allowed();
     } },
   });
@@ -219,7 +316,9 @@ test('setup hold rejects any fresh condition or permission scope different from 
     tree = create(React.createElement(SetupConfirmation, { client: account, owner, target: original, scope: 'v1' }));
   });
   t.after(async () => { await act(() => tree.unmount()); });
-  const complete = tree.root.findByType('Confirm' as never).props.dispatch;
+  const confirm = tree.root.findByType('Confirm' as never).props;
+  assert.equal(confirm.intent.target, original);
+  const complete = confirm.dispatch;
   fresh.target = { ...original, conditionId: '0x' + 'd'.repeat(64) };
   assert.equal(await complete(), false);
   fresh.target = original;
@@ -490,12 +589,15 @@ test('timeout after dispatch stays blocked, late IDs land on the original wallet
   assert.equal((await journal.list({ ...owner, wallet: 'new' })).length, 0);
   await assert.rejects(journal.start(buy, pending!.id, yes, async () => assert.fail()));
   const checking = wait();
-  const lookup = journal.check(buy, pending!.id, yes, () => {
+  let stillChecking = () => true;
+  const lookup = journal.check(buy, pending!.id, yes, (_row, current) => {
+    stillChecking = current;
     checking.finish();
     return new Promise(() => {});
   });
   await checking.promise;
   jobs.shift()!();
   assert.equal((await lookup)?.state, 'pending');
+  assert.equal(stillChecking(), false);
   assert.equal((await journal.check(buy, pending!.id, yes, async () => 'accepted'))?.state, 'accepted');
 });

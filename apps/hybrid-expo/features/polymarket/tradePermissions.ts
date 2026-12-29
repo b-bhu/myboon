@@ -63,8 +63,15 @@ export async function hasPermission(wallet: string, subject: string, read = fetc
     : readCodec.decodeErc1155IsApprovedForAllResult(result) === true;
 }
 
-export async function missingPermissions(wallet: string, scope: PermissionScope, read = fetchWithTimeout) {
-  const grants = required[scope];
+async function missing(wallet: string, grants: readonly ReturnType<typeof permission>[], read: typeof fetchWithTimeout) {
   const approved = await Promise.all(grants.map(grant => hasPermission(wallet, grant.subject, read)));
   return grants.filter((_, i) => !approved[i]);
+}
+
+export function missingPermissions(wallet: string, scope: PermissionScope, read = fetchWithTimeout) {
+  return missing(wallet, required[scope], read);
+}
+
+export function missingBuyPermissions(wallet: string, scope: PermissionScope, read = fetchWithTimeout) {
+  return missing(wallet, required[scope].filter(grant => grant.standard === 'erc20'), read);
 }
