@@ -77,13 +77,19 @@ export async function fetchSpot(round: FixedRound, signal: AbortSignal): Promise
   return t >= round.row.start && t < round.row.end ? { t, p } : null;
 }
 
+export function spotCadence({ start, end }: RoundWindow) {
+  if (end - start <= 900_000) return { interval: '1s', sampleMs: 1_000 };
+  if (end - start <= 14_400_000) return { interval: '1m', sampleMs: 60_000 };
+  return { interval: '5m', sampleMs: 300_000 };
+}
+
 export async function fetchSpotHistory(round: FixedRound, signal: AbortSignal, now: number): Promise<Tick[]> {
   const { start, end } = round.row;
   const to = Math.min(now, end - 1);
   if (to < start) return [];
   const rows = await binance('klines', {
     symbol: round.symbol, limit: '1000', startTime: String(start), endTime: String(to),
-    interval: end - start <= 900_000 ? '1s' : end - start <= 14_400_000 ? '1m' : '5m',
+    interval: spotCadence(round.row).interval,
   }, signal);
   return rows.flatMap(row => {
     const t = positive(row?.[6]);
