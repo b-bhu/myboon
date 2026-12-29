@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { semantic, tokens } from '@/theme';
-import { defaults, finderOptions, validDates, type FilterKey, type Finder } from './catalog/marketFinder';
+import { defaults, finderOptions, milestones, validDates, type FilterKey, type Finder, type Milestone } from './catalog/marketFinder';
 import { cleanCriteria, criteriaKey, loadSearches, persistSearches, uniqueSearches,
   type FinderCriteria, type SavedSearch } from './catalog/savedSearches';
 import { searchScopes } from './catalog/universalSearch';
@@ -36,8 +36,10 @@ function Action({ title, press, active, disabled, spoken }: {
 }
 
 export function FinderControls({ criteria, apply, walletKey, guest, setGuest, panel, show, allMarkets }: Props) {
-  const baseline = defaults(allMarkets);
-  const { finder, scope, text } = criteria;
+  const { finder, scope, text, milestone } = criteria;
+  const calendar = milestone !== undefined;
+  const baseline = calendar ? { ...defaults(), sort: 'soon' as const } : defaults(allMarkets);
+  const clear = { text, scope: 'Everywhere' as const, finder: baseline, ...(calendar && { milestone: 'all' as const }) };
   const [draft, setDraft] = useState(criteria);
   const [advanced, setAdvanced] = useState(false);
   const [name, setName] = useState('');
@@ -61,7 +63,8 @@ export function FinderControls({ criteria, apply, walletKey, guest, setGuest, pa
   const signature = criteriaKey(criteria);
   const match = saved.find(item => criteriaKey(item.criteria) === signature);
   const applied = keys.filter(k => finder[k] !== baseline[k]);
-  const summary = [text, scope === 'Everywhere' ? '' : scope, ...applied.map(k => label(finder, k))]
+  const summary = [calendar && 'Calendar', milestone && milestones[milestone], text,
+    scope === 'Everywhere' ? '' : scope, ...applied.map(k => label(finder, k))]
     .filter(Boolean).join(', ') || (allMarkets ? 'All open markets' : 'All markets');
   const busy = state === 'writing' || state === 'loading';
   const close = () => show(null);
@@ -91,7 +94,7 @@ export function FinderControls({ criteria, apply, walletKey, guest, setGuest, pa
         setAdvanced(finder.depth !== 'all' || finder.spread !== 'all');
         open('Filter markets');
       }} />
-      <Action title={label(finder, 'sort')} spoken="Sort markets" press={() => open('Sort markets')} />
+      {!calendar && <Action title={label(finder, 'sort')} spoken="Sort markets" press={() => open('Sort markets')} />}
       {state === 'failed'
         ? <Action title="Saved searches unavailable. Retry" press={() => retry(n => n + 1)} />
         : <>
@@ -107,8 +110,10 @@ export function FinderControls({ criteria, apply, walletKey, guest, setGuest, pa
         return <Action key={k} title={title + ' ×'} spoken={'Remove ' + title}
           press={() => edit({ ...criteria, finder: { ...finder, [k]: baseline[k] } })} />;
       })}
-      {(!!applied.length || scope !== 'Everywhere' || finder.sort !== baseline.sort) &&
-        <Action title="Clear filters" press={() => edit({ text, scope: 'Everywhere', finder: baseline })} />}
+      {milestone && milestone !== 'all' && <Action title={milestones[milestone] + ' ×'}
+        spoken={'Remove ' + milestones[milestone]} press={() => edit({ ...criteria, milestone: 'all' })} />}
+      {(!!applied.length || scope !== 'Everywhere' || finder.sort !== baseline.sort || (milestone && milestone !== 'all')) &&
+        <Action title="Clear filters" press={() => edit(clear)} />}
     </ScrollView>
   );
 
@@ -131,10 +136,19 @@ export function FinderControls({ criteria, apply, walletKey, guest, setGuest, pa
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
       {panel === 'Filter markets' && <>
-        <Text style={s.secondary}>Dates use event time when available, then trading deadlines. All times in UTC.</Text>
+        <Text style={s.secondary}>{calendar
+          ? 'Schedule in UTC. Releases require a scheduled event time. Date ranges include both days.'
+          : 'Dates use event time when available, then trading deadlines. All times in UTC.'}</Text>
         <Text style={s.header}>Category</Text>
         <View style={s.row}>{searchScopes.map(scope =>
           <Action key={scope} title={scope} active={draft.scope === scope} press={() => setDraft({ ...draft, scope })} />)}</View>
+        {calendar && <>
+          <Text style={s.header}>Schedule by</Text>
+          {draft.finder.window === 'releases' ? <Text style={s.secondary}>Release time</Text>
+            : <View style={s.row}>{(Object.keys(milestones) as Milestone[]).map(value =>
+              <Action key={value} title={milestones[value]} active={draft.milestone === value}
+                press={() => setDraft({ ...draft, milestone: value })} />)}</View>}
+        </>}
         {keys.slice(0, -2).map(field)}
         <Action title="Advanced" active={advanced} press={() => setAdvanced(!advanced)} />
         {advanced && <>
@@ -145,7 +159,7 @@ export function FinderControls({ criteria, apply, walletKey, guest, setGuest, pa
           <Action title={validDates(draft.finder) ? 'Show markets' : 'Choose a valid date range'}
             disabled={!validDates(draft.finder)} active press={() => edit(draft)} />
           <Action title="Reset" press={() => {
-            setDraft({ text, scope: 'Everywhere', finder: { ...baseline, sort: finder.sort } });
+            setDraft({ ...clear, finder: { ...baseline, sort: finder.sort } });
             setAdvanced(false);
           }} />
         </View>
@@ -155,7 +169,8 @@ export function FinderControls({ criteria, apply, walletKey, guest, setGuest, pa
           press={() => edit({ ...criteria, finder: { ...finder, sort } })} />)}
       {panel === 'Saved searches' && saved.map(item =>
         <View key={criteriaKey(item.criteria)} style={s.row}>
-          <Action title={item.name} spoken={'Open saved search ' + item.name} press={() => edit(item.criteria)} />
+          <Action title={(item.criteria.milestone ? 'Calendar   ' : '') + item.name}
+            spoken={'Open saved search ' + item.name} press={() => edit(item.criteria)} />
           <Action title="Remove" spoken={'Remove saved search ' + item.name}
             press={() => { setRemove(item); open('Remove saved search?'); }} />
         </View>)}

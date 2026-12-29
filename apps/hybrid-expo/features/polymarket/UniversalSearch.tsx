@@ -15,8 +15,9 @@ import {
 import { getPolymarketInspectionHref, type PolymarketInspectionTarget } from './polymarket.navigation';
 import type { Destination } from './navigationSession';
 import { FinderControls, type Panel } from './FinderControls';
-import { defaults, needsBooks, orderGroups } from './catalog/marketFinder';
+import { defaults, needsBooks, orderGroups, type Milestone } from './catalog/marketFinder';
 import type { FinderCriteria, SavedSearch } from './catalog/savedSearches';
+import { CalendarResults, shortcuts } from './CalendarResults';
 
 type Props = {
   visible: boolean;
@@ -26,6 +27,7 @@ type Props = {
   walletKey: string | null;
   restoreFocusRef: RefObject<View | null>;
   allMarkets?: boolean;
+  calendar?: boolean;
   dismissPanel?: RefObject<(() => boolean) | null>;
 };
 
@@ -37,8 +39,9 @@ export function UniversalSearch({ visible, onClose, restoreFocusRef, dismissPane
   const [guest, setGuest] = useState<string[]>([]);
   const [guestSaved, setGuestSaved] = useState<SavedSearch[]>([]);
   const [panel, show] = useState<Panel | null>(null);
+  const [mode, setMode] = useState<boolean>();
   useLayoutEffect(() => {
-    if (!visible) show(null);
+    if (!visible) { show(null); setMode(undefined); }
     if (!dismissPanel) return;
     dismissPanel.current = () => {
       if (!visible || !panel) return false;
@@ -47,13 +50,14 @@ export function UniversalSearch({ visible, onClose, restoreFocusRef, dismissPane
     };
     return () => { dismissPanel.current = null; };
   }, [dismissPanel, visible, panel]);
-  useLayoutEffect(() => { show(null); }, [props.walletKey]);
+  useLayoutEffect(() => { show(null); setMode(undefined); }, [props.walletKey]);
   return (
-    <ActionTray visible={visible} title={panel ?? (props.allMarkets ? 'All markets' : 'Search Polymarket')}
+    <ActionTray visible={visible} title={panel ?? ((mode ?? props.calendar) ? 'Calendar in UTC'
+      : props.allMarkets ? 'All markets' : 'Search Polymarket')}
       onDismiss={() => panel ? show(null) : onClose()}
       restoreFocusRef={restoreFocusRef} scrollable={false} backHandledByParent>
       {visible && <SearchBody key={props.walletKey ?? 'guest'} {...props} guest={guest} setGuest={setGuest}
-        panel={panel} show={show} guestSaved={guestSaved} setGuestSaved={setGuestSaved} />}
+        panel={panel} show={show} guestSaved={guestSaved} setGuestSaved={setGuestSaved} setMode={setMode} />}
     </ActionTray>
   );
 }
@@ -67,8 +71,9 @@ function Chip({ label, selected, press }: { label: string; selected: boolean; pr
   );
 }
 
-function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMarkets = false, panel, show,
-  guestSaved, setGuestSaved }: Pick<Props, 'walletKey' | 'destination' | 'onInspect' | 'allMarkets'> & {
+function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMarkets = false, calendar, setMode,
+  panel, show, guestSaved, setGuestSaved }: Pick<Props, 'walletKey' | 'destination' | 'onInspect' | 'allMarkets' | 'calendar'> & {
+    setMode: (calendar: boolean) => void;
     guest: string[]; setGuest: (list: string[]) => void; guestSaved: SavedSearch[]; setGuestSaved: (list: SavedSearch[]) => void;
     panel: Panel | null; show: (panel: Panel | null) => void;
   }) {
@@ -76,14 +81,18 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
   const key = walletKey?.toLowerCase();
   const [recent, setRecent] = useState(() => key ? walletRecents.get(key) ?? [] : guest);
   const [text, setText] = useState('');
-  const [scope, setScope] = useState<SearchScope>(allMarkets || destination === 'Discover' ? 'Everywhere' : destination);
-  const [finder, setFinder] = useState(() => defaults(allMarkets));
+  const [scope, setScope] = useState<SearchScope>(allMarkets || destination === 'Discover' ||
+    (calendar && destination === 'More') ? 'Everywhere' : destination);
+  const [milestone, setMilestone] = useState<Milestone | undefined>(calendar ? 'all' : undefined);
+  const [finder, setFinder] = useState(() => calendar ? { ...defaults(), sort: 'soon' as const } : defaults(allMarkets));
   const [categories, setCategories] = useState(false);
   const query = text.trim().replace(/\s+/g, ' ');
-  const criteria = { text: query, scope, shortcut: null, finder };
+  const criteria = { text: query, scope, shortcut: null, finder, milestone };
   const quick = { Live: finder.status === 'live', Today: finder.window === 'today', Settled: finder.status === 'resolved' };
   const custom = JSON.stringify(finder) !== JSON.stringify(defaults(allMarkets));
   function apply(next: FinderCriteria) {
+    setMode(!!next.milestone);
+    setMilestone(next.milestone);
     setText(next.text);
     choose(next.scope);
     setFinder(next.finder);
@@ -112,7 +121,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
     <View style={styles.body}>
       <View style={panel ? styles.hidden : styles.inputRow}>
         <MaterialIcons name="search" size={21} color={semantic.text.dim} />
-        <TextInput autoFocus={!allMarkets} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
+        <TextInput autoFocus={!allMarkets && !calendar} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
           placeholder="Team, coin, person, or question" placeholderTextColor={semantic.text.dim}
           accessibilityLabel="Search Polymarket" value={text} style={styles.input}
           onChangeText={value => { setText(value); setCategories(false); }} onSubmitEditing={commit} />
@@ -130,7 +139,10 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
           <MaterialIcons name={categories ? 'expand-less' : 'expand-more'} size={18} color={tokens.colors.accent} />
         </Pressable>
         {scope !== 'Everywhere' && <Chip label="Everywhere" selected={false} press={() => choose('Everywhere')} />}
-        {(['Live', 'Today', 'Settled'] as const).map(value =>
+        {milestone ? (Object.keys(shortcuts) as (keyof typeof shortcuts)[]).map(window =>
+          <Chip key={window} label={shortcuts[window]} selected={finder.window === window}
+            press={() => apply({ ...criteria, milestone: 'all', finder: { ...finder, window, from: '', to: '' } })} />)
+          : (['Live', 'Today', 'Settled'] as const).map(value =>
           <Chip key={value} label={value} selected={quick[value]} press={() => {
             setCategories(false);
             setFinder(value === 'Today' ? { ...finder, window: quick.Today ? 'all' : 'today', from: '', to: '' }
@@ -144,6 +156,8 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
       </ScrollView>}
       <View style={categories || panel ? styles.hidden : styles.results}>
         {query.length === 1 ? <Text style={styles.meta}>Enter at least two characters.</Text>
+        : milestone ? <CalendarResults key={JSON.stringify(criteria)} criteria={{ ...criteria, milestone }} onInspect={open}
+            clear={() => apply({ text: '', scope: 'Everywhere', milestone: 'all', finder: { ...defaults(), sort: 'soon' } })} />
         : <SearchResults key={JSON.stringify(criteria)} criteria={criteria} onInspect={open} broad={scope === 'Everywhere' && !custom}
             broaden={() => {
               if (scope === 'Everywhere' && !custom) setText('');
