@@ -13,6 +13,9 @@ export type Destination = typeof destinations[number];
 export interface BrowseState {
   league: string | null;
   sportsQuery?: string;
+  electionSort?: 'By date' | 'By volume';
+  electionOffice?: string;
+  electionRace?: { id: string; origin: Pick<BrowseState, 'anchorId' | 'anchorIndex' | 'anchorOffset' | 'scrollY'> };
   leagueCount?: number;
   category?: Category;
   categoryPages?: number;
@@ -136,6 +139,8 @@ export function useNavigationSession(walletKey: string | null | undefined) {
       update({ world: { ...world, tab: 'Overview' }, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'World');
     } else if (session.destination === 'More' && session.pages.More?.category) {
       publish(withCategory(session));
+    } else if (session.destination === 'Politics' && session.pages.Politics?.electionRace) {
+      update({ electionRace: undefined, ...session.pages.Politics.electionRace.origin }, 'Politics');
     } else if (session.destination === 'Politics' && session.pages.Politics?.politicsCalendar) {
       update({ politicsCalendar: false, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Politics');
     } else if (session.destination === 'Sports' && current?.segment && !current.league) {
