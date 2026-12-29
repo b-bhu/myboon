@@ -7,6 +7,7 @@ import { navigationFixture } from '../navigationSession.fixture';
 import * as nav from '../polymarket.navigation';
 import * as civic from './civic';
 import * as politics from './politicsHub';
+import * as elections from './electionDirectory';
 
 function event(id: number, tags: string[], closed = false) {
   return {
@@ -81,8 +82,9 @@ test('mounted country and topic survive pagination error, exact No, retry, empty
   let requests = 0;
   f.router.push = route => { href = route; };
   const models = { ...civic, civicPage: async (tag: string, cursor?: string) => {
+    if (tag === 'politics') return { items };
     requests++;
-    assert.equal(tag, 'politics');
+    assert.equal(tag, 'elections');
     if (!cursor) return { items: items.slice(0, 2), cursor: 'next' };
     if (requests === 2) throw Error('unreachable');
     await new Promise<void>(resolve => { finishRetry = resolve; });
@@ -92,13 +94,18 @@ test('mounted country and topic survive pagination error, exact No, retry, empty
   const components = f.load('CivicFeed.tsx', {
     ...common, '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval() {} },
   });
-  const screen = f.load('PoliticsHub.tsx', {
+  const modules = {
     ...common, './CivicFeed': components,
+    './catalog/electionDirectory': elections,
+    '@/lib/format': { formatUsdCompact: String },
     './catalog/politicsHub': { ...politics, movesFor: async () => ({ moves: [], failed: false }) },
     './PolymarketBrowseShell': {
       BrowseRows: ({ rows }: { rows: { id: string; content: React.ReactNode }[] }) =>
         rows.map(row => React.createElement(React.Fragment, { key: row.id }, row.content)),
     },
+  };
+  const screen = f.load('PoliticsHub.tsx', {
+    ...modules, './ElectionDirectory': f.load('ElectionDirectory.tsx', modules),
   }).PoliticsHub as React.ComponentType<Record<string, unknown>>;
   function Host() {
     const [state, setState] = React.useState({ segment: 'Overview', filters: [] });
@@ -116,9 +123,9 @@ test('mounted country and topic survive pagination error, exact No, retry, empty
   await press('Elections');
   await press('Inspect Question 11, No, 68%');
   assert.deepEqual(href, nav.getPolymarketInspectionHref(civic.civicEvents(items, Date.now())[0].group.lines[0].choices[1].target!));
-  await press('More political markets');
+  await press('More races');
   assert.ok(button('Inspect Question 11, No, Unavailable'));
-  await press('Couldn’t load markets. Retry');
+  await press('Couldn’t load elections. Retry');
   assert.ok(button('Inspect Question 11, No, Unavailable'));
   await act(async () => finishRetry());
   await press('Calendar');

@@ -83,7 +83,7 @@ export function Rail({ items, selected, choose, label }: {
   </ScrollView>;
 }
 
-function Choice({ choice, remember, line, stale }: {
+export function Choice({ choice, remember, line, stale }: {
   choice: SearchLine['choices'][number]; remember: FeedProps['remember']; line: SearchLine; stale: boolean;
 }) {
   const router = useRouter();

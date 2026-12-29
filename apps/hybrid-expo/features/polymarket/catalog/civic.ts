@@ -101,7 +101,8 @@ export function civicEvents(events: Match[], now: number): CivicEvent[] {
 
 export type CivicCursor = NonNullable<Parameters<typeof listCatalogEvents>[0]>['cursor'];
 export async function civicPage(tagSlug: string, cursor: CivicCursor | undefined, signal: AbortSignal) {
-  const listing = listCatalogEvents({ tagSlug, closed: false, pageSize: 24, order: 'volume24hr', ascending: false }, { signal });
+  const listing = listCatalogEvents({ tagSlug, closed: ['elections', 'midterms'].includes(tagSlug) ? 'any' : false,
+    pageSize: 24, order: 'volume24hr', ascending: false }, { signal });
   const page = await (cursor ? listing.from(cursor) : listing).firstPage();
   if (page.hasMore && !page.limitReached && (!page.nextCursor || page.nextCursor === cursor)) throw Error('Invalid page');
   return { items: page.items, cursor: page.hasMore && !page.limitReached ? page.nextCursor : undefined,
