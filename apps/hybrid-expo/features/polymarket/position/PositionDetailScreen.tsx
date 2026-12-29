@@ -24,6 +24,8 @@ import { semantic, tokens } from '@/theme';
 import { isPolymarketTradeEvent, usePolymarketUserStream } from '@/features/polymarket/usePolymarketUserStream';
 import { SellForm } from './SellForm';
 import { readLinkedPosition, type PositionLink } from './positionLink';
+import { isPolymarketPreviewEnabled } from '../navigationSession';
+import { PositionOverview } from './PositionOverview';
 
 interface PositionDetailScreenProps {
   target: PositionLink | null;
@@ -50,7 +52,8 @@ export function PositionDetailScreen({ target }: PositionDetailScreenProps) {
   // Reset the form synchronously on navigation, disconnect or account change,
   // including the legacy path where DetailSession is disabled.
   const key = JSON.stringify([target, tradingAddress, client?.account.wallet]);
-  return <PositionDetail key={key} target={target} />;
+  if (isPolymarketPreviewEnabled()) return <PositionOverview key={key} target={target} />;
+  return <PositionDetail key={key} target={target?.heldAsset ? null : target} />;
 }
 
 function PositionDetail({ target }: PositionDetailScreenProps) {

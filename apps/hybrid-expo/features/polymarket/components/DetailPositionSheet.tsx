@@ -1,4 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { useRouter } from 'expo-router';
+import { isPolymarketPreviewEnabled } from '../navigationSession';
+import { ownedPositionHref } from '../position/positionLink';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { PortfolioPosition } from '@/features/polymarket/polymarket.api';
 import { semantic, tokens } from '@/theme';
@@ -29,6 +32,7 @@ export function DetailPositionSheet({
   onAdd,
   onCashOut,
 }: DetailPositionSheetProps) {
+  const router = useRouter();
   if (!position) return null;
   const putIn = position.size * position.avgPrice;
 
@@ -58,12 +62,20 @@ export function DetailPositionSheet({
             <View style={styles.stat}><Text style={styles.statLabel}>Value</Text><Text style={styles.statValue}>{money(position.currentValue)}</Text></View>
           </View>
           <View style={styles.actions}>
+            {isPolymarketPreviewEnabled() ? <Pressable style={styles.primary} accessibilityRole="button"
+              accessibilityLabel={'Manage ' + position.outcome} onPress={() => {
+                onClose();
+                router.push(ownedPositionHref(position));
+              }}>
+              <Text style={styles.primaryText}>Manage position</Text>
+            </Pressable> : <>
             <Pressable style={styles.secondary} accessibilityRole="button" onPress={onAdd}>
               <Text style={styles.secondaryText}>Add to pick</Text>
             </Pressable>
             <Pressable style={styles.primary} accessibilityRole="button" onPress={onCashOut}>
               <Text style={styles.primaryText}>Cash out {money(position.currentValue)}</Text>
             </Pressable>
+            </>}
           </View>
         </View>
       </View>

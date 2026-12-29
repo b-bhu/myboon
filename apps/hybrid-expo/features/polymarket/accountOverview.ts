@@ -49,6 +49,15 @@ function commitments(orders: readonly OpenOrder[] | null) {
   return { buys, sales };
 }
 
+/** One verified SDK holding, even when the Wallet display list was truncated. */
+export function sharesAvailable(asset: string, held: string, orders: readonly OpenOrder[] | null) {
+  const size = units(held);
+  const holds = commitments(orders);
+  if (!asset || size === null || !holds) return null;
+  const locked = holds.sales.get(asset) ?? 0n;
+  return locked <= size ? { free: fromUnits(size - locked), locked: fromUnits(locked) } : null;
+}
+
 /**
  * One projection of the Wallet read model. Display figures can outlive a failed
  * refresh. Only spendableCash and freeShares may be used to size a new order.
