@@ -295,3 +295,40 @@ test('legacy hosts never submit from setup effects, including Up or Down', () =>
     }
   }
 });
+
+test('releasing the secure client during background suspends the same-wallet draft until fresh evidence', async t => {
+  const h = await mount(t, signedIn);
+  await h.edit();
+  const stale = h.composer().access.onPress;
+  const reads = h.calls.reads;
+  Object.assign(h.state, { ready: false, wallet: null, loading: false });
+  await h.update();
+  assert.equal(h.state.close, false);
+  assert.equal(h.composer().access.label, 'Restoring wallet');
+  assert.equal(h.composer().access.onPress, undefined);
+  await act(async () => { await stale(); });
+  assert.equal(h.calls.funding, 0);
+  assert.equal(h.calls.reads, reads);
+  Object.assign(h.state, { ready: true, wallet: '0xbb', funds: 6 });
+  await h.update();
+  assert.ok(h.calls.reads > reads);
+  assert.equal(h.composer().access.label, 'Preview only');
+  assert.equal(h.composer().amount, '3');
+  assert.equal(h.composer().access.limitPriceCents, 31);
+  assert.equal(h.calls.orders, 0);
+  assert.equal(h.state.close, false);
+});
+
+test('a different restored trading wallet, signer or owner cannot inherit a suspended draft', async t => {
+  for (const change of [{ wallet: '0xcc' }, { signer: '0xdd' }, { user: 'somebody' }, { user: null }]) {
+    const h = await mount(t, signedIn);
+    await h.edit();
+    Object.assign(h.state, { ready: false, wallet: null, loading: false });
+    await h.update();
+    assert.equal(h.state.close, false);
+    Object.assign(h.state, { ready: true, wallet: '0xbb', ...change });
+    await h.update();
+    assert.equal(h.state.close, true);
+    assert.equal(h.calls.orders, 0);
+  }
+});

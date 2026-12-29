@@ -36,7 +36,7 @@ export function AccessDraftScope({ children }: { children: ReactNode }) {
   const key = JSON.stringify([
     params.slug, params.rootEventId, params.eventId, params.marketId, params.assetId, params.side, params.roundSlug,
     params.previewEventId, params.fixtureSlug, params.questionId, params.questionSlug,
-    params.conditionId, params.version, params.yesId, params.noId,
+    params.conditionId, params.version, params.yesId, params.noId, params.upId, params.downId,
   ]);
   if (parent) return children;
   return <Scope key={key}>{children}</Scope>;
@@ -67,7 +67,12 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
   const user = privy.isReady ? privy.userId : undefined;
   const signer = poly.signer?.descriptor.address.toLowerCase() ?? null;
   const wallet = poly.tradingAddress?.toLowerCase() ?? null;
-  const restoring = poly.isLoading || poly.signerStatus === 'preparing' || user === undefined;
+  const binding = useRef<DraftAccount>({ user, signer, wallet });
+  // The wallet store releases its secure client on background without setting
+  // loading. Keep a previously bound address until restoration proves it again.
+  const suspended = !!binding.current.wallet && !wallet && user === binding.current.user
+    && !!signer && signer === binding.current.signer;
+  const restoring = suspended || poly.isLoading || poly.signerStatus === 'preparing' || user === undefined;
   const [input, setInput] = useState<Pick<AccessDraft, 'amount' | 'mode' | 'limitPriceCents'>>({
     amount: '0', mode: 'market', limitPriceCents: clampLimitPrice((request.price ?? .5) * 100),
   });
@@ -76,7 +81,6 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
   const [notice, setNotice] = useState<string>();
   const [visible, setVisible] = useState(true);
   const lock = useRef(false);
-  const binding = useRef<DraftAccount>({ user, signer, wallet });
   const connecting = useRef(false);
   const connected = useRef(false);
   const away = useRef(false);
@@ -173,7 +177,7 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
     else if (draft === null) close();
   }, [draft, close]);
   const stream = usePolymarketMarketStream([target.assetId], {
-    conditionId: target.conditionId, enabled: visible && !wrongOwner,
+    conditionId: target.conditionId, enabled: visible && !wrongOwner && !restoring,
   });
   const book = stream.books[target.assetId];
   const verifiedBook = stream.status === 'live' && book?.assetId === target.assetId &&
