@@ -11,16 +11,18 @@ import { fetchClobBalance, fetchOpenOrders, fetchPortfolio, fetchBridgeSupported
 import { loadTransferEvidence, transferIntent, type MoveSession } from './moveTransfer';
 
 async function accountLimits(client: SecureClient, wallet: string) {
-  const [portfolio, orders, cash, assets] = await Promise.all([
-    fetchPortfolio(client), fetchOpenOrders(client), fetchClobBalance(client), fetchBridgeSupportedAssets(),
+  const orders = await fetchOpenOrders(client);
+  const [portfolio, cash, assets] = await Promise.all([
+    fetchPortfolio(client), fetchClobBalance(client), fetchBridgeSupportedAssets(),
   ]);
+  if (orders.incomplete || (orders.current && !orders.current())) throw Error('Orders changed');
   const limit = selectSupportedDepositAssets(assets).find(asset => asset.chainId === SOLANA_CHAIN_ID &&
     asset.token.address === SOLANA_USDC_MINT && asset.token.decimals === 6);
   if (!limit || !Number.isFinite(limit.minCheckoutUsd) || limit.minCheckoutUsd <= 0) throw Error('No verified minimum');
   const projection = projectAccountOverview({
     portfolio, openOrders: orders, wallet, cashBalance: cash?.balance ?? null, fresh: true,
   });
-  return { available: projection.spendableCash, minimum: limit.minCheckoutUsd };
+  return { available: projection.spendableCash, minimum: limit.minCheckoutUsd, ordersCurrent: orders.current };
 }
 
 export function usePolymarketMove(poly: { client: unknown; depositWalletAddress: string | null;
@@ -51,6 +53,7 @@ export function usePolymarketMove(poly: { client: unknown; depositWalletAddress:
     session: MoveSession;
     available?: number | null; minimum?: number; previous?: string | null;
     sourceDebitRisk?: boolean;
+    ordersCurrent?: () => boolean;
     error?: string; checked?: number;
   }>();
   useEffect(() => {
@@ -97,16 +100,18 @@ export function usePolymarketMove(poly: { client: unknown; depositWalletAddress:
   }, [session, client, solana, preview, revision, refreshTick, selected]);
 
   const current = data?.session === session ? data : undefined;
-  const valid = () => !!current?.checked && Date.now() < current.checked + 30_000;
+  const valid = () => !!current?.checked && Date.now() < current.checked + 30_000 &&
+    (!current.ordersCurrent || current.ordersCurrent());
   const verify = async (direction: 'deposit' | 'withdraw', amount: number) => {
     if (!client || !session?.current() || !valid() || !operationsEnabled()) return false;
     const latest = await accountLimits(client, session.owner.wallet);
-    return session.current() && valid() && latest.minimum === current?.minimum &&
+    return session.current() && valid() && (!latest.ordersCurrent || latest.ordersCurrent()) &&
+      latest.minimum === current?.minimum &&
       Number.isFinite(amount) && amount >= latest.minimum &&
       (direction === 'deposit' || (latest.available != null && latest.available >= amount));
   };
   return {
-    session, preview, verify, retry, previous: current?.previous,
+    session, preview, verify, retry, previous: current?.previous, ordersCurrent: valid,
     identity: session && operationKey(session.owner),
     available: valid() ? current?.available : null, minimum: current?.minimum,
     sourceDebitRisk: current?.sourceDebitRisk,

@@ -37,6 +37,7 @@ interface UsePolymarketCashOutOptions {
   reviewSale?: (position: PortfolioPosition) => void;
   redeemablePositions: PortfolioPosition[];
   sellQuotes: PositionSellQuoteMap;
+  reviewCancel?: (orderId: string) => void;
   setOpenOrders: (update: OrderUpdate) => void;
   setActivityFreshness: (update: FreshnessUpdate) => void;
 }
@@ -54,6 +55,7 @@ export function usePolymarketCashOut({
   redeemablePositions,
   sellQuotes,
   setOpenOrders,
+  reviewCancel,
   setActivityFreshness,
 }: UsePolymarketCashOutOptions) {
   const [selection, select] = useState<{ position: PortfolioPosition; client: typeof poly.client } | null>(null);
@@ -172,7 +174,9 @@ export function usePolymarketCashOut({
   }
 
   const handleCancel = useCallback(async (orderId: string) => {
-    if (!poly.client || cancellingId) return;
+    if (!poly.client || cancellingId || current.current !== snapshot) return;
+    if (reviewCancel) { reviewCancel(orderId); return; }
+    if (actionsDisabled) return;
     setCancelError(null);
     setCancellingId(orderId);
     try {
@@ -198,7 +202,7 @@ export function usePolymarketCashOut({
     } finally {
       setCancellingId(null);
     }
-  }, [cancellingId, poly.client, setActivityFreshness, setOpenOrders]);
+  }, [cancellingId, poly.client, setActivityFreshness, setOpenOrders, actionsDisabled, reviewCancel, snapshot]);
 
   async function collect(position: PortfolioPosition) {
     const id = positionKey(position);

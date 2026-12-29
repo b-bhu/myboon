@@ -13,6 +13,7 @@ import {
 } from './catalog/matchBrowser';
 import { binarySelection } from './catalog/selection';
 import { AccessDraftSheet } from './AccessDraftSheet';
+import { MarketOrders } from './OrderManager';
 import type { PolymarketInspectionTarget as Target } from './polymarket.navigation';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 
@@ -195,6 +196,7 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
     {data.access && <Text style={s.meta}>{data.access === 'restricted'
       ? 'Some markets are view only in your location.' : 'Location eligibility unavailable for restricted markets.'}</Text>}
     {!lines.length && <Text style={s.meta}>No markets for this match.</Text>}
+    <MarketOrders conditions={lines.map(line => line.detail.conditionId)} label="Your match orders" />
     {(failed || !lines.length || !current || data.access === 'unknown') && <Action label="Try again" onPress={retry} />}
     {inspection && !current && <Text style={s.meta}>Selected line unavailable</Text>}
     {!!lines.length && <>

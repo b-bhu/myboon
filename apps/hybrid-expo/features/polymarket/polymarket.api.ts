@@ -7,6 +7,7 @@ import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
 import { validGtd } from './datedOrder';
 import type { DispatchContext, OperationAttempt, OperationOwner, OperationResult } from './operationGuard';
 import type { OrderEvidence } from './orderReceipt';
+import type { OrderSnapshot } from './orderLifecycle';
 import { withdrawalImpactError } from './withdraw-impact';
 import {
   mapSdkPosition,
@@ -394,6 +395,9 @@ export interface OpenOrder {
   order_type: string;
   /** Venue GTD timestamp in Unix seconds. Never a guessed cancellation. */
   expiration?: number;
+  /** Presentation only. Never infer a release from stale or pending rows. */
+  unverified?: boolean;
+  cancelPending?: boolean;
   /** Distinct fills observed on this stream since the last REST snapshot. */
   streamFills?: ReadonlyMap<string, number>;
 }
@@ -418,17 +422,39 @@ function mapOpenOrder(order: SdkOpenOrder): OpenOrder {
   };
 }
 
-export async function fetchOpenOrders(client: SecureClient): Promise<OpenOrder[]> {
+async function listOrders(client: SecureClient, owner?: string): Promise<OpenOrder[]> {
   const orders: OpenOrder[] = [];
+  let complete = false;
   for await (const page of client.listOpenOrders()) {
-    orders.push(...page.items.map(mapOpenOrder));
+    if (page.limitReached) throw Error('Incomplete open orders');
+    for (const row of page.items) {
+      if (owner && row.makerAddress?.toLowerCase() !== owner) throw Error('Order account mismatch');
+      orders.push(mapOpenOrder(row));
+    }
+    complete = page.hasMore === false;
   }
+  if (!complete) throw Error('Incomplete open orders');
   return orders;
+}
+
+export async function fetchOpenOrders(client: SecureClient, includeUnverified = false): Promise<OrderSnapshot> {
+  if (process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW !== '1') return listOrders(client);
+  // Only the preview consumes the shared operation log. Sizing reads fail
+  // closed. Profile and review surfaces can opt into visibly stale rows.
+  const { readOrderSnapshot } = await import('./orderSource');
+  const rows = await readOrderSnapshot(client, owner => listOrders(client, owner), id => fetchOpenOrder(client, id));
+  if (rows.incomplete && !includeUnverified) throw Error('Open orders pending verification');
+  return rows;
 }
 
 export async function fetchOpenOrder(client: SecureClient, orderId: string): Promise<OpenOrder> {
   const typedOrderId = orderId as Parameters<SecureClient['fetchOrder']>[0]['orderId'];
-  return mapOpenOrder(await client.fetchOrder({ orderId: typedOrderId }));
+  const preview = process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW === '1';
+  const owner = preview && client.account.wallet.toLowerCase();
+  const row = await client.fetchOrder({ orderId: typedOrderId });
+  if (row.id !== orderId || (owner && (row.makerAddress?.toLowerCase() !== owner ||
+      client.account.wallet.toLowerCase() !== owner))) throw Error('Wrong order or wallet');
+  return mapOpenOrder(row);
 }
 
 /** Keep the raw maker allocations. Neither a portfolio summary nor the
@@ -472,16 +498,21 @@ export async function fetchOrderEvidence(
 export async function cancelOrder(
   client: SecureClient,
   orderId: string,
-): Promise<{ ok: boolean; error?: string } & PolymarketOperationMeta> {
+  authorized?: () => boolean,
+): Promise<{ ok: boolean; error?: string; rejected?: boolean } & PolymarketOperationMeta> {
+  if ((process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW === '1' || authorized) && !authorized?.()) {
+    return { ok: false, status: 'failed', error: 'Review this order first.' };
+  }
   try {
     const typedOrderId = orderId as Parameters<SecureClient['cancelOrder']>[0]['orderId'];
     const result = await client.cancelOrder({ orderId: typedOrderId });
     if (result.canceled.some((id) => id === orderId)) return { ok: true, status: 'cancelled' };
     const reason = Object.entries(result.notCanceled).find(([id]) => id === orderId)?.[1];
-    return { ok: false, status: 'failed', error: reason || 'Polymarket did not cancel this order.' };
+    return { ok: false, rejected: !!reason, status: reason ? 'failed' : 'cancel_requested',
+      error: reason || 'Cancellation pending verification.' };
   } catch (error) {
     const normalized = normalizePolymarketError(error, 'Cancel failed.');
-    return { ok: false, status: 'failed', code: normalized.code, error: normalized.message };
+    return { ok: false, status: 'cancel_requested', code: normalized.code, error: normalized.message };
   }
 }
 

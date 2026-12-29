@@ -110,8 +110,19 @@ function fixture() {
     ...(kind === 'deposit' ? deposit : recorded)._source.body, createdTimeMs: Date.now(), status: 'COMPLETED',
     txHash: kind === 'deposit' ? 'Signature' : '0xHash',
   });
-  return { context, state, events, send, check, restart, attempt, row };
+  return { context, state, events, send, check, restart, attempt, row, deps };
 }
+
+test('a private reservation arriving during the final withdrawal save stops dispatch', async () => {
+  const h = fixture();
+  let valid = true;
+  h.context.review!.ordersCurrent = () => valid;
+  h.deps.save = async run => { if (run.polymarket?.phase === 'sending') valid = false; };
+  await h.send();
+  assert.equal(valid, false, 'the invalidation occurred after the final review');
+  assert.equal(h.state.sends, 0);
+  assert.equal((await h.attempt()).state, 'failed');
+});
 
 test('source acknowledgement survives restart and requires matching bridge evidence and destination credit', async () => {
   const h = fixture();
@@ -329,15 +340,19 @@ test('minimum actual output, fees and impact matter even if USD estimate stays c
 
 test('mounted Move uses current reservations, rechecks before withdrawal and retires a changed or blurred account', async t => {
   const f = navigationFixture();
-  const state = { orders: '5', reads: 0, enabled: true, partial: false };
+  const state = { orders: '5', reads: 0, enabled: true, partial: false, revision: 0, changeDuringRead: false };
   const api = {
     fetchPortfolio: async () => {
       state.reads++;
+      if (state.changeDuringRead) state.revision++;
       return { address: owner.wallet, positions: [], redeemablePositions: [], openOutcomes: [], closedPositions: [],
         summary: { openValue: 0, totalPnl: 0, cashOutNow: 0, readyToCollect: 0, totalsPartial: state.partial } };
     },
-    fetchOpenOrders: async () => [{ id: 'reserved', asset_id: 'yes', side: 'BUY',
-      original_size: state.orders, size_matched: '0', price: '0.4' }],
+    fetchOpenOrders: async () => {
+      const revision = state.revision;
+      return Object.assign([{ id: 'reserved', asset_id: 'yes', side: 'BUY',
+        original_size: state.orders, size_matched: '0', price: '0.4' }], { current: () => state.revision === revision });
+    },
     fetchClobBalance: async () => ({ balance: 5 }),
     fetchBridgeSupportedAssets: async () => [asset], selectSupportedDepositAssets: (list: unknown) => list,
     SOLANA_CHAIN_ID: asset.chainId, SOLANA_USDC_MINT: mint,
@@ -371,6 +386,10 @@ test('mounted Move uses current reservations, rechecks before withdrawal and ret
   state.partial = true;
   assert.equal(await result.verify('withdraw', 2), false);
   state.partial = false;
+  state.changeDuringRead = true;
+  await assert.rejects(result.verify('withdraw', 1), /Orders changed/);
+  state.changeDuringRead = false;
+  assert.equal(await result.verify('withdraw', 1), false, 'new order invalidates the previous withdrawal approval');
   const prior = result;
   state.enabled = false;
   assert.equal(await prior.verify('deposit', 2), false);

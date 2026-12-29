@@ -35,6 +35,7 @@ export function navigationFixture() {
     './usePolymarketUserStream': { usePolymarketUserStream() {} },
     './fundingReturn': { beginFunding: () => ({ cancel() {}, credited: () => true }) },
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
+    './OrderManager': { OrderManager: 'OrderManager', OrderLink: 'OrderLink', MarketOrders: () => null },
     './WatchSave': { WatchSaveScope: ({ children }: { children: React.ReactNode }) => children, SaveButton: () => null },
     './Watchlist': { Watchlist: () => null },
     './AccessDraftSheet': {

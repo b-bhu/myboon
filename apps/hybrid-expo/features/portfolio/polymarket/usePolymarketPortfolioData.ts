@@ -25,6 +25,7 @@ import {
   usePolymarketUserStream,
 } from '@/features/polymarket/usePolymarketUserStream';
 import { usePolymarketProfileStore } from '@/features/polymarket/portfolio/profile-store';
+import type { OrderSnapshot } from '@/features/polymarket/orderLifecycle';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import type { PolymarketWallet } from '@/hooks/usePolymarketWallet';
 
@@ -92,7 +93,7 @@ export function usePolymarketPortfolioData({
   }), [poly.client, walletScopedKey, isEnabled, suspended]);
   const mounted = useRef<typeof scope | null>(null);
   const [verified, setVerified] = useState<{ scope: typeof scope; data: PortfolioData }>();
-  const [ordersRead, setOrdersRead] = useState<{ scope: typeof scope; fresh: boolean; data: OpenOrder[] }>();
+  const [ordersRead, setOrdersRead] = useState<{ scope: typeof scope; fresh: boolean; data: OrderSnapshot }>();
   useLayoutEffect(() => {
     mounted.current = scope;
     return () => {
@@ -119,7 +120,7 @@ export function usePolymarketPortfolioData({
     if (!suspended) resetWalletScopedState();
   }, [walletScopedKey, suspended, resetWalletScopedState]);
 
-  const refresh = useCallback(async (quiet: boolean, observed?: OpenOrder[]) => {
+  const refresh = useCallback(async (quiet: boolean, observed?: OrderSnapshot) => {
     const client = scope.client;
     if (!scope.enabled || !client || !poly.polygonAddress || mounted.current !== scope ||
         (quiet && scope.pending)) return;
@@ -130,11 +131,12 @@ export function usePolymarketPortfolioData({
       setVerified(undefined);
       setActivityFreshness((previous) => ({ ...previous, loading: true, error: null }));
     }
-    const [positions, balance, orderRead] = await Promise.allSettled([
-      fetchPortfolio(client),
-      fetchClobBalance(client),
-      quiet ? null : observed ?? fetchOpenOrders(client),
-    ]);
+    // If a fill retires the reservation, sample cash and holdings after
+    // that evidence. The pre-fill balance cannot fund a second action.
+    const orderRequest = quiet ? null : observed ?? fetchOpenOrders(client, accountOverview);
+    const [orderRead] = await Promise.allSettled([orderRequest]);
+    if (mounted.current !== scope || sequence !== scope.sequence) return;
+    const [positions, balance] = await Promise.allSettled([fetchPortfolio(client), fetchClobBalance(client)]);
     if (mounted.current !== scope || sequence !== scope.sequence) return;
     scope.pending = false;
     const data = positions.status === 'fulfilled' ? positions.value : null;
@@ -142,9 +144,10 @@ export function usePolymarketPortfolioData({
     if (data) setPortfolio(data);
     setVerified(data ? { scope, data } : undefined);
     // Never replace the last known orders with an empty list on CLOB failure.
-    if (orders === scope.orders && funds && (!accountOverview || data) && orderRead.status === 'fulfilled' && orderRead.value) {
+    const validOrders = orderRead.status === 'fulfilled' && (!orderRead.value?.current || orderRead.value.current());
+    if (orders === scope.orders && funds && (!accountOverview || data) && validOrders && orderRead.value) {
       setOpenOrders(orderRead.value);
-      setOrdersRead({ scope, fresh: true, data: orderRead.value });
+      setOrdersRead({ scope, fresh: !orderRead.value.incomplete, data: orderRead.value });
     } else if (orders === scope.orders) {
       setOrdersRead(previous => previous?.scope === scope ? { ...previous, fresh: false } : undefined);
     }
@@ -152,7 +155,7 @@ export function usePolymarketPortfolioData({
       if (funds || !accountOverview) setCashBalance(funds?.balance ?? null);
       setPolymarketUnavailable(!funds);
     }
-    const failed = !data || !funds || orderRead.status === 'rejected';
+    const failed = !data || !funds || !validOrders;
     setActivityFreshness((previous) => ({
       lastUpdatedAt: failed ? previous.lastUpdatedAt : Date.now(),
       loading: false,
@@ -175,10 +178,12 @@ export function usePolymarketPortfolioData({
     const request = ++scope.orders;
     scope.fetchingOrders = true;
     try {
-      const orders = await fetchOpenOrders(scope.client);
+      const orders = await fetchOpenOrders(scope.client, accountOverview);
       if (mounted.current === scope && request === scope.orders) {
         if (accountOverview) {
-          if (!ordersRead?.fresh || ordersRead.scope !== scope || ordersRead.data !== openOrders ||
+          if (('incomplete' in orders && orders.incomplete) || !ordersRead?.fresh ||
+              ordersRead.scope !== scope || ordersRead.data !== openOrders ||
+              (ordersRead.data.current && !ordersRead.data.current()) ||
               !sameOrders(openOrders, orders)) await refresh(false, orders);
           return;
         }
@@ -272,7 +277,8 @@ export function usePolymarketPortfolioData({
   return {
     portfolio,
     ordersKnown: ordersRead?.scope === scope,
-    ordersFresh: ordersRead?.scope === scope && ordersRead.fresh && ordersRead.data === openOrders,
+    ordersFresh: ordersRead?.scope === scope && ordersRead.fresh && ordersRead.data === openOrders &&
+      (!ordersRead.data.current || ordersRead.data.current()),
     positionsFresh: verified?.scope === scope && verified.data === portfolio,
     cashBalance,
     // Retain the last confirmed commitment alongside its old balance while

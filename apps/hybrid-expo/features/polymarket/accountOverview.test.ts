@@ -125,6 +125,20 @@ test('Wallet exposes a native breakdown, labels P&L scope, preserves tabs and ha
   h.close();
 });
 
+test('an identical quiet order poll recovers a retired snapshot with a new account read', async () => {
+  let live = true;
+  const h = await mount(Object.assign([buy], { current: () => live }));
+  assert.equal(h.button('Withdraw').disabled, false);
+  let reads = 0;
+  h.data.readPositions = async () => { reads++; return portfolio; };
+  live = false;
+  h.data.orders = Object.assign([{ ...buy }], { current: () => true });
+  await h.refresh(7000);
+  assert.equal(reads, 1);
+  assert.equal(h.button('Withdraw').disabled, false);
+  h.close();
+});
+
 test('failed cash or order reads keep context, close old handlers and recover in place without replay', async () => {
   const h = await mount();
   const withdraw = h.button('Withdraw').onPress;

@@ -375,7 +375,8 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
   }, [activeView, pendingOpenOrders.length, slug, poly.polygonAddress, poly.tradingAddress]);
 
   async function handleCancelOrder(orderId: string) {
-    if (!poly.client || cancellingOrderId) return;
+    // Preview routes through OrderManager. A stale legacy handler must never bypass its hold.
+    if (isPolymarketPreviewEnabled() || !poly.client || cancellingOrderId) return;
     setCancellingOrderId(orderId);
     try {
       const result = await cancelOrder(poly.client, orderId);

@@ -46,16 +46,16 @@ export async function readExposure(secure: SecureClient, owner: string, target: 
   const selected = await verifyMarket(target, signal);
   if (!sameOwner() || !selected) return null;
   const eventId = [selected.event.id];
-  const [held, closed, activity, orders] = await Promise.all([
+  const orders = await fetchOpenOrders(secure).catch(() => null);
+  const [held, closed, activity] = await Promise.all([
     secure.listPositions({
       eventId, status: PositionStatus.Open, filterType: PositionFilterType.Tokens, filterAmount: 0,
       includeArchived: true, pageSize: 100,
     }, { signal }).firstPage(),
     secure.listPositions({ eventId, status: PositionStatus.Closed, pageSize: 100 }, { signal }).firstPage().catch(() => null),
     secure.listActivity({ eventId, window: 'full', pageSize: 100 }, { signal }).firstPage().catch(() => null),
-    fetchOpenOrders(secure).catch(() => null),
   ]);
-  if (!sameOwner()) return null;
+  if (!sameOwner() || (orders?.current && !orders.current())) return null;
   const rows = [...held.items, ...closed?.items ?? [], ...activity?.items ?? []];
   if (rows.some(row => row.wallet.toLowerCase() !== owner.toLowerCase())) return null;
   const match = held.items.filter(row => row.assetId === selected.link.assetId);
@@ -81,7 +81,7 @@ export async function readExposure(secure: SecureClient, owner: string, target: 
   const status = eventStatus === 'Open' ? positionStatus({ ...selected, line: selected.direct }, holding, at) : eventStatus;
   const book = status === 'Open' && inventory
     ? await fetchOrderbook(holding.assetId).catch(() => null) : null;
-  if (!sameOwner()) return null;
+  if (!sameOwner() || (orders?.current && !orders.current())) return null;
   const verified = book?.assetId === holding.assetId &&
     book.conditionId?.toLowerCase() === selected.link.conditionId.toLowerCase() ? book : null;
   const quote = verified && inventory?.free ? buildExecutableSellQuote(verified, inventory.free) : null;

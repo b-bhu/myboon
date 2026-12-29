@@ -97,6 +97,7 @@ export function polymarketView(realPositions = false, realCards = false, preview
         },
       }),
     },
+    '@/features/polymarket/OrderManager': { OrderManager: 'OrderManager', useOrderLabels: () => undefined },
     '@/features/portfolio/polymarket/usePolymarketCashOut': {
       usePolymarketCashOut: () => ({
         cashOutPosition: null, handleCancel: forbidden, handleCashOut: forbidden, collect: forbidden,
