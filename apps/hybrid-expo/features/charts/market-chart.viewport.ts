@@ -167,7 +167,7 @@ export function toMarketChartViewport(
 }
 
 export function findCandleIndexByTime(
-  candles: readonly MarketCandle[],
+  candles: readonly Pick<MarketCandle, 'timeMs'>[],
   timeMs: number | null,
 ): number | null {
   if (timeMs === null) return null;
@@ -188,7 +188,7 @@ function boundedSpan(
 }
 
 function findTimestampInsertionIndex(
-  candles: readonly MarketCandle[],
+  candles: readonly Pick<MarketCandle, 'timeMs'>[],
   timeMs: number,
 ): number {
   let low = 0;
@@ -202,7 +202,7 @@ function findTimestampInsertionIndex(
 }
 
 function binarySearchExact(
-  candles: readonly MarketCandle[],
+  candles: readonly Pick<MarketCandle, 'timeMs'>[],
   timeMs: number,
 ): number {
   let low = 0;

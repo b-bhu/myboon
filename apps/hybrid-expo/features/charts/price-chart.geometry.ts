@@ -1,5 +1,5 @@
 import { xForCandleIndex, yForPrice, type MarketChartGeometry } from './market-chart.geometry';
-import type { IndexViewport, MarketCandle } from './market-chart.types';
+import type { IndexViewport, MarketSample } from './market-chart.types';
 import { clamp, clampViewport, createInitialViewport } from './market-chart.viewport';
 
 const stops = [34, 24, 17, 12, 8];
@@ -9,7 +9,7 @@ export interface PriceRange {
   readonly endTimeMs: number;
 }
 
-function lowerBound(data: readonly MarketCandle[], time: number, after = false) {
+function lowerBound(data: readonly MarketSample[], time: number, after = false) {
   let lo = 0;
   let hi = data.length;
   while (lo < hi) {
@@ -20,7 +20,16 @@ function lowerBound(data: readonly MarketCandle[], time: number, after = false) 
   return lo;
 }
 
-export function openingWindow(data: readonly MarketCandle[], range?: PriceRange, count?: number) {
+export function closestSampleTime(data: readonly MarketSample[], time: number) {
+  const next = lowerBound(data, time);
+  if (next === 0) return data[0].timeMs;
+  const earlier = data[next - 1].timeMs;
+  if (next === data.length) return earlier;
+  const later = data[next].timeMs;
+  return time - earlier <= later - time ? earlier : later;
+}
+
+export function openingWindow(data: readonly MarketSample[], range?: PriceRange, count?: number) {
   if (range && Number.isFinite(range.startTimeMs) && Number.isFinite(range.endTimeMs)) {
     const start = lowerBound(data, range.startTimeMs);
     const end = lowerBound(data, range.endTimeMs, true);
@@ -29,8 +38,8 @@ export function openingWindow(data: readonly MarketCandle[], range?: PriceRange,
   return createInitialViewport(data.length, count && Number.isFinite(count) && count > 0 ? count : stops[0], 1);
 }
 
-export function zoomCount(length: number, span: number, direction: 'in' | 'out') {
-  const sizes = stops.map(n => Math.min(length, n));
+export function zoomCount(length: number, span: number, direction: 'in' | 'out', bounds: Bounds = {}) {
+  const sizes = [Infinity, ...stops, 0].map(n => density(length, n, bounds));
   return direction === 'in' ? sizes.find(n => n < span) : sizes.reverse().find(n => n > span);
 }
 
@@ -40,17 +49,19 @@ export interface PriceWindow {
   readonly count: number;
   readonly centerTimeMs?: number;
   readonly focalX?: number;
+  readonly relativeX?: number;
 }
 
-export function resolveWindow(data: readonly MarketCandle[], window: PriceWindow): IndexViewport {
+export function resolveWindow(data: readonly MarketSample[], window: PriceWindow): IndexViewport {
   const end = window.endTimeMs === null ? data.length : lowerBound(data, window.endTimeMs, true);
   return clampViewport({ start: end - window.count, end }, data.length, 1);
 }
 
 export function priceGeometry(
-  data: readonly MarketCandle[], requested: IndexViewport, width: number, height: number,
+  data: readonly MarketSample[], requested: IndexViewport, width: number, height: number,
   axisWidth: number, font: number, quote?: number | null, centerTimeMs?: number,
   scale = 1, focalX?: number,
+  options: { includePrices?: readonly number[]; levels?: readonly number[]; relativeX?: number } = {},
 ) {
   const plotLeft = 4;
   const plotRight = width - axisWidth;
@@ -78,10 +89,12 @@ export function priceGeometry(
 
   // Slot centers are half a pitch from the edge. The full plot includes
   // the live allowance, even when historical candles occupy that space.
+  if (options.relativeX !== undefined) focalX = plotLeft + options.relativeX * plotWidth;
   const projectedStart = centerTimeMs === undefined ? requested.start
     : clamp(indexForTime(centerTimeMs) + 0.5 - (focalX === undefined ? horizontalSpan / 2 : (focalX - plotLeft) / pitch), 0, data.length - span);
   // Round-tripping epoch milliseconds can put an exact slot boundary a few
   // billionths below its index. Avoid including a phantom preceding candle.
+  if (!Number.isFinite(projectedStart) || !Number.isFinite(horizontalSpan)) return null;
   const nearest = Math.round(projectedStart);
   const start = Math.abs(projectedStart - nearest) < 1e-7 ? nearest : projectedStart;
   const viewport = { start, end: start + span };
@@ -89,14 +102,36 @@ export function priceGeometry(
   const visibleStartIndex = Math.floor(viewport.start);
   const visibleEndIndex = Math.min(data.length, Math.ceil(viewport.start + horizontalSpan)) - 1;
   const live = quote != null && Number.isFinite(quote) ? quote : null;
-  let low = live ?? Infinity;
-  let high = live ?? -Infinity;
+  let low = Infinity;
+  let high = -Infinity;
   let maximumVolume = 0;
   for (let i = visibleStartIndex; i <= visibleEndIndex; i++) {
     const row = data[i];
-    low = Math.min(low, row.low);
-    high = Math.max(high, row.high);
-    maximumVolume = Math.max(maximumVolume, row.volume ?? 0);
+    if ('value' in row) {
+      low = Math.min(low, row.value);
+      high = Math.max(high, row.value);
+    } else {
+      low = Math.min(low, row.low);
+      high = Math.max(high, row.high);
+      maximumVolume = Math.max(maximumVolume, row.volume ?? 0);
+    }
+  }
+  if (live !== null && centerTimeMs === undefined && requested.end === data.length) {
+    low = Math.min(low, live);
+    high = Math.max(high, live);
+  }
+  const room = (high - low) * 0.65 * clamp((span - 22) / 12, 0, 1);
+  const floor = low - room;
+  const ceiling = high + room;
+  for (const value of options.levels ?? []) {
+    if (!Number.isFinite(value)) continue;
+    low = Math.max(floor, Math.min(low, value));
+    high = Math.min(ceiling, Math.max(high, value));
+  }
+  for (const value of options.includePrices ?? []) {
+    if (!Number.isFinite(value)) continue;
+    low = Math.min(low, value);
+    high = Math.max(high, value);
   }
   const pad = high === low ? Math.max(Math.abs(low) * 0.005, 1e-8) : (high - low) * 0.08;
   const midpoint = low + (high - low) / 2;
@@ -149,8 +184,16 @@ export function inspectionTime(time: number) {
   return `${month} ${date.getUTCDate()} ${date.toISOString().slice(11, 16)} UTC`;
 }
 
-export function density(length: number, count: number) {
-  return Math.min(length, clamp(count, 8, 34));
+interface Bounds {
+  minimumVisibleCandles?: number;
+  maximumVisibleCandles?: number;
+}
+export function density(length: number, count: number, bounds: Bounds = {}) {
+  const min = bounds.minimumVisibleCandles;
+  const max = bounds.maximumVisibleCandles;
+  const lower = min && Number.isFinite(min) && min > 0 ? Math.max(1, min) : 8;
+  const upper = max && Number.isFinite(max) && max > 0 ? Math.max(1, max) : 34;
+  return Math.min(length, clamp(count, Math.min(lower, upper), upper));
 }
 
 export function panWindow(plot: PriceProjection, count: number, length: number, dx: number): PriceWindow {
@@ -168,4 +211,20 @@ export function focalWindow(plot: PriceProjection, length: number, count: number
   const pitch = plot.pitch * (g.viewport.end - g.viewport.start) / count;
   if (plot.atLiveEdge && slot - (x - g.plotLeft) / pitch >= length - count - 1e-7) return { count, endTimeMs: null };
   return { count, endTimeMs: time, centerTimeMs: time, focalX: x };
+}
+
+export function sampleValue(row: MarketSample) {
+  return 'value' in row ? row.value : row.close;
+}
+
+export function visibleLine(data: readonly MarketSample[], plot: PriceProjection) {
+  const g = plot.geometry;
+  let path = '';
+  const last = Math.min(data.length - 1, g.visibleEndIndex + 1);
+  for (let i = Math.max(0, g.visibleStartIndex - 1); i <= last; i++) {
+    const x = xForCandleIndex(g, i);
+    const y = plot.yForValue(sampleValue(data[i]));
+    if (Number.isFinite(x) && Number.isFinite(y)) path += (path ? 'L' : 'M') + x.toFixed(2) + ',' + y.toFixed(2);
+  }
+  return path;
 }

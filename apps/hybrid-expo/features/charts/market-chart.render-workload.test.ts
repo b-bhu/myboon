@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildCandlestickPaths, buildVolumePaths, xForCandleIndex } from './market-chart.geometry';
-import { openingWindow, priceGeometry, resolveWindow, zoomCount } from './price-chart.geometry';
+import { visibleLine, openingWindow, priceGeometry, resolveWindow, zoomCount } from './price-chart.geometry';
 import { normalizeMarketCandles } from './market-chart.normalization';
 
 function bars(length: number) {
@@ -75,7 +75,8 @@ test('MC1517-08/10 zero size suspends drawing, only visible rows enter both path
     assert.equal(priceGeometry(data, window, 320, 0, 60, 11), null);
     for (const width of [320, 375, 390, 430]) {
       for (const span of [34, 24, 8]) {
-        const g = priceGeometry(data, { start: length - span, end: length }, width, 320, 60, 11)!.geometry;
+        const plot = priceGeometry(data, { start: length - span, end: length }, width, 320, 60, 11)!;
+        const g = plot.geometry;
         const reads: number[] = [];
         const observed = new Proxy(data, {
           get(target, key, receiver) {
@@ -88,8 +89,20 @@ test('MC1517-08/10 zero size suspends drawing, only visible rows enter both path
         assert.equal(reads.length, span * 2);
         assert.equal(Math.min(...reads), length - span);
         assert.equal(Math.max(...reads), length - 1);
+        reads.length = 0;
+        assert.doesNotMatch(visibleLine(observed, plot), /NaN|Infinity/);
+        assert.equal(reads.length, span + 1);
+        assert.equal(Math.min(...reads), length - span - 1);
         assert.ok(g.volumeTop < g.priceBottom);
       }
     }
   }
+});
+
+test('MC1517-03 malformed adapter bypass cannot inject nonfinite path commands', () => {
+  const data = bars(3);
+  const plot = priceGeometry(data, openingWindow(data), 390, 340, 60, 11)!;
+  const rows = [{ ...data[0], open: NaN, close: Infinity, volume: Infinity }, ...data.slice(1)];
+  for (const d of [visibleLine(rows, plot), ...Object.values(buildCandlestickPaths(rows, plot.geometry)),
+    ...Object.values(buildVolumePaths(rows, plot.geometry, true))]) assert.doesNotMatch(d, /NaN|Infinity/);
 });

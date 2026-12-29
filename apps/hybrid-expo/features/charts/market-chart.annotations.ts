@@ -31,7 +31,7 @@ interface AnnotationPoint {
 
 export function createMarketChartAnnotationLayouts(
   annotations: readonly MarketChartAnnotation[],
-  candles: readonly MarketCandle[],
+  candles: readonly Pick<MarketCandle, 'timeMs'>[],
   geometry: MarketChartGeometry,
   style: 'cluster' | 'candle' = 'cluster',
 ): MarketChartAnnotationLayout[] {

@@ -14,7 +14,7 @@ export {
   type RsiPoint,
 } from '@/features/charts/market-chart.rsi';
 export { RsiPane, useRsiPaneOpen } from '@/features/charts/market-chart.rsi-pane';
-export { normalizeMarketCandles } from '@/features/charts/market-chart.normalization';
+export { normalizeMarketCandles, normalizeMarketPoints } from '@/features/charts/market-chart.normalization';
 export {
   chartStoryMarkersToAnnotations,
   type ChartStoryMarker,
@@ -24,11 +24,17 @@ export type {
   MarketChartAnnotation,
   MarketChartLayers,
   MarketChartMode,
-  MarketChartProps,
+  MarketChartProps, MarketChartV2Props, LegacyMarketChartProps, MarketPoint, MarketSample, MarketSeries,
+  MarketInterval, IntervalIntent, MarketLevel, LevelVisibility, MarketDrawing, MarketStudy, MarketChartAction,
+  MarketLayer, MarketLayerState, ChartProjection,
   MarketChartSelection,
   MarketChartStatus,
   MarketChartViewport,
 } from '@/features/charts/market-chart.types';
 export { PriceChartPlot, PriceChartPanel, type PriceChartProps, type PriceControls } from './price-chart';
 export { priceGeometry, type PriceRange } from './price-chart.geometry';
-export type { MarketCandleValidationIssue, NormalizedMarketCandles } from './market-chart.normalization';
+export type { MarketCandleValidationCode, MarketCandleValidationIssue, NormalizedMarketCandles } from './market-chart.normalization';
+export { ChartSheet } from './price-chart.controls';
+export { validLevels, levelLayout } from './market-chart.levels';
+export { validIntervals, equivalentInterval, pinchTarget, type IntervalReply, type HistoryPage, resolveInterval, requestPage, finishPage, type MarketSnapshot, type HistoryState } from './market-chart.interval';
+export { MarketChartSplit, type MarketChartSplitProps } from './market-chart.split';

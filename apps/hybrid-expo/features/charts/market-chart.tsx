@@ -1,3 +1,4 @@
+import { PriceChartPlot, priceProps } from './price-chart';
 import {
   useCallback,
   useEffect,
@@ -54,7 +55,7 @@ import {
 import type {
   IndexViewport,
   MarketChartAnnotation,
-  MarketChartProps,
+  MarketChartProps, LegacyMarketChartProps,
   MarketChartStatus,
 } from '@/features/charts/market-chart.types';
 import {
@@ -110,7 +111,11 @@ type KeyLikeEvent = {
   readonly preventDefault?: () => void;
 };
 
-export function MarketChart({
+export function MarketChart(props: MarketChartProps) {
+  return props.preset === 'v2' ? <PriceChartPlot {...priceProps(props)} /> : <LegacyMarketChart {...props} />;
+}
+
+function LegacyMarketChart({
   seriesKey,
   overlay,
   includePrices,
@@ -142,7 +147,7 @@ export function MarketChart({
   annotationStyle = 'cluster',
   selectedAnnotationId = null,
   onAnnotationSelectionChange,
-}: MarketChartProps) {
+}: LegacyMarketChartProps) {
   const [width, setWidth] = useState(0);
   const [viewport, setViewport] = useState<IndexViewport>(() => (
     createInitialViewport(candles.length, initialVisibleCandles, minimumVisibleCandles)

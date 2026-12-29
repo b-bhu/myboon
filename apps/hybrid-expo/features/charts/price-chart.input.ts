@@ -1,8 +1,10 @@
 import { useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import { AppState, Platform, type View } from 'react-native';
+import { SplitCapture } from './market-chart.split';
 import { NavigationContext } from '@react-navigation/native';
 import { Gesture } from 'react-native-gesture-handler';
 import { useReducedMotion } from 'react-native-reanimated';
+import type { MarketLayer, MarketLayerState } from './market-chart.types';
 import { clamp } from './market-chart.viewport';
 import { density, focalWindow, panWindow, type PriceProjection, type PriceWindow } from './price-chart.geometry';
 
@@ -11,6 +13,13 @@ const HOLD_MS = 320;
 type Region = 'plot' | 'price' | 'time';
 interface Input {
   plot: PriceProjection | null;
+  layer?: MarketLayer;
+  layerState: MarketLayerState;
+  bounds: { minimumVisibleCandles?: number; maximumVisibleCandles?: number };
+  onPinch?: (count: number, time: number, x: number, phase: 'move' | 'settle') => string | undefined;
+  cancelPinch: (requestId: string) => void;
+  pinned?: boolean;
+  firstTime: number;
   window: PriceWindow;
   length: number;
   scale: number;
@@ -24,19 +33,40 @@ interface Input {
 }
 
 function owner(current: () => Input) {
-  let mode: Region | 'pending' | 'inspect' | 'pinch' | 'idle' | 'decay' = 'idle';
+  let mode: Region | 'edit' | 'pending' | 'inspect' | 'pinch' | 'idle' | 'decay' = 'idle';
   let start: Input | undefined;
   let origin = { x: 0, y: 0 };
   let focal = 0;
+  let hit: string | null = null;
+  let editId: string | null = null;
+  let pinchEnd: { count: number; x: number } | undefined;
+  let settled: { count: number; x: number } | undefined;
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  // Only cancellation of this gesture needs its own issued ID. Snapshot owns
+  // pending projection validity, including requests from earlier gestures.
+  let pinchRequest: string | undefined;
+  let originDx = 0;
   let previousDx: number | undefined;
   let moving = false;
   let holdEligible = false;
   let frame: number | undefined;
   let generation = 0;
-  let active = true;
+  let enabled = true;
+  const locks = new Set<string>();
+  const active = () => enabled && !locks.size;
 
   function cancel(clear = true) {
     generation++;
+    if (pinchRequest !== undefined) current().cancelPinch(pinchRequest);
+    pinchRequest = undefined;
+    hit = null;
+    if (editId !== null) start?.layer?.cancel?.(editId);
+    editId = null;
+    if (settle !== undefined) clearTimeout(settle);
+    settle = undefined;
+    pinchEnd = undefined;
+    settled = undefined;
+    originDx = 0;
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
     if (previousDx !== undefined) current().lockAxis(null);
@@ -47,20 +77,30 @@ function owner(current: () => Input) {
   }
 
   function begin(region: Region, x: number, y: number) {
-    if (!active || !current().plot) return;
+    if (!active() || !current().plot || mode === 'edit') return;
     if (region === 'plot' && (mode === 'pinch' || mode === 'price' || mode === 'time')) return;
     cancel();
     holdEligible = region === 'plot';
     origin = { x, y };
     start = current();
     mode = region === 'plot' ? 'pending' : region;
+    if (region === 'plot' && start.plot && start.layer?.edit) {
+      hit = start.layer.hitHandle?.(start.plot, x, y) ?? start.layer.hitTest?.(start.plot, x, y) ?? null;
+    }
   }
 
   function pan(dx: number) {
     if (!start?.plot) return false;
     if (dx === previousDx) return moving;
     if (previousDx === undefined) current().lockAxis(start.plot.geometry.width - start.plot.geometry.plotRight);
+    // A prepend changes the clamping boundary while the finger may still be down.
+    if ((start.firstTime !== current().firstTime || start.length !== current().length) && current().plot) {
+      originDx = previousDx ?? 0;
+      start = current();
+    }
     previousDx = dx;
+    if (!start.plot) return false;
+    dx -= originDx;
     // Reversing a drag must restore the historical anchor even at the live boundary.
     const next = dx === 0 ? start.window : panWindow(start.plot, start.window.count, start.length, dx);
     current().move(next);
@@ -93,7 +133,7 @@ function owner(current: () => Input) {
   function doubleTap(region: Region) {
     const tap = Gesture.Tap().runOnJS(true).numberOfTaps(2).maxDuration(HOLD_MS - 1).maxDistance(8);
     return tap.onEnd((_, success) => {
-      if (active && success) {
+      if (active() && success && mode !== 'edit' && mode !== 'pinch') {
         cancel();
         current().reset(region);
       }
@@ -108,7 +148,7 @@ function owner(current: () => Input) {
         if (region === 'price') {
           current().magnify(clamp(start.scale * Math.exp(-e.translationY / 160), 0.25, 8));
         } else {
-          const count = density(start.length, start.window.count * Math.exp(-e.translationX / 160));
+          const count = density(start.length, start.window.count * Math.exp(-e.translationX / 160), start.bounds);
           const g = start.plot.geometry;
           const centerTimeMs = start.plot.timeForX((g.plotLeft + g.plotRight) / 2);
           current().move(start.window.endTimeMs === null ? { count, endTimeMs: null }
@@ -121,7 +161,8 @@ function owner(current: () => Input) {
 
   // Native delayed activation owns the timer. Track radial drift separately:
   // the platform's touch slop is not necessarily eight logical units.
-  const hold = Gesture.Pan().runOnJS(true).activateAfterLongPress(HOLD_MS).maxPointers(1);
+  // Keep movement alone from activating the delayed recognizer.
+  const hold = Gesture.Pan().runOnJS(true).activateAfterLongPress(HOLD_MS).minDistance(100000).maxPointers(1);
   hold.onBegin(e => begin('plot', e.x, e.y))
     .onTouchesMove(e => {
       const t = e.allTouches[0];
@@ -131,32 +172,52 @@ function owner(current: () => Input) {
     })
     .onStart(e => {
       if (!holdEligible || mode !== 'pending' || !start?.plot || Math.hypot(e.x - origin.x, e.y - origin.y) >= 8) return;
+      if (activateEdit()) { holdOwnsEdit = true; return; }
       mode = 'inspect';
       current().inspect(start.plot.nearest(e.x));
     })
     .onUpdate(e => {
       const { plot, inspect } = current();
+      if (mode === 'edit' && holdOwnsEdit) edit(e.x, e.y, 'move');
       if (mode === 'inspect' && plot) inspect(plot.nearest(e.x));
     })
+    .onEnd((e, success) => { if (holdOwnsEdit) finishEdit(e.x, e.y, success); })
     .onFinalize(() => {
+      if (holdOwnsEdit && mode === 'edit') cancel();
       holdEligible = false;
-      if (mode === 'inspect') cancel();
+      if (mode === 'inspect') cancel(!current().pinned);
     });
 
+  // Android resets translation at activation. Local x retains the distance to touch-down.
+  function translation(e: { x: number; translationX: number }) {
+    return Number.isFinite(e.x) ? e.x - origin.x : e.translationX;
+  }
   const drag = Gesture.Pan().runOnJS(true).activeOffsetX([-8, 8]).failOffsetY([-8, 8]);
-  drag.onStart(() => { if (mode === 'pending') mode = 'plot'; })
-    .onUpdate(e => { if (mode === 'plot') pan(e.translationX); })
+  drag.onStart(() => {
+    if ((mode === 'pending' || mode === 'plot') && !activateEdit()) mode = 'plot';
+  })
+    .onUpdate(e => {
+      if (mode === 'edit' && !holdOwnsEdit) edit(e.x, e.y, 'move');
+      else if (mode === 'plot') pan(translation(e));
+    })
     .onEnd((e, success) => {
+      if (!holdOwnsEdit) finishEdit(e.x, e.y, success);
       if (mode === 'plot') {
-        if (success) release(e.translationX, e.velocityX);
+        if (success) release(translation(e), e.velocityX);
         else cancel();
       }
     })
-    .onFinalize(() => { if (mode === 'pending' || mode === 'plot') cancel(); });
+    .onFinalize(() => { if (mode === 'pending' || mode === 'plot' || (mode === 'edit' && !holdOwnsEdit)) cancel(); });
 
+  function settlePinch() {
+    if (mode !== 'pinch' || !pinchEnd) return;
+    settled = pinchEnd;
+    pinchRequest = current().onPinch?.(pinchEnd.count, focal, pinchEnd.x, 'settle');
+    pinchEnd = undefined;
+  }
   const pinch = Gesture.Pinch().runOnJS(true);
   pinch.onTouchesDown(e => {
-      if (e.numberOfTouches !== 2 || e.allTouches.length < 2 || mode === 'price' || mode === 'time' || !active || !current().plot) return;
+      if (e.numberOfTouches !== 2 || e.allTouches.length < 2 || mode === 'price' || mode === 'time' || !active() || !current().plot) return;
       cancel();
       start = current();
       mode = 'pinch';
@@ -164,24 +225,84 @@ function owner(current: () => Input) {
     })
     .onUpdate(e => {
       if (mode !== 'pinch' || !start?.plot || e.numberOfPointers < 2 || !Number.isFinite(e.focalX) || !(e.scale > 0)) return;
-      const count = density(start.length, start.window.count / e.scale);
+      const requested = start.window.count / e.scale;
+      const previous = pinchEnd ?? settled;
+      if (previous?.count === requested && previous.x === e.focalX) return;
+      current().onPinch?.(requested, focal, e.focalX, 'move');
+      pinchEnd = { count: requested, x: e.focalX };
+      // Stationary fingers must not leave an eligible split waiting for another event.
+      if (current().onPinch) {
+        if (settle !== undefined) clearTimeout(settle);
+        const id = generation;
+        const pending = pinchEnd;
+        settle = setTimeout(() => {
+          if (id === generation && pending === pinchEnd) settlePinch();
+        }, 120);
+      }
+      const count = density(start.length, pinchEnd.count, start.bounds);
       current().move(focalWindow(start.plot, start.length, count, focal, e.focalX));
     })
-    .onFinalize(() => { if (mode === 'pinch') cancel(); });
+    .onFinalize((_, success) => {
+      if (mode !== 'pinch') return;
+      if (success) {
+        settlePinch();
+        // A successful release hands the settled request over to the host.
+        pinchRequest = undefined;
+      }
+      cancel();
+    });
+
+  function edit(x: number, y: number, phase: 'start' | 'move' | 'end') {
+    const plot = current().plot;
+    if (mode !== 'edit' || editId === null || !plot || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    current().layer?.edit?.(editId, { timeMs: plot.timeForX(x), value: plot.valueForY(y) }, phase, current().layerState);
+  }
+  // A hit is only a candidate until a native pan enters ACTIVE.
+  let holdOwnsEdit = false;
+  function activateEdit() {
+    if (hit === null || !current().layer?.edit) return false;
+    holdOwnsEdit = false;
+    editId = hit;
+    mode = 'edit';
+    edit(origin.x, origin.y, 'start');
+    return true;
+  }
+  function finishEdit(x: number, y: number, success: boolean) {
+    if (mode !== 'edit') return;
+    if (success) {
+      edit(x, y, 'end');
+      editId = null;
+    }
+    cancel();
+  }
 
   return {
     plot: Gesture.Simultaneous(hold, drag, pinch, doubleTap('plot')),
     price: axis('price'), time: axis('time'), cancel,
-    isActive: () => active,
+    isActive: active,
+    isEnabled: () => enabled,
+    capture(key: string, held: boolean, clear = true) {
+      if (held) {
+        locks.add(key);
+        cancel(clear);
+      } else locks.delete(key);
+    },
+    editing: () => editId ?? hit,
     enable(value: boolean) {
-      active = value;
-      if (!value) { cancel(); current().interrupt(); }
+      enabled = value;
+      if (!value) {
+        locks.delete('annotation');
+        locks.delete('overlay');
+        locks.delete('toolbar');
+        cancel();
+        current().interrupt();
+      }
     },
     wheel(x: number, delta: number) {
       const { plot, window, length, move } = current();
-      if (!active || !plot || !delta || x > plot.geometry.plotRight || !Number.isFinite(x)) return;
+      if (!active() || !plot || !delta || x > plot.geometry.plotRight || !Number.isFinite(x)) return;
       cancel();
-      const count = density(length, window.count * Math.exp(delta * 0.002));
+      const count = density(length, window.count * Math.exp(delta * 0.002), current().bounds);
       if (count === window.count) return;
       // Keep a clamped focal point reversible across wheel events at the same x.
       const time = window.focalX === x && window.centerTimeMs !== undefined
@@ -197,20 +318,35 @@ export function usePriceInput(input: Omit<Input, 'reduced'>) {
   const host = useRef<View>(null);
   const latest = useRef({ ...input, reduced });
   const gestures = useMemo(() => owner(() => latest.current), []);
-  useLayoutEffect(() => { latest.current = { ...input, reduced }; });
-  const width = input.plot?.geometry.width;
-  const height = input.plot?.geometry.height;
+  useLayoutEffect(() => {
+    const id = gestures.editing();
+    const previous = latest.current.layerState;
+    if (id !== null && (!input.layer?.edit || (!input.layer.hitTest && !input.layer.hitHandle) ||
+      (previous.onDrawingsChange && !input.layerState.onDrawingsChange) ||
+      (previous.drawings?.some(d => d.id === id) && !input.layerState.drawings?.some(d => d.id === id)))) {
+      gestures.cancel();
+    }
+    latest.current = { ...input, reduced };
+  });
+  const capture = useContext(SplitCapture);
+  useLayoutEffect(() => {
+    const change = (held: boolean) => gestures.capture('split', held);
+    change(!!capture?.active);
+    capture?.listeners.add(change);
+    return () => { capture?.listeners.delete(change); };
+  }, [capture, gestures]);
+  const ready = !!input.plot;
   useLayoutEffect(() => {
     let foreground = !AppState.currentState || AppState.currentState === 'active';
     let focused = navigation?.isFocused() ?? true;
-    const sync = () => gestures.enable(Boolean(width && height && foreground && focused));
+    const sync = () => gestures.enable(Boolean(ready && foreground && focused));
     sync();
     const sub = AppState.addEventListener('change', state => { foreground = state === 'active'; sync(); });
     const blur = navigation?.addListener('blur', () => { focused = false; sync(); });
     const focus = navigation?.addListener('focus', () => { focused = true; sync(); });
     const node = Platform.OS === 'web' ? host.current as unknown as HTMLElement : null;
     function wheel(event: WheelEvent) {
-      if (!node || !foreground || !focused) return;
+      if (!node || !foreground || !focused || !gestures.isActive()) return;
       event.preventDefault();
       gestures.wheel(event.clientX - node.getBoundingClientRect().left, event.deltaY);
     }
@@ -222,6 +358,6 @@ export function usePriceInput(input: Omit<Input, 'reduced'>) {
       focus?.();
       node?.removeEventListener('wheel', wheel);
     };
-  }, [gestures, navigation, width, height]);
-  return { gestures, host };
+  }, [gestures, navigation, ready]);
+  return { gestures, host, releaseDivider: capture?.release };
 }
