@@ -45,7 +45,7 @@ export function daysBefore(cutoff: string, days: number) {
 
 const PAGE_SIZE = 500;
 const windowSql = `from atlas.entity_items i join atlas.entities e on e.id = i.main_entity_id
-  where i.occurred_at >= $1::timestamptz - interval '168 hours'
+  where (to_jsonb(i)->>'replay_batch_id') is null and i.occurred_at >= $1::timestamptz - interval '168 hours'
     and i.occurred_at < $1::timestamptz and i.created_at < $1::timestamptz`;
 const timestamp = (field: string) => `to_char(${field} at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
@@ -111,7 +111,7 @@ export async function readSnapshotRows(client: pg.PoolClient): Promise<Discovery
     from atlas.item_market_evidence m
     join atlas.entity_items i on i.id=m.item_id and i.story_revision=m.revision
     join atlas.entities e on e.id=i.main_entity_id and m.asset_id::text=to_jsonb(e)->>'primary_asset_id'
-    where m.cutoff <= $1 and m.recorded_at <= $1 and m.policy='item-market-v1'
+    where (to_jsonb(i)->>'replay_batch_id') is null and m.cutoff <= $1 and m.recorded_at <= $1 and m.policy='item-market-v1'
       and i.occurred_at >= $1::timestamptz - interval '168 hours'
       and i.occurred_at < $1 and i.created_at < $1
     order by i.id, m.cutoff desc, m.recorded_at desc, m.instrument`, [cutoff]);

@@ -146,8 +146,8 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
    * items dated inside the last 7 days, newest latest item first, capped at
    * MAX_ATLAS_STORIES. Counted here from one bounded read, no database view.
    */
-  async function atlasSelectedEntities(): Promise<SelectedEntity[]> {
-    const ranked = await atlasEligibleEntityIds()
+  async function atlasSelectedEntities(isolateReplay: boolean): Promise<SelectedEntity[]> {
+    const ranked = await atlasEligibleEntityIds(isolateReplay)
     if (ranked.length === 0) return []
     const candidates = ranked.slice(0, ATLAS_CANDIDATE_LIMIT)
     const params = new URLSearchParams({
@@ -166,14 +166,16 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
   }
 
   /** Eligible entity ids (valid UUIDs), newest latest development first. */
-  async function atlasEligibleEntityIds(): Promise<string[]> {
+  async function atlasEligibleEntityIds(isolateReplay: boolean): Promise<string[]> {
     const now = (config.now ?? Date.now)()
     const since = now - ATLAS_WINDOW_MS
     const stats = new Map<string, { count: number, latest: number }>()
     // Offset paging over a live table can skip or double-count a row if the entity
     // manager writes mid-read. Harmless for an eligibility threshold at 1-2 pages.
     for (let page = 0; page < ATLAS_WINDOW_MAX_PAGES; page += 1) {
-      const rows = await rest.readRows<AtlasWindowRow>('public_story_items', atlasWindowParams(since, now, page), 'atlas')
+      const query = atlasWindowParams(since, now, page)
+      if (isolateReplay) query.set('is_replay', 'eq.false')
+      const rows = await rest.readRows<AtlasWindowRow>('public_story_items', query, 'atlas')
       if (rows.length === 0) break
       for (const row of rows) {
         if (typeof row.main_entity_id !== 'string' || !UUID_RE.test(row.main_entity_id)) continue
@@ -216,7 +218,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     return rest.readCount('public_story_items', atlasItemFilterParams(entityId), 'atlas')
   }
 
-  async function atlasStoryMemories(entityIds: string[]): Promise<{
+  async function atlasStoryMemories(entityIds: string[], isolateReplay: boolean): Promise<{
     memoriesByEntity: Map<string, StoryMemory[]>,
     totalsByEntity: Map<string, number>,
   }> {
@@ -224,9 +226,14 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     const totals = new Map<string, number>()
     if (entityIds.length === 0) return { memoriesByEntity: grouped, totalsByEntity: totals }
     await Promise.all(entityIds.filter((entityId) => UUID_RE.test(entityId)).map(async (entityId) => {
+      // Historical imports belong on the timeline only. Keep the live card's
+      // timestamp, headline and threshold independent of a replay.
+      const latest = atlasItemParams(entityId, 1, 0)
+      const count = atlasItemFilterParams(entityId)
+      if (isolateReplay) for (const query of [latest, count]) query.set('is_replay', 'eq.false')
       const [latestRows, total] = await Promise.all([
-        rest.readRows<AtlasItemRow>('public_story_items', atlasItemParams(entityId, 1, 0), 'atlas'),
-        atlasItemsTotal(entityId),
+        rest.readRows<AtlasItemRow>('public_story_items', latest, 'atlas'),
+        rest.readCount('public_story_items', count, 'atlas'),
       ])
       const expected = total > 0 ? 1 : 0
       const memory = atlasMemory(latestRows[0], entityId)
@@ -429,7 +436,8 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
       (config.rankedDiscovery ?? (process.env.STORY_RANKED_DISCOVERY === 'true')) && maxAge !== null
     if (raw && !cursor && (!rankedCursor || !ranked)) return c.json({error:'Invalid Stories cursor'},400)
     try {
-      const states = await rest.readRows<{reviewed:boolean}>('story_switch',new URLSearchParams({select:'reviewed'}),'atlas')
+      const states = await rest.readRows<{reviewed:boolean; replay_isolated?:boolean}>('story_switch',
+        new URLSearchParams({select:legacy ? '*' : 'reviewed'}),'atlas')
       const state = states[0]
       if (states.length !== 1 || typeof state?.reviewed !== 'boolean') throw new Error('Story review state unavailable')
       if (rankedCursor && rankedCursor.reviewed !== state.reviewed) return c.json({error:'Invalid Stories cursor'},400)
@@ -462,8 +470,12 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
         return c.json({ stories, nextCursor: state.reviewed && rows.length > page.length && tail ? cursorFor('stories',tail.latest_at,tail.id) : null })
       }
       if (cursor) return c.json({error:'Invalid Stories cursor'},400)
-      const entities = await listEntities()
-      const { memoriesByEntity, totalsByEntity } = await listMemories(entities.map((entity) => entity.id))
+      // The column is absent on pre-replay installations. Never retry a failed
+      // or malformed post-migration read without the live-only predicate.
+      const isolated = Object.hasOwn(state, 'replay_isolated')
+      if (isolated && state.replay_isolated !== true) throw new Error('Invalid replay isolation')
+      const entities = await listEntities(isolated)
+      const { memoriesByEntity, totalsByEntity } = await listMemories(entities.map((entity) => entity.id), isolated)
       const marketsByEntity = await marketsFor(entities.map(entity => entity.id), c.req.query('markets') === 'spot')
       const stories = entities.flatMap((entity) => {
         const memories = memoriesByEntity.get(entity.id) ?? []

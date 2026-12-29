@@ -49,6 +49,7 @@ export async function loadRecentItems(db: Q, entityId: string, cutoff?: string):
  * Withhold anything we can't establish was already available at the cutoff. */
 export async function loadReplayInputs(
   db: Q, entityId: string, asOf: string | Date, approvals: readonly ProfileApproval[] = profileApprovals(),
+  durable = durableProfiles(),
 ) {
   const cutoff = utcCutoff(asOf);
   if (!isEntityId(entityId) || !cutoff) throw new Error('Invalid replay entity ID or cutoff');
@@ -61,7 +62,7 @@ export async function loadReplayInputs(
   const entity = result.rows[0];
   if (!entity) return null;
   const items = await loadRecentItems(db, entity.id, cutoff);
-  const knowledge = await loadEntityProfile(db, entity.id, cutoff, approvals, durableProfiles());
+  const knowledge = await loadEntityProfile(db, entity.id, cutoff, approvals, durable);
   return { entity, items, knowledge };
 }
 
