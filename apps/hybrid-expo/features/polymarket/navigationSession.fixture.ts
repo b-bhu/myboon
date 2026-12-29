@@ -30,6 +30,10 @@ export function navigationFixture() {
   const modules: Record<string, unknown> = {
     react: React,
     'react-native': {
+      FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent }: {
+        data: unknown[]; renderItem: (input: { item: unknown }) => React.ReactNode;
+        ListHeaderComponent?: React.ReactNode; ListFooterComponent?: React.ReactNode;
+      }) => React.createElement(React.Fragment, null, ListHeaderComponent, data.map(item => renderItem({ item })), ListFooterComponent),
       ActivityIndicator: 'ActivityIndicator', Image: 'Image', Pressable: 'Pressable',
       RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
       Platform: { OS: 'android' },
@@ -74,7 +78,7 @@ export function navigationFixture() {
     },
   };
 
-  function load(file: string, overrides: Record<string, unknown> = {}) {
+  function load(file: string, overrides: Record<string, unknown> = {}, clock: Record<string, unknown> = {}) {
     const source = readFileSync(new URL(file, import.meta.url), 'utf8');
     const code = ts.transpileModule(source, {
       compilerOptions: {
@@ -84,7 +88,7 @@ export function navigationFixture() {
     }).outputText;
     const exports: Record<string, any> = {};
     runInNewContext(code, {
-      exports, React, AbortController, setTimeout, clearTimeout, setInterval, clearInterval,
+      exports, React, AbortController, setTimeout, clearTimeout, setInterval, clearInterval, ...clock,
       requestAnimationFrame: (cb: () => void) => { cb(); return 1; },
       cancelAnimationFrame: () => {},
       require(name: string) {

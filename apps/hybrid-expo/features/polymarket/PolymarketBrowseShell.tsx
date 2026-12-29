@@ -215,10 +215,11 @@ export function BrowseRows({ rows, session, bottom, onRefresh, refreshing }: {
   );
 }
 
-export function BrowseCarousel({ ids, session, stride, children }: {
+export function BrowseCarousel({ ids, session, stride, children, pending }: {
   ids: string[];
   session: Navigation;
   stride: number;
+  pending?: boolean;
   children: ReactNode;
 }) {
   const { state, update } = session;
@@ -228,26 +229,45 @@ export function BrowseCarousel({ ids, session, stride, children }: {
   const restore = useCallback(() => {
     rail.current?.scrollTo({ x: index * stride, animated: false });
   }, [index, stride]);
+  const waiting = pending && id !== state.carouselId;
   useEffect(() => {
     restore();
-    if (id) update({ carouselId: id, carouselIndex: index });
-  }, [restore, id, index, update]);
+    if (id && !waiting) update({ carouselId: id, carouselIndex: index });
+  }, [restore, id, index, update, waiting]);
+  const show = (i: number) => update({ carouselIndex: i, carouselId: ids[i] });
   return (
-    <ScrollView
-      ref={rail}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      decelerationRate="fast"
-      snapToInterval={stride}
-      contentContainerStyle={styles.carousel}
-      onContentSizeChange={restore}
-      onMomentumScrollEnd={event => {
-        const i = nearestAnchor(ids, null, Math.round(event.nativeEvent.contentOffset.x / stride));
-        update({ carouselIndex: i, carouselId: ids[i] });
-      }}
-    >
-      {children}
-    </ScrollView>
+    <>
+      <ScrollView
+        ref={rail}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        decelerationRate="fast"
+        snapToInterval={stride}
+        contentContainerStyle={styles.carousel}
+        onContentSizeChange={restore}
+        onMomentumScrollEnd={event => {
+          show(nearestAnchor(ids, null, Math.round(event.nativeEvent.contentOffset.x / stride)));
+        }}
+      >
+        {children}
+      </ScrollView>
+      {ids.length > 1 && (
+        <View style={styles.indicators}>
+          {ids.map((key, i) => (
+            <Pressable
+              key={key}
+              accessibilityRole="button"
+              accessibilityState={{ selected: index === i }}
+              accessibilityLabel={'Show featured market ' + (i + 1) + ' of ' + ids.length}
+              style={styles.control}
+              onPress={() => show(i)}
+            >
+              <View style={[styles.segment, index === i && styles.highlight]} />
+            </Pressable>
+          ))}
+        </View>
+      )}
+    </>
   );
 }
 
@@ -263,5 +283,8 @@ const styles = StyleSheet.create({
   active: { backgroundColor: semantic.background.lift },
   label: { color: semantic.text.dim, fontSize: 14, fontWeight: '500' },
   selected: { color: semantic.text.primary, fontWeight: '700' },
+  indicators: { flexDirection: 'row', justifyContent: 'center' },
+  segment: { width: 26, height: 4, borderRadius: 2, backgroundColor: tokens.colors.borderMuted },
+  highlight: { backgroundColor: tokens.colors.accent },
   carousel: { paddingHorizontal: 16, gap: 10 },
 });

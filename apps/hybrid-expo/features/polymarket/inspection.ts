@@ -4,6 +4,8 @@ import { assetId, kickoff, label, open } from './catalog/model';
 import { isFastRound } from './catalog/rounds';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
 
+export { inspectPreview, parsePreviewLink, type PreviewLink } from './catalog/previewInspection';
+
 export type InspectedMarket = {
   eventTitle: string;
   marketTitle: string;

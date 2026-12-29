@@ -2,7 +2,10 @@ import { sportForMarketSlug } from '../polymarket.navigation';
 import type { FeedItem, FeedItemMatch, FeedOutcome, FeedResponse, FeedTeam } from '../polymarket.types';
 import { client, protocolVersions } from './client';
 import { discoveryFilters as filters, leagueTags, type PredictionCategory } from './config';
-import { assetId, fixtures, kickoff, label, open, type Market, type Side } from './model';
+import { assetId, fixtures, kickoff, label, open, sortMoneylines, type Market, type Match, type Side } from './model';
+import { categoryFor, fixtureStart, rankPreviews, uniquePreviews, verifiedSportsStatus, type Preview, type PreviewSide } from './discoverHome';
+import { searchRoots } from './discovery';
+import { isFastRound } from './rounds';
 
 function outcome(m: Market, side: Side, name = m.outcomes[side].label) {
   const id = assetId(m, side);
@@ -14,16 +17,20 @@ function outcome(m: Market, side: Side, name = m.outcomes[side].label) {
 
 // A two-team line is one contract. A three-way result uses the Yes asset
 // of each contract, including Draw. Never display half a fixture at a page edge.
-export function moneylineOutcomes(lines: Market[]): FeedOutcome[] {
+function moneylineSides(lines: Market[]): [Market, Side, string][] {
   if (!lines.length || lines.some(m => m.sports.sportsMarketType !== 'moneyline')) return [];
   const single = lines.length === 1;
   if (single && Object.values(lines[0].outcomes).some(s => /^(yes|no)$/i.test(s.label))) return [];
   if (!single && (lines.length !== 3 || !lines.some(m => label(m) === 'Draw') ||
       new Set(lines.map(m => m.conditionId)).size !== lines.length ||
       !lines.every(m => m.groupItemTitle && m.outcomes.yes.label === 'Yes' && m.outcomes.no.label === 'No'))) return [];
-  const sides = single
-    ? [outcome(lines[0], 'yes'), outcome(lines[0], 'no')]
-    : lines.map(m => outcome(m, 'yes', label(m)));
+  return single
+    ? [[lines[0], 'yes', lines[0].outcomes.yes.label], [lines[0], 'no', lines[0].outcomes.no.label]]
+    : lines.map(m => [m, 'yes', label(m)]);
+}
+
+export function moneylineOutcomes(lines: Market[]): FeedOutcome[] {
+  const sides = moneylineSides(lines).map(([m, side, name]) => outcome(m, side, name));
   const valid = sides.filter(s => s !== null);
   if (new Set(valid.map(s => s.label)).size !== sides.length ||
       new Set(valid.map(s => s.clobTokenIds[0])).size !== sides.length) return [];
@@ -151,4 +158,122 @@ export async function fetchFeaturedMarkets(): Promise<FeedResponse> {
   if (!items.size && pages.some(p => p.status === 'rejected')) throw Error('Discovery unavailable');
   const results = [...items.values()];
   return { items: results, categories: [...counts.keys()] };
+}
+
+// Unlike market references, SDK events include the fixture's verified play
+// state, sibling contracts, root identity, tags and aggregate volume.
+export const previewSources = [
+  ...filters.leagues.map(({ code, limit }) => ({ tag: leagueTags.get(code)!, sports: true, limit })),
+  { tag: 'sports', sports: true, limit: 4 },
+  ...filters.categories.map(({ tag, limit }) => ({ tag, sports: false, limit })),
+];
+
+function numeric(value: unknown) {
+  if (value == null || String(value).trim() === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function volume(event: Match, lines: Market[]) {
+  const total = numeric(event.metrics.volume24hr);
+  if (total !== null) return total;
+  const byCondition = new Map<string, number>();
+  for (const m of lines) {
+    const v = numeric(m.metrics.volume24hr);
+    if (m.conditionId && v !== null) byCondition.set(m.conditionId, v);
+  }
+  return byCondition.size ? [...byCondition.values()].reduce((a, b) => a + b, 0) : null;
+}
+
+function previewSides(event: Match, sides: [Market, Side, string][]): PreviewSide[] {
+  const outcomes: PreviewSide[] = [];
+  for (const [market, side, name] of sides) {
+    const asset = assetId(market, side);
+    if (!name || !asset || !market.conditionId || outcomes.some(o => o.asset === asset || o.label === name)) return [];
+    const price = numeric(market.outcomes[side].price);
+    const team = name === 'Draw' ? undefined : event.sports.teams.find(t =>
+      t.name?.trim().toLowerCase() === name.trim().toLowerCase());
+    outcomes.push({ label: name, asset, price: price !== null && price <= 1 ? price : null, logo: team?.logo ?? undefined });
+  }
+  return outcomes;
+}
+
+export function previewFor(event: Match, now: number, source?: string): Preview | null {
+  if (!event.id || !event.state.active || event.state.closed !== false || event.state.archived || event.state.ended || isFastRound(event)) return null;
+  const lines = event.markets.filter(m => visible(m) && m.state.closedTime == null
+    && m.resolution.resolutionStatus !== 'resolved' && !m.resolution.umaResolutionStatus);
+  const moneylines = [...new Map(lines.filter(m => m.sports.sportsMarketType === 'moneyline')
+    .map(m => [m.conditionId, m])).values()];
+  if (moneylines.length) {
+    const slug = event.slug;
+    if (!slug || !event.title || event.parentEventId) return null;
+    const sport = event.sports.sport?.sport || sportForMarketSlug(slug);
+    if (!sport) return null;
+    sortMoneylines(moneylines, event.title);
+    const outcomes = previewSides(event, moneylineSides(moneylines));
+    if (!outcomes.length) return null;
+    return {
+      id: event.id, type: 'match', title: event.title, slug, sport, category: 'Sports',
+      status: verifiedSportsStatus(event, now), start: fixtureStart(event), verifiedAt: now,
+      score: event.sports.score || undefined, period: event.sports.period || undefined,
+      volume: volume(event, lines), outcomes,
+      inspectFixture: !sportForMarketSlug(slug) || outcomes.some(o => o.price === null) ||
+        moneylines.length !== event.markets.filter(m => m.sports.sportsMarketType === 'moneyline').length,
+    };
+  }
+  const eventEnd = kickoff(event.schedule.endDate);
+  if (event.sports.sport || event.tags.some(tag => tag.slug === 'sports') ||
+      lines.some(m => m.sports.sportsMarketType) || eventEnd <= now) return null;
+  const category = categoryFor([...event.tags.map(t => t.slug ?? ''), source ?? '']);
+  const questions = lines.filter(m => m.question && m.slug && !(kickoff(m.state.endDate) <= now)
+    && ['Yes', 'No'].every(label => [m.outcomes.yes.label, m.outcomes.no.label].includes(label)))
+    .sort((a, b) => (numeric(b.metrics.volume24hr) ?? -1) - (numeric(a.metrics.volume24hr) ?? -1)
+      || a.id.localeCompare(b.id));
+  for (const m of questions) {
+    const reversed = m.outcomes.yes.label === 'No';
+    const outcomes = previewSides(event, [[m, reversed ? 'no' : 'yes', 'Yes'], [m, reversed ? 'yes' : 'no', 'No']]);
+    if (!outcomes.length || !m.conditionId || !m.version) continue;
+    // A preview can stay mounted past either deadline. Use the same cutoff
+    // as binary detail even before the next catalog refresh arrives.
+    const deadlines = [eventEnd, kickoff(m.state.endDate)].filter(Number.isFinite);
+    return {
+      id: event.id, type: 'binary', title: m.question!, slug: m.slug!, category,
+      volume: volume(event, questions), image: m.image || event.image || undefined,
+      endDate: deadlines.length ? new Date(Math.min(...deadlines)).toISOString() : undefined, outcomes,
+      inspectQuestion: event.parentEventId || event.markets.length !== 1
+        ? { questionId: m.id, conditionId: m.conditionId, version: m.version } : undefined,
+    };
+  }
+  return null;
+}
+
+export type TrendingCursor = NonNullable<Parameters<typeof client.listEvents>[0]>['cursor'];
+
+async function previewPage(tagSlug?: string, cursor?: TrendingCursor, signal?: AbortSignal) {
+  const { items, hasMore, nextCursor } = await client.listEvents({
+    version: protocolVersions(), closed: false, tagSlug, cursor,
+    order: 'volume24hr', ascending: false, pageSize: tagSlug ? 12 : 24,
+  }, { signal }).firstPage();
+  const events = await searchRoots(items, false, undefined, async ids =>
+    (await client.listEvents({
+      ids, closed: false, version: protocolVersions(), pageSize: ids.length,
+    }, { signal }).firstPage()).items);
+  const now = Date.now();
+  return {
+    items: uniquePreviews(events.flatMap(event => previewFor(event, now, tagSlug) ?? [])),
+    nextCursor: hasMore && nextCursor && nextCursor !== cursor ? nextCursor : undefined,
+  };
+}
+
+// First page per source only. No preview limits or implicit drains in Trending.
+export async function fetchPreviewSource(source: typeof previewSources[number], signal?: AbortSignal) {
+  const page = await previewPage(source.tag, undefined, signal);
+  const matching = page.items.filter(item => source.sports ? item.type === 'match' : item.type === 'binary');
+  // The SDK aggregate may be absent. Apply the contract fallback before
+  // taking the preview slice. Unknown volume can still populate a fixture list.
+  return [...rankPreviews(matching), ...matching.filter(item => item.volume === null)].slice(0, source.limit);
+}
+
+export function fetchTrendingPage(cursor?: TrendingCursor, signal?: AbortSignal) {
+  return previewPage(undefined, cursor, signal);
 }
