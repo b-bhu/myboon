@@ -338,7 +338,7 @@ export async function startMoveRunFromPanel(
     const { guard, owner } = prediction;
     const ready = () => prediction.current() && context.solanaAddress === requestedOwner;
     const result = await guard.start(transferIntent(owner), review.reviewedId, ready, async attempt => {
-      const valid = () => attempt.current() && resolved.now() < review.expires;
+      const valid = () => attempt.current() && resolved.now() < review.expires && review.ordersCurrent?.() !== false;
       if (!valid() || !review.current() || !(await review.verify()) || !valid() || !review.current() ||
           state.run || drivingRunId || checking) return 'failed';
       run.polymarket = {

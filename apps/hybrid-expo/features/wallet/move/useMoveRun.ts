@@ -161,6 +161,7 @@ export function useMoveRun({
     const protectedMove = preview && direction;
     const review = protectedMove && ticket && transfer.previous !== undefined ? {
       current: ticket.current, reviewedId: transfer.previous, expires: ticket.expires, opened: ticket.opened,
+      ordersCurrent: protectedMove === 'withdraw' ? transfer.ordersCurrent : undefined,
       verify: async () => {
         if (!prediction?.current() || !quote.polymarket) return false;
         const fresh = await quoteMove(plan, amountUi, { tokens: ticket.tokens, reviewPolymarket: true,

@@ -38,6 +38,7 @@ export type MoveReview = {
   reviewedId: string | null;
   current: () => boolean;
   verify: () => Promise<boolean>;
+  ordersCurrent?: () => boolean;
 };
 export type TransferAuthorization = {
   attempt: DispatchContext;

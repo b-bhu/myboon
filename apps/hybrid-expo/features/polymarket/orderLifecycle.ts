@@ -34,7 +34,7 @@ export function disposition(row: OpenOrder) {
   if (left === 0) return status === 'MATCHED' ? 'Filled' : 'Unverified';
   if (isCanceledOrder(status)) return 'Canceled';
   if (status === 'EXPIRED') return 'Expired';
-  if (status === 'INVALID' || status === 'REJECTED') return 'Rejected';
+  if (status === 'INVALID' || status === 'REJECTED') return Number(row.size_matched) === 0 ? 'Rejected' : 'Unverified';
   if (status === 'LIVE' || status === 'OPEN') return 'Open';
   return 'Unverified';
 }
@@ -58,9 +58,44 @@ function combine(previous: OpenOrder | undefined, row: OpenOrder): OpenOrder {
   return { ...row, expiration: row.expiration ?? previous.expiration };
 }
 
-// A stream event retires reads started before the event. Only a private
-// order event (not a counterparty allocation) may introduce an unknown ID.
-export type OrderHint = { matched: number; closed: boolean };
+// A confirmed allocation is a lower bound, never additive to a cumulative
+// order update. Persist IDs to deduplicate delivery across reconnects.
+export type OrderHint = { matched: number; closed: boolean; rejected?: boolean; fills?: [string, number][] };
+export function mergeOrderHints(before: OrderHint | undefined, hint: OrderHint): OrderHint {
+  const fills = new Map(before?.fills);
+  for (const [id, size] of hint.fills ?? []) fills.set(id, Math.max(fills.get(id) ?? 0, size));
+  let total = 0n;
+  for (const size of fills.values()) total += units(size) ?? 0n;
+  return {
+    matched: Math.max(before?.matched ?? 0, hint.matched, numberOf(total)),
+    closed: !!before?.closed || hint.closed, rejected: !!before?.rejected || !!hint.rejected,
+    ...(fills.size && { fills: [...fills] }),
+  };
+}
+
+function agrees(row: OpenOrder, hint: OrderHint) {
+  return Number(row.size_matched) >= hint.matched && (!hint.closed || terminal(row)) &&
+    (!hint.rejected || disposition(row) === 'Rejected');
+}
+
+function observeFills(client: SecureClient, hints: Map<string, OrderHint>, p: Record<string, unknown>) {
+  const trade = p.id;
+  if (typeof trade !== 'string' || !trade || !/^(?:TRADE_STATUS_)?CONFIRMED$/.test(String(p.status))) return;
+  let wallet: string;
+  try { wallet = client.account.wallet.toLowerCase(); } catch { return; }
+  const record = (leg: Record<string, unknown>, id: unknown, amount: unknown) => {
+    if (!wallet || typeof id !== 'string' || !id || !units(Number(amount)) ||
+        String(leg.makerAddress).toLowerCase() !== wallet) return;
+    hints.set(id, mergeOrderHints(hints.get(id), { matched: 0, closed: false, fills: [[trade, Number(amount)]] }));
+  };
+  if (p.traderSide === 'TAKER') record(p, p.takerOrderId, p.size);
+  if (p.traderSide === 'MAKER' && Array.isArray(p.makerOrders)) {
+    for (const maker of p.makerOrders) {
+      if (maker && typeof maker === 'object') record(maker, maker.orderId, maker.matchedAmount);
+    }
+  }
+}
+
 const changes = new WeakMap<SecureClient, Map<string, OrderHint>>();
 export function noteOrderChange(client: SecureClient, event: unknown) {
   const e = event as { type?: string; payload?: Record<string, unknown> } | null;
@@ -68,14 +103,14 @@ export function noteOrderChange(client: SecureClient, event: unknown) {
   if (!p || (e.type !== 'order' && e.type !== 'trade')) return;
   const hints = new Map(changes.get(client));
   if (e.type === 'order' && typeof p.id === 'string' && !['FOK', 'FAK'].includes(String(p.orderType))) {
-    const old = hints.get(p.id);
     const matched = Number(p.sizeMatched) || 0;
-    hints.set(p.id, {
-      matched: Math.max(matched, old?.matched ?? 0),
-      closed: !!old?.closed || p.orderEventType === 'CANCELLATION' || isCanceledOrder(String(p.status)) ||
-        p.status === 'EXPIRED' || (matched > 0 && matched === Number(p.originalSize)),
-    });
-  }
+    const status = String(p.status).toUpperCase();
+    const rejected = status === 'INVALID' || status === 'REJECTED';
+    hints.set(p.id, mergeOrderHints(hints.get(p.id), {
+      matched, rejected, closed: rejected || p.orderEventType === 'CANCELLATION' || isCanceledOrder(status) ||
+        status === 'EXPIRED' || (matched > 0 && matched === Number(p.originalSize)),
+    }));
+  } else if (e.type === 'trade') observeFills(client, hints, p);
   changes.set(client, hints);
 }
 
@@ -115,16 +150,18 @@ export async function reconcileOrders(
     if (attempt.orderType === 'FOK') {
       // No resting remainder, but a lost ACK can hide a debit or sale.
       if (attempt.state === 'pending') incomplete = true;
+      if (id && !rows.has(id)) hints.delete(id);
       continue;
     }
     if (!id) { incomplete = true; continue; }
+    if (attempt.state === 'pending') pending.add(id);
     placements.set(id, attempt);
     if (!rows.has(id)) lookup.add(id);
   }
   for (const [id, hint] of hints) {
     const row = rows.get(id);
-    if (!row || hint.matched > Number(row.size_matched) || (hint.closed && !terminal(row))) lookup.add(id);
-    else hints.delete(id);
+    if (!row || !agrees(row, hint)) lookup.add(id);
+    else if (!hint.fills) hints.delete(id);
   }
   const ids = [...lookup];
   for (let i = 0; i < ids.length; i += 3) {
@@ -139,14 +176,14 @@ export async function reconcileOrders(
         }
         const next = combine(prior, row);
         const hint = hints.get(id);
-        if (hint && (Number(next.size_matched) < hint.matched || (hint.closed && !terminal(next)))) {
+        if (hint && !agrees(next, hint)) {
           throw Error('Waiting for venue update');
         }
         rows.set(id, next);
-        hints.delete(id);
+        if (!hint?.fills) hints.delete(id);
       } catch {
         incomplete = true;
-        if (prior) rows.set(id, { ...prior, unverified: true });
+        if (prior) rows.set(id, { ...prior, status: terminal(prior) ? 'unverified' : prior.status, unverified: true });
       }
     }));
   }

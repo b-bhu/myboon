@@ -110,8 +110,19 @@ function fixture() {
     ...(kind === 'deposit' ? deposit : recorded)._source.body, createdTimeMs: Date.now(), status: 'COMPLETED',
     txHash: kind === 'deposit' ? 'Signature' : '0xHash',
   });
-  return { context, state, events, send, check, restart, attempt, row };
+  return { context, state, events, send, check, restart, attempt, row, deps };
 }
+
+test('a private reservation arriving during the final withdrawal save stops dispatch', async () => {
+  const h = fixture();
+  let valid = true;
+  h.context.review!.ordersCurrent = () => valid;
+  h.deps.save = async run => { if (run.polymarket?.phase === 'sending') valid = false; };
+  await h.send();
+  assert.equal(valid, false, 'the invalidation occurred after the final review');
+  assert.equal(h.state.sends, 0);
+  assert.equal((await h.attempt()).state, 'failed');
+});
 
 test('source acknowledgement survives restart and requires matching bridge evidence and destination credit', async () => {
   const h = fixture();

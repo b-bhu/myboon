@@ -111,7 +111,7 @@ export function usePolymarketMove(poly: { client: unknown; depositWalletAddress:
       (direction === 'deposit' || (latest.available != null && latest.available >= amount));
   };
   return {
-    session, preview, verify, retry, previous: current?.previous,
+    session, preview, verify, retry, previous: current?.previous, ordersCurrent: valid,
     identity: session && operationKey(session.owner),
     available: valid() ? current?.available : null, minimum: current?.minimum,
     sourceDebitRisk: current?.sourceDebitRisk,

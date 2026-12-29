@@ -128,7 +128,9 @@ function Orders({ orderId, conditionId, conditions, assetId, client, owner, clos
   const labels = useOrderLabels(visible);
   const back = id && !orderId ? () => select(undefined) : close;
   const pending = !!rows?.incomplete;
-  const stale = read !== 'ready' || pending || (rows?.current && !rows.current());
+  // Incomplete coverage blocks sizing globally. A different pending order
+  // cannot prevent cancellation of this verified ID. Dispatch rechecks it.
+  const stale = read !== 'ready' || (rows?.current && !rows.current());
   const update = () => { refresh(); changed?.(); };
   if (!active || !matchesOwner(client, owner)) return null;
   return <ActionTray visible title={!id ? 'Orders' : row && executable(row) ? 'Cancel order?' : 'Order details'}
@@ -136,13 +138,13 @@ function Orders({ orderId, conditionId, conditions, assetId, client, owner, clos
     <View style={s.body}>
       {read === 'loading' && <Text style={s.note}>Checking open orders…</Text>}
       {read === 'failed' && <Text style={s.note}>Couldn’t refresh orders. Previous amounts may be stale.</Text>}
-      {pending && <Text style={s.note}>Order coverage incomplete. Remaining amounts are pending verification.</Text>}
+      {pending && <Text style={s.note}>Order coverage incomplete. Some amounts are pending verification.</Text>}
       {(read === 'failed' || pending || (id && !row && read === 'ready')) &&
         <CheckAction label="Retry order status" onPress={refresh} />}
       {!!id && !row && read === 'ready' && <Text style={s.note}>Order not verified. Check the original receipt.</Text>}
       {row && <Review key={id} {...{ row, owner, client, update }} label={labels?.get(row.id)}
         eligible={!stale && executable(row)} revision={revision} />}
-      {!id && !visible.length && !stale && <Text style={s.text}>No orders for this market.</Text>}
+      {!id && !visible.length && !stale && !pending && <Text style={s.text}>No orders for this market.</Text>}
       {!id && visible.map(item => <Pressable key={item.id} accessibilityRole="button" style={s.link}
         onPress={() => select(item.id)}>
         <Text style={s.text}>{labels?.get(item.id)?.title ?? item.market}</Text>

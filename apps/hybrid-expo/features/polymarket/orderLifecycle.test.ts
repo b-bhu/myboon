@@ -215,6 +215,97 @@ test('SDK page truncation and foreign orders fail closed, missing rows survive a
   assert.equal(state.sends, 0);
 });
 
+test('wallet snapshots retire older reads only for material order or coverage changes across clients', async () => {
+  const { api, state, client } = harness();
+  state.missing = true;
+  const empty = await api.fetchOpenOrders(client);
+  assert.equal(sharesAvailable(sell.asset_id, '10', empty)?.free, 10);
+  state.missing = false;
+  state.order = { ...sell, size_matched: '0' };
+  const locked = await api.fetchOpenOrders({ ...client });
+  assert.equal(empty.current(), false);
+  assert.equal(sharesAvailable(sell.asset_id, '10', empty), null);
+  assert.equal(sharesAvailable(sell.asset_id, '10', locked)?.free, 0);
+  state.order.size_matched = '0.000';
+  const equal = await api.fetchOpenOrders(client);
+  assert.equal(locked.current(), true, 'equivalent refresh must not invalidate an order');
+  state.order.size_matched = '2';
+  const partial = await api.fetchOpenOrders({ ...client });
+  assert.equal(locked.current(), false);
+  assert.equal(equal.current(), false);
+  assert.equal(sharesAvailable(sell.asset_id, '10', partial)?.free, 2);
+  state.missing = state.unreadable = true;
+  const missing = await api.fetchOpenOrders(client, true);
+  assert.equal(missing.incomplete, true);
+  assert.equal(partial.current(), false);
+  state.unreadable = false;
+  const recovered = await api.fetchOpenOrders(client);
+  assert.equal(missing.current(), false);
+  state.truncated = true;
+  await assert.rejects(api.fetchOpenOrders(client));
+  assert.equal(recovered.current(), false);
+});
+
+test('INVALID and REJECTED retire a live row until the exact order and matched size agree', async () => {
+  for (const status of ['INVALID', 'REJECTED']) {
+    const session = {} as SecureClient;
+    const original = { ...sell, size_matched: '0' };
+    life.noteOrderChange(session, { type: 'order', payload: { id: sell.id, orderEventType: 'UPDATE',
+      status, orderType: 'GTC', sizeMatched: '0' } });
+    let exact = 0;
+    const hints = life.orderSignals(session)!;
+    const stale = await life.reconcileOrders([original], [original], [], async () => { exact++; return original; }, hints);
+    assert.equal(exact, 1);
+    assert.equal(stale.incomplete, true);
+    assert.equal(life.executable(stale[0]), false);
+    assert.equal(hints.has(sell.id), true);
+    const conflict = await life.reconcileOrders(stale, [], [], async () => ({ ...sell, status }), hints);
+    assert.equal(conflict.incomplete, true);
+    assert.equal(conflict.closedOrders?.length, 0);
+    assert.equal(hints.has(sell.id), true);
+    const rejected = await life.reconcileOrders(stale, [], [], async () => ({ ...original, status }), hints);
+    assert.equal(rejected.incomplete, false);
+    assert.equal(life.disposition(rejected.closedOrders![0]), 'Rejected');
+    assert.equal(hints.has(sell.id), false);
+  }
+});
+
+test('confirmed own maker allocations survive late cancellation, duplicate delivery and replacement SDK sessions', async () => {
+  const { api, state, client } = harness();
+  state.order = { ...sell, size_matched: '0' };
+  await api.fetchOpenOrders(client);
+  const signal = (id: string, size: string) => life.noteOrderChange(client as unknown as SecureClient, {
+    type: 'trade', payload: { id, traderSide: 'MAKER', status: 'TRADE_STATUS_CONFIRMED',
+      takerOrderId: 'another-account', makerOrders: [
+        { makerAddress: owner.wallet, side: 'SELL', assetId: sell.asset_id, orderId: sell.id, matchedAmount: size },
+        { makerAddress: 'foreign', orderId: 'foreign', matchedAmount: '7' },
+      ] },
+  });
+  signal('fill', '4');
+  signal('fill', '4');
+  assert.deepEqual([...life.orderSignals(client as unknown as SecureClient)!.keys()], ['sell']);
+  state.missing = true;
+  state.order.status = 'CANCELED';
+  const stale = await api.fetchOpenOrders(client, true);
+  assert.equal(stale.incomplete, true);
+  assert.equal(stale.closedOrders.length, 0);
+  assert.equal(sharesAvailable(sell.asset_id, '10', stale), null);
+  assert.equal((await api.fetchOpenOrders({ ...client }, true)).incomplete, true);
+  signal('fill-two', '1');
+  state.order.size_matched = '4';
+  await assert.rejects(api.fetchOpenOrders(client));
+  state.order.size_matched = '5';
+  const confirmed = await api.fetchOpenOrders({ ...client });
+  assert.equal(confirmed.closedOrders[0].size_matched, '5');
+  assert.equal(confirmed.closedOrders[0].status, 'CANCELED');
+  assert.equal(confirmed.length, 0);
+  const taker = { account: { ...owner } } as unknown as SecureClient;
+  life.noteOrderChange(taker, { type: 'trade', payload: { id: 't', traderSide: 'TAKER', size: '5',
+    takerOrderId: 'ours', makerAddress: owner.wallet, status: 'CONFIRMED',
+    makerOrders: [{ makerAddress: 'foreign', orderId: 'theirs', matchedAmount: '5' }] } });
+  assert.deepEqual([...life.orderSignals(taker)!.keys()], ['ours']);
+});
+
 test('unlisted stream placement survives repeat reads and a restarted session until the exact ID resolves', async () => {
   const { api, client, state } = harness();
   state.missing = state.unreadable = true;
@@ -275,6 +366,36 @@ test('a new operation invalidates an earlier page before the ticket can size aga
   release();
   await assert.rejects(prior, /Orders changed/);
   await assert.rejects(api.fetchOpenOrders(client), /pending verification/);
+});
+
+test('unrelated pending FOK disables spending but an exact fresh resting order can still be canceled', async t => {
+  const { operations, api, client, state, components } = harness();
+  await operations.start(guard.orderIntent(owner, 'sell', target), null, enabled, async attempt => {
+    await attempt.beforeDispatch({ orderType: 'FOK' });
+    return 'pending';
+  });
+  await assert.rejects(api.fetchOpenOrders(client), /pending verification/);
+  const live = await api.fetchOpenOrders(client, true);
+  assert.equal(live.incomplete, true);
+  assert.equal(life.executable(live[0]), true);
+  assert.equal(sharesAvailable(sell.asset_id, '10', live), null);
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(React.createElement(components.OrderManager, {
+    client, owner, orderId: buy.id, close: () => {},
+  })); });
+  t.after(() => act(() => tree.unmount()));
+  const hold = () => tree.root.findByType('Hold' as never).props;
+  assert.equal(hold().eligible, true);
+  state.unreadable = true;
+  await act(async () => hold().onConfirm());
+  assert.equal(state.sends, 0, 'an exact SDK recheck is mandatory');
+  state.unreadable = false;
+  await act(async () => hold().onConfirm());
+  assert.equal(state.sends, 1);
+  await assert.rejects(api.fetchOpenOrders(client), /pending verification/);
+  const blocked = await life.reconcileOrders([], [buy], [{ id: 'unresolved', createdAt: 1,
+    kind: 'cancel', subject: buy.id, orderId: buy.id, state: 'pending' }], async () => buy);
+  assert.equal(life.executable(blocked[0]), false, 'same order pending remains blocked');
 });
 
 test('Profile, selected detail, stale recovery, one hold and terminal history retain exact identity', async t => {
