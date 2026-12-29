@@ -12,6 +12,9 @@ export type OperationIntent = {
 };
 export type OperationIds = {
   orderId?: string; tradeIds?: string[]; transactionId?: string; transactionHash?: string; runId?: string;
+  /** Optional on older operations. A placement refusal has no order ID. */
+  orderType?: 'GTD' | 'GTC' | 'FOK';
+  refusal?: 'not_filled' | 'rejected';
 };
 export type OperationResult = 'accepted' | 'completed' | 'failed' | 'pending';
 export type OperationAttempt = Omit<OperationIntent, 'owner'> & OperationIds & {
@@ -50,10 +53,22 @@ function mergeIds(row: OperationAttempt, ids: OperationIds) {
     if (!isId(id) || (row[key] && row[key] !== id)) throw invalid();
     row[key] = id;
   }
-  if (ids.tradeIds) {
+  if (ids.tradeIds !== undefined) {
     if (!Array.isArray(ids.tradeIds) || !ids.tradeIds.every(isId)) throw invalid();
     row.tradeIds = [...new Set([...(row.tradeIds ?? []), ...ids.tradeIds])];
   }
+  if (ids.orderType !== undefined || ids.refusal !== undefined) {
+    if (row.kind !== 'buy' && row.kind !== 'sell') throw invalid();
+    if (ids.orderType !== undefined) {
+      if (!['FOK', 'GTD', 'GTC'].includes(ids.orderType) || (row.orderType && row.orderType !== ids.orderType)) throw invalid();
+      row.orderType = ids.orderType;
+    }
+    if (ids.refusal !== undefined) {
+      if (!['not_filled', 'rejected'].includes(ids.refusal) || (row.refusal && row.refusal !== ids.refusal)) throw invalid();
+      row.refusal = ids.refusal;
+    }
+  }
+  if (row.refusal && (row.orderId || row.tradeIds?.length || !['failed', 'pending'].includes(row.state))) throw invalid();
 }
 
 function parse(raw: string | null, owner: string): OperationAttempt[] {

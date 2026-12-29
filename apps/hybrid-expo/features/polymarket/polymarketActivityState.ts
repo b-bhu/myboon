@@ -3,6 +3,20 @@ import { formatPolymarketTitle } from '@/features/polymarket/formatPolymarketTit
 import { portfolioPositionCost } from '@/features/polymarket/formatPolymarketMoney';
 import { getPositionSellQuote, type PositionSellQuoteMap } from '@/features/polymarket/positionSellQuotes';
 import type { PolymarketActivityStatus } from '@/features/polymarket/polymarketActivityStatus';
+import type { OperationAttempt } from './operationGuard';
+import type { ReceiptStatus } from './orderReceipt';
+
+export const receiptTitles: Record<ReceiptStatus, string> = {
+  submitted: 'Order submitted', pending: 'Pending confirmation', resting: 'Order resting',
+  partial: 'Partially filled', filled: 'Order filled', canceled: 'Order canceled',
+  expired: 'Order expired', rejected: 'Order rejected', not_filled: 'Not filled', not_submitted: 'Not submitted',
+};
+
+/** Receipts are per attempt/order. A later purchase cannot change an earlier row. */
+export function receiptAttempts(rows: OperationAttempt[]) {
+  return rows.filter(row => !!row.target && (row.kind === 'buy' || row.kind === 'sell') &&
+    row.state !== 'prepared' && (row.state !== 'failed' || !!row.refusal));
+}
 
 export { getPolymarketActivityStatusLabel } from '@/features/polymarket/polymarketActivityStatus';
 export type { PolymarketActivityStatus } from '@/features/polymarket/polymarketActivityStatus';
