@@ -204,7 +204,7 @@ export function OrderComposerSheet({
         <Pressable style={styles.backdropTouch} accessibilityLabel={reading ? 'Close rules' : 'Close order sheet'} onPress={back} />
         <View style={[styles.sheet, selectedDepth && styles.preview, reading && styles.rulesSheet]}>
           <View style={styles.grabber} accessibilityElementsHidden />
-          <Body scroll={!!selectedDepth && !reading}>
+
 
           {reading && rules ? <>
             <Pressable accessibilityRole="button" accessibilityLabel="Back to ticket" style={styles.rulesAction} onPress={back}>
@@ -213,6 +213,7 @@ export function OrderComposerSheet({
             <ScrollView>{rules}</ScrollView>
           </> : <>
 
+          <Body scroll={!!selectedDepth}>
           {/* Outcome header */}
           <View style={styles.header}>
             <View style={[styles.sideDot, isYes ? styles.dotYes : styles.dotNo]} />
