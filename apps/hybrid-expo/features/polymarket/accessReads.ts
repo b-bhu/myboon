@@ -1,5 +1,5 @@
 import type { SecureClient } from '@polymarket/client';
-import { fetchBuilderFeeRates, fetchMarketInfo } from '@polymarket/client/actions';
+import { fetchBuilderFeeRates, fetchMarketInfo, fetchNegRisk } from '@polymarket/client/actions';
 import { fetchWithTimeout } from '@/lib/api';
 import { projectAccountOverview } from './accountOverview';
 import type { AccessEvidence } from './accessReturn';
@@ -42,8 +42,8 @@ export async function resolveDraftSelection(request: RequestedSelection, sdk = c
       (!!request.roundSlug !== isFastRound(event)) || (request.roundSlug &&
         (request.roundSlug !== event.slug || !isCurrentRound(event) || !cutoff || !rules.target))) return null;
   const accepting = resolutionAllowsEntry(rules, null, Date.now()) && !m.resolution.umaResolutionStatus;
-  const permissionScope: PermissionScope = target.version === 'v2' ? 'v2' : m.state.negRisk ? 'v1-neg-risk' : 'v1';
-  return { target, cutoff, accepting, rules, event, permissionScope, title: parent.title || event.title || rules.question };
+  return { target, cutoff, accepting, rules, event, negRisk: m.state.negRisk,
+    title: parent.title || event.title || rules.question };
 }
 
 export async function readVenueAccess(secure: SecureClient | null, wallet: string | null,
@@ -80,20 +80,28 @@ export async function readDraft(
 ) {
   const selection = await resolveDraftSelection(request);
   if (!selection?.accepting) return null;
-  const { event, ...selected } = selection;
-  const [access, market, builder, resolution] = await Promise.all([
-    readVenueAccess(secure, wallet, selection.permissionScope),
-    fetchMarketInfo(client, { conditionId: selection.target.conditionId }),
+  const { event, negRisk, ...selected } = selection;
+  const { assetId, conditionId, version } = selected.target;
+  if (version === 'v1' && typeof negRisk !== 'boolean') return null;
+  const [market, tokenRisk, v2Access, builder, resolution] = await Promise.all([
+    fetchMarketInfo(client, { conditionId }),
+    // SDK 0.24 normalizes an omitted market nr to false. The token-specific
+    // CLOB read requires an explicit answer. V2 uses one exchange regardless.
+    version === 'v1' ? fetchNegRisk(client, { assetId }) : null,
+    version === 'v2' ? readVenueAccess(secure, wallet, 'v2') : null,
     fetchBuilderFeeRates(client, { builderCode: POLYMARKET_BUILDER_CODE }).catch(() => null),
     readResolution(selection.rules, new AbortController().signal),
   ]);
   if (!resolutionAllowsEntry(selected.rules, resolution, Date.now()) ||
-      market.tokens.filter(t => t.assetId === selected.target.assetId).length !== 1) return null;
+      market.tokens.filter(t => t.assetId === assetId).length !== 1 ||
+      (version === 'v1' && (market.negRisk !== negRisk || tokenRisk !== negRisk))) return null;
+  const permissionScope: PermissionScope = version === 'v2' ? 'v2' : market.negRisk ? 'v1-neg-risk' : 'v1';
+  const access = v2Access ?? await readVenueAccess(secure, wallet, permissionScope);
   const fees = market.feeInfo && builder?.taker != null ? {
     ...market.feeInfo, builder: builder.taker, maker: builder.maker,
     builderCode: POLYMARKET_BUILDER_CODE, tickSize: market.tickSize,
   } : null;
   const exposure = secure && wallet && access.venue === 'open' && access.approved
     ? await readBuyExposure(secure, wallet, event, selected.target).catch(() => null) : null;
-  return { ...selected, access, fees, exposure };
+  return { ...selected, permissionScope, access, fees, exposure };
 }

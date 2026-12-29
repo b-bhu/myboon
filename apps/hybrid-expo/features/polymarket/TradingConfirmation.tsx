@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { semantic, tokens } from '@/theme';
 import { readDraft } from './accessReads';
+import { sameTarget } from './accessReturn';
 import type { reviewComposerBuy } from './components/orderComposerMath';
 import { recheckLimitBuy } from './limitBuy';
 import { recheckMarketBuy, type BuyContext } from './marketBuy';
@@ -110,7 +111,7 @@ export function SetupConfirmation({ client, owner, refresh, scope, target }: Set
       secondaryText={grant.label} eligible={matchesOwner(client, owner)}
       dispatch={attempt => approveTrading(client, owner, grant.subject, attempt, async () => {
         const fresh = await readDraft(target, client, wallet);
-        return fresh?.permissionScope === scope && fresh.access.fresh &&
+        return fresh?.permissionScope === scope && sameTarget(fresh.target, target) && fresh.access.fresh &&
           fresh.access.venue === 'open' && fresh.access.approved === false;
       })} verify={status({ client, owner })} onResolved={refresh} />
   </View>;

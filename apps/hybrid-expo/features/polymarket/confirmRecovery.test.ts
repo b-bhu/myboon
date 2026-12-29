@@ -8,6 +8,7 @@ import { navigationFixture } from './navigationSession.fixture';
 import * as guard from './operationGuard';
 import * as navigation from './polymarket.navigation';
 import * as singleFlight from './singleFlight';
+import * as accessReturn from './accessReturn';
 import * as recovery from './operationRecovery';
 import * as permissions from './tradePermissions';
 import * as market from './marketBuy';
@@ -197,6 +198,37 @@ test('setup approves exactly one verified grant, checkpoints before waiting and 
 });
 
 
+test('setup hold rejects any fresh condition or permission scope different from the reviewed selection', async t => {
+  const f = navigationFixture();
+  const account = { account: owner };
+  const original = { ...target, version: 'v1' };
+  const fresh = { target: original, permissionScope: 'v1', access: { fresh: true, approved: false, venue: 'open' } };
+  const { SetupConfirmation } = f.load('TradingConfirmation.tsx', {
+    './accessReads': { readDraft: async (selection: unknown) => { assert.equal(selection, original); return fresh; } },
+    './accessReturn': accessReturn, './operationGuard': guard, './marketBuy': market, './limitBuy': limit,
+    './orderUnits': math, './OperationConfirm': { OperationConfirm: 'Confirm' }, './polymarket.api': {},
+    './tradePermissions': { missingPermissions: async () => [{ subject: 'selected', standard: 'erc20' }] },
+    './operationRecovery': { ...recovery, approveTrading: async (_client: unknown, _owner: unknown, subject: string,
+      _attempt: unknown, allowed: () => Promise<boolean>) => {
+      assert.equal(subject, 'selected');
+      return allowed();
+    } },
+  });
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(React.createElement(SetupConfirmation, { client: account, owner, target: original, scope: 'v1' }));
+  });
+  t.after(async () => { await act(() => tree.unmount()); });
+  const complete = tree.root.findByType('Confirm' as never).props.dispatch;
+  fresh.target = { ...original, conditionId: '0x' + 'd'.repeat(64) };
+  assert.equal(await complete(), false);
+  fresh.target = original;
+  fresh.permissionScope = 'v1-neg-risk';
+  assert.equal(await complete(), false);
+  fresh.permissionScope = 'v1';
+  assert.equal(await complete(), true);
+});
+
 function protectedSdk(t: TestContext) {
   for (const name of ['@/lib/api', './polymarket.signing']) {
     const id = require.resolve(name);
@@ -225,7 +257,7 @@ test('live review path revalidates around the signer, preserves FOK/GTD terms an
     lastPrice: null, stale: false, tickSize: .01, minOrderSize: 5 };
   let availableCash = 3;
   const { submitBuy } = f.load('TradingConfirmation.tsx', {
-    './operationGuard': guard, './operationRecovery': recovery, './marketBuy': market,
+    './operationGuard': guard, './operationRecovery': recovery, './marketBuy': market, './accessReturn': accessReturn,
     './limitBuy': limit, './orderUnits': math, './OperationConfirm': {}, './tradePermissions': permissions,
     './polymarket.api': { postReviewedOrder: api.postReviewedOrder, fetchOrderbook: async () => book },
     './accessReads': { readDraft: async () => ({ ...context, title: context.event, rules, permissionScope: 'v2',
