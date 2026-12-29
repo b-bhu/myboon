@@ -9,6 +9,7 @@ import { POLYMARKET_REQUIREMENT } from '@/features/chain/chain.contract';
 import { useChainSigner } from '@/features/chain/useChainSigner';
 import { semantic, tokens } from '@/theme';
 import { AccessDraftScope } from './AccessDraftSheet';
+import { WatchSaveScope } from './WatchSave';
 import { MatchBrowser } from './MatchBrowser';
 import { BinaryQuestion } from './BinaryQuestion';
 import { FixedRoundDetail } from './FixedRoundDetail';
@@ -148,7 +149,8 @@ export function PolymarketInspectionScreen({ params, marketSlug, fixtureSlug }: 
         />}
       />
       {!isPolymarketPreviewEnabled() ? <Text style={styles.title}>Market unavailable</Text>
-        : target && 'roundSlug' in target && target.roundSlug
+        : <WatchSaveScope walletKey={signer?.descriptor.address ?? null}>
+          {target && 'roundSlug' in target && target.roundSlug
           ? <FixedRoundDetail key={JSON.stringify([target, slug, owner])} target={target}
               slug={typeof slug === 'string' ? slug : undefined} />
           : fixtureSlug ? <MatchBrowser key={JSON.stringify([fixtureSlug, owner])} request={{ slug: fixtureSlug }} />
@@ -158,6 +160,7 @@ export function PolymarketInspectionScreen({ params, marketSlug, fixtureSlug }: 
               slug={typeof slug === 'string' ? slug : undefined}
               marketSlug={marketSlug}
             /></AccessDraftScope>}
+        </WatchSaveScope>}
     </View>
   );
 }

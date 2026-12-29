@@ -2,6 +2,7 @@ import type { EventContext, EventOutcomeMarket, GeopoliticsMarketDetail } from '
 import { parseInspectionTarget } from '../polymarket.navigation';
 import { client } from './client';
 import { listEventChildren } from './family';
+import { categoryFor } from './discoverHome';
 import { contractRules } from './marketRules';
 import { assetId, exclusiveSlate, kickoff, open, placeholder, type Market, type Match, type Side } from './model';
 import { isCurrentRound, isFastRound } from './rounds';
@@ -58,6 +59,8 @@ export function questionDetail(m: Market, event: Match | null, root: Match | nul
   const { resolutionStatus, umaResolutionStatus } = m.resolution;
   return {
     question, outcomes, initial: linked ?? order[0], conditionId: m.conditionId,
+    ...(root ? { eventTitle: root.title || question, watchCategory: m.sports.sportsMarketType
+      ? 'Sports' : root.category || m.category || categoryFor((root.tags ?? []).map(tag => tag.slug ?? '')) } : {}),
     category: m.category || event?.category, image: m.image || m.icon || event?.image || event?.icon,
     rules, terms: rules.terms, source: rules.source?.text,
     observedEnd: [m.state.closedTime, event?.schedule.finishedAt, root?.schedule.finishedAt,

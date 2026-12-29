@@ -1,6 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import { useAccessDraft } from './AccessDraftSheet';
+import { SaveButton } from './WatchSave';
 import { MarketRules, TicketRules, useRuleEvidence } from './MarketRules';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -138,6 +139,11 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
           <Text style={styles.meta}>{detail.category || 'Category unavailable'}</Text>
           <Text style={styles.status} accessibilityLiveRegion="polite">{status}</Text>
         </View>
+        {inspected.target && <SaveButton selection={{
+          target: inspected.target, label: inspected.label, title: detail.eventTitle || detail.question,
+          category: detail.watchCategory || detail.category || 'Other', question: detail.question,
+          probability: read === 'ready' && stream.status !== 'degraded' ? inspected.probability : null,
+        }} />}
       </View>
       {!row && <Text accessibilityRole="header" style={styles.question}>{detail.question}</Text>}
       <View style={styles.metadata}>

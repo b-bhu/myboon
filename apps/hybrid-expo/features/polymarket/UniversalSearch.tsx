@@ -53,7 +53,7 @@ export function UniversalSearch({ visible, onClose, restoreFocusRef, dismissPane
   }, [dismissPanel, visible, panel]);
   useLayoutEffect(() => { show(null); setMode(undefined); }, [props.walletKey]);
   return (
-    <ActionTray visible={visible} title={panel ?? ((mode ?? props.calendar) ? 'Calendar in UTC'
+    <ActionTray visible={visible} title={panel ?? ((mode ?? (props.initialCriteria?.milestone !== undefined || props.calendar)) ? 'Calendar in UTC'
       : props.allMarkets ? 'All markets' : 'Search Polymarket')}
       onDismiss={() => panel ? show(null) : onClose()}
       restoreFocusRef={restoreFocusRef} scrollable={false} backHandledByParent>
@@ -125,7 +125,7 @@ function SearchBody({ initialCriteria, walletKey, destination, onInspect, guest,
     <View style={styles.body}>
       <View style={panel ? styles.hidden : styles.inputRow}>
         <MaterialIcons name="search" size={21} color={semantic.text.dim} />
-        <TextInput autoFocus={!allMarkets && !calendar} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
+        <TextInput autoFocus={!allMarkets && !calendar && !initialCriteria?.text} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
           placeholder="Team, coin, person, or question" placeholderTextColor={semantic.text.dim}
           accessibilityLabel="Search Polymarket" value={text} style={styles.input}
           onChangeText={value => { setText(value); setCategories(false); }} onSubmitEditing={commit} />
@@ -169,7 +169,7 @@ function SearchBody({ initialCriteria, walletKey, destination, onInspect, guest,
               choose('Everywhere');
               setFinder(defaults(allMarkets));
             }}
-            landing={!query && !allMarkets && !custom ? <>
+            landing={!query && !allMarkets && !custom && !initialCriteria?.text ? <>
               {!!recent.length && <>
                 <View style={styles.row}>
                   <Text style={[styles.heading, styles.flex]}>Recent searches</Text>

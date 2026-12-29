@@ -30,6 +30,8 @@ export function navigationFixture() {
   const modules: Record<string, unknown> = {
     react: React,
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
+    './WatchSave': { WatchSaveScope: ({ children }: { children: React.ReactNode }) => children, SaveButton: () => null },
+    './Watchlist': { Watchlist: () => null },
     './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
     './MarketRules': {
       useRuleEvidence: (rules: { final: boolean }) => ({
