@@ -56,7 +56,7 @@ export const isEntityId = (id: unknown): id is string =>
 
 // Defense in depth even for approved data. Reject the whole entry instead of
 // editing its evidence or exposing a token embedded in a reference or selector.
-function hasCredential(text: string): boolean {
+export function hasCredential(text: string): boolean {
   // Ordinary industry names can start with "Basic". A Basic credential
   // decodes to a username and password separated by a colon.
   for (const match of text.matchAll(/\bbasic\s+([a-z0-9+/]+={0,2})/gi)) {
@@ -91,6 +91,8 @@ function approvedBatches(approvals: readonly ProfileApproval[], id: string, cuto
   for (const entry of approvals) {
     if (!record(entry) || typeof entry.entity_id !== 'string' || entry.entity_id.toLowerCase() !== id || !identifier(entry.batch_id)) continue;
     const { batch_id, approved_at, revoked_at } = entry;
+    // Machine approvals have one authority. A legacy override cannot revive a revoked batch.
+    if (batch_id.startsWith('machine.')) continue;
     const start = utcCutoff(approved_at);
     const end = utcCutoff(revoked_at);
     // One approval interval per immutable batch. Ambiguous overrides fail closed.
@@ -105,7 +107,7 @@ function approvedBatches(approvals: readonly ProfileApproval[], id: string, cuto
   return approved;
 }
 
-function reference(value: unknown): value is string {
+export function reference(value: unknown): value is string {
   if (identifier(value)) return true;
   if (typeof value !== 'string' || !value.startsWith('https://') || value.length > 1024 || /\s/.test(value)) return false;
   try {
@@ -145,7 +147,7 @@ function provenance(entry: Data, batch: Batch, cutoff: string): Provenance | nul
 
 // Only scalars or a flat list of strings. Never pass an arbitrary document or
 // provider response through a permitted key.
-function factValue(field: Field, value: unknown, cutoff: string): Fact['value'] | null {
+export function factValue(field: string, value: unknown, cutoff: string): Fact['value'] | null {
   if (field === 'founding_year') {
     if ((typeof value !== 'number' && typeof value !== 'string') || !/^\d{4}$/.test(String(value))) return null;
     return Number(value) > 0 && Number(value) <= Number(cutoff.slice(0, 4)) ? value : null;
@@ -234,15 +236,16 @@ function merge(rows: Data[], id: string, cutoff: string, approved: Set<string>):
 type Reader = Pick<pg.Pool, 'query'> & Partial<Pick<pg.Pool, 'totalCount' | 'idleCount' | 'options'>>;
 
 export async function loadEntityProfile(
-  db: Reader, entityId: string, asOf: Date | string, approvals: readonly ProfileApproval[] = [],
+  db: Reader, entityId: string, asOf: Date | string, approvals?: readonly ProfileApproval[],
+  durable = approvals === undefined,
 ): Promise<ProfileResult> {
   const cutoff = utcCutoff(asOf);
-  if (!isEntityId(entityId) || !cutoff || !Array.isArray(approvals)) {
+  if (!isEntityId(entityId) || !cutoff || (approvals !== undefined && !Array.isArray(approvals))) {
     return { availability: 'unavailable', profile: null, reason: 'invalid_input' };
   }
   const id = entityId.toLowerCase();
-  const approved = approvedBatches(approvals, id, cutoff);
-  if (!approved.size) return missing;
+  const approved = approvedBatches(approvals ?? [], id, cutoff);
+  if (!approved.size && !durable) return missing;
 
   // query_timeout starts once pg has a client. Don't queue behind a full pool,
   // and bound the caller's wait even if a new connection is slow to open.
@@ -252,14 +255,17 @@ export async function loadEntityProfile(
   let timer: NodeJS.Timeout | undefined;
   try {
     const query = {
-      text: SELECT_QUERY,
-      values: [id, cutoff, [...approved]],
+      text: [approved.size ? SELECT_QUERY : '', durable ? MACHINE_QUERY : ''].filter(Boolean).join(' union all '),
+      values: approved.size ? [id, cutoff, [...approved]] : [id, cutoff],
       query_timeout: PROFILE_QUERY_MS,
     };
     const deadline = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('Query read timeout')), PROFILE_QUERY_MS);
     });
     const { rows } = await Promise.race([db.query<Data>(query), deadline]);
+    if (durable) for (const row of rows) {
+      if (typeof row.batch_id === 'string' && row.batch_id.startsWith('machine.')) approved.add(row.batch_id);
+    }
     return merge(rows, id, cutoff, approved);
   } catch (error) {
     const timeout = record(error) && (error.code === '57014' || error.message === 'Query read timeout');
@@ -270,9 +276,13 @@ export async function loadEntityProfile(
 }
 
 const SELECT_QUERY = `
-  select k.entity_id, k.batch_id, k.entity_type, k.proposed_subtype, k.fields, k.research,
+  select k.entity_id, k.batch_id::text, k.entity_type::text, k.proposed_subtype::text, k.fields, k.research,
          k.review_flags, k.source_batch,
          to_char(k.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as recorded_at
     from atlas.entity_knowledge k
     join atlas.entities e on e.id = k.entity_id and e.type = k.entity_type
    where k.entity_id = $1::uuid and k.recorded_at <= $2::timestamptz and k.batch_id::text = any($3::text[])`;
+
+// The restricted function joins the exact approval interval at the same snapshot
+// and microsecond cutoff as the facts. No access to the staging or audit tables.
+const MACHINE_QUERY = `select * from atlas.read_approved_profiles($1::uuid, $2::timestamptz)`;

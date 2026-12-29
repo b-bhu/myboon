@@ -9,6 +9,8 @@ import { runAssetsPass } from './assets-worker.js';
 import { marketsConfig, assetsConfig } from './config.js';
 import { runMarketsPass } from './markets-worker.js';
 import { createPool, lagWarning, oldestReadyEntityAgeMinutes, runOnce } from './worker.js';
+import { enrichmentOptions } from './config.js';
+import { runEnrichmentPass } from './enrichment/jobs.js';
 
 const need = (k: string) => {
   const v = process.env[k]?.trim();
@@ -67,6 +69,16 @@ export async function runEntityManager(cfg: RunConfig, event: string, workerSuff
       }
     }
     if (!workerSuffix) {
+      const profiles = enrichmentOptions();
+      if (profiles) {
+        try {
+          const counts = await runEnrichmentPass(pool, llm, profiles);
+          console.log(JSON.stringify({ event: 'entity_profiles', ...counts }));
+        } catch {
+          // An interrupted lease can be reclaimed without retrying the decision.
+          console.error(JSON.stringify({ event: 'entity_profiles_failed' }));
+        }
+      }
       const assets = assetsConfig();
       if (!assets.enabled) {
         if (process.env.ENTITY_MANAGER_ASSETS_ENABLED !== 'false') {
