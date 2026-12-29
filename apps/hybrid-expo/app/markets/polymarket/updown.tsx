@@ -91,7 +91,7 @@ function formatAssetPrice(value: number | null): string {
 }
 
 function formatProbability(value: number | null): string {
-  return value === null || !Number.isFinite(value) ? '--' : `${Math.round(value * 100)}Â¢`;
+  return value === null || !Number.isFinite(value) ? '--' : `${Math.round(value * 100)}¢`;
 }
 
 function formatSignedUsd(value: number): string {
@@ -187,7 +187,7 @@ function CompactBook({ books, loading }: { books: BooksState; loading: boolean }
               const available = price * Number(level.size);
               return (
                 <View key={`${level.price}:${index}`} style={styles.bookLevelRow}>
-                  <Text style={[styles.bookPrice, { color: column.color }]}>{Math.round(price * 100)}Â¢</Text>
+                  <Text style={[styles.bookPrice, { color: column.color }]}>{Math.round(price * 100)}¢</Text>
                   <Text style={styles.bookAvailable}>${available.toFixed(0)}</Text>
                 </View>
               );
@@ -362,7 +362,7 @@ function PolymarketUpDownScreen() {
 
   useEffect(() => {
     // Sheet resume: the wallet/Google/email sheet resolved into a signer, so
-    // finish the enable() the tapped pick started â€” it gates isReady, and the
+    // finish the enable() the tapped pick started — it gates isReady, and the
     // ready effect above then opens the composer with no second tap.
     if (!pendingComposerSide || poly.isReady || !poly.signer || setupSubmitting) return;
     setSetupSubmitting(true);
@@ -439,8 +439,8 @@ function PolymarketUpDownScreen() {
         connectSheet.open('evm');
         return;
       }
-      // Signed in (#1073): provision EVM on this same Privy account â€” the
-      // sheet is never the entry â€” then fall through to the setup path.
+      // Signed in (#1073): provision EVM on this same Privy account — the
+      // sheet is never the entry — then fall through to the setup path.
       setPendingComposerSide(side);
       setSetupSubmitting(true);
       try {
