@@ -15,16 +15,17 @@ function eventLookup(ref: EventReference) {
 export async function matchDetails(
   ref: EventReference,
   sdk: Pick<typeof client, 'fetchEvent' | 'listEvents'> = client,
+  signal?: AbortSignal,
 ): Promise<EventFamily> {
-  const requested = await sdk.fetchEvent(eventLookup(ref));
+  const requested = await sdk.fetchEvent(eventLookup(ref), { signal });
   const root = requested.parentEventId
-    ? await sdk.fetchEvent({ id: requested.parentEventId })
+    ? await sdk.fetchEvent({ id: requested.parentEventId }, { signal })
     : requested;
   const parentEventId = Number(root.id);
   if (!Number.isSafeInteger(parentEventId) || parentEventId <= 0) throw new Error('Invalid event ID');
 
   const children = new Map<string, Match>();
-  const pages = sdk.listEvents({ parentEventId, closed: 'any', version: protocolVersions(), pageSize: 20 });
+  const pages = sdk.listEvents({ parentEventId, closed: 'any', version: protocolVersions(), pageSize: 20 }, { signal });
   for await (const page of pages) {
     for (const event of page.items) {
       if (event.parentEventId === root.id && event.id !== root.id) children.set(event.id, event);

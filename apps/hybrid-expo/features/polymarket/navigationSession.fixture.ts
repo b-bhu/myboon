@@ -35,6 +35,7 @@ export function navigationFixture() {
         ListHeaderComponent?: React.ReactNode; ListFooterComponent?: React.ReactNode;
       }) => React.createElement(React.Fragment, null, ListHeaderComponent, data.map(item => renderItem({ item })), ListFooterComponent),
       ActivityIndicator: 'ActivityIndicator', Image: 'Image', Pressable: 'Pressable',
+      TextInput: 'TextInput',
       RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
       Platform: { OS: 'android' },
       StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
@@ -52,7 +53,7 @@ export function navigationFixture() {
         timing: () => ({ start() {}, stop() {} }),
         View: 'AnimatedView',
       },
-      Keyboard: { isVisible: () => false, addListener: () => ({ remove() {} }) },
+      Keyboard: { isVisible: () => false, dismiss: () => {}, addListener: () => ({ remove() {} }) },
       PanResponder: { create: () => ({ panHandlers: {} }) },
     },
     'react-native-reanimated': { useReducedMotion: () => true },
