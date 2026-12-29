@@ -10,6 +10,7 @@ import { FeedSectionState } from './components/feed-section-state';
 import { firstVisibleBand, mosaicPages, MOSAIC_PAGE_SIZE, rankedMosaic, restoreMosaicOffset, type MosaicPage, type RankedBand } from './feed-mosaic';
 import { dropStaleMarketPrices } from './feed-section-cache';
 import { storyKey, useStoryDiscovery } from './use-story-discovery';
+import { useStoryDataPreference } from './use-story-data-preference';
 import { FEED_TOKENS } from './feed-design';
 import type { StorySummary } from './feed.types';
 
@@ -23,6 +24,8 @@ function mosaicHeight(bands: RankedBand[]) {
 }
 
 export function StoryMosaicList({ active, ranked = false }: { active: boolean; ranked?: boolean }) {
+  const reducedData = useStoryDataPreference(ranked && active);
+  const [visibleTiles, setVisibleTiles] = useState<Set<number>>(() => new Set());
   const previous = useRef<{ bands: RankedBand[]; revision: number; width: number; fontScale: number } | null>(null);
   const scrollY = useRef(0);
   const heights = useRef({ viewport: 0, content: 0 });
@@ -43,9 +46,26 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
   const { width: screenWidth, fontScale } = useWindowDimensions();
   const [measuredWidth, measure] = useState<number>();
   const width = measuredWidth ?? screenWidth;
-  const stories = useMemo(() => dropStaleMarketPrices(rows, now.getTime()), [rows, now]);
+  const stories = useMemo(() => ranked ? rows : dropStaleMarketPrices(rows, now.getTime()), [ranked, rows, now]);
   const bands = useMemo(() => ranked ? rankedMosaic(stories, width, fontScale, pageEnds) : null,
     [ranked, stories, width, fontScale, pageEnds]);
+  // FlatList reports whole bands. The two tiles beside a tall lead can
+  // enter and leave independently, so intersect the actual tile bounds.
+  const updateTiles = useCallback(() => {
+    const layout = previous.current;
+    if (!layout) return;
+    const top = scrollY.current, bottom = top + heights.current.viewport;
+    const indices = new Set<number>();
+    for (const band of layout.bands) {
+      if (bottom <= top || band.offset >= bottom) break;
+      if (band.offset + band.length <= top) continue;
+      for (const slot of band.placements) {
+        const y = band.offset + slot.top;
+        if (y < bottom && y + slot.height > top) indices.add(band.start + slot.index);
+      }
+    }
+    setVisibleTiles(old => old.size === indices.size && [...indices].every(i => old.has(i)) ? old : indices);
+  }, []);
   // A data commit can precede the native content-size update. Scrolling
   // before the target fits would clamp the offset to the old list's end.
   const applyTarget = useCallback(() => {
@@ -56,17 +76,19 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
     scrollY.current = request.offset;
     visible.current.first = firstVisibleBand(layout.bands, request.offset)?.start ?? 0;
     list.current?.scrollToOffset({ offset: request.offset, animated: false });
-  }, [visible]);
+    updateTiles();
+  }, [visible, updateTiles]);
   useLayoutEffect(() => {
     if (!bands) return;
     const old = previous.current;
     previous.current = { bands, revision, width, fontScale };
+    updateTiles();
     if (!old?.bands.length || (revision === old.revision && width === old.width && fontScale === old.fontScale)) return;
     const offset = restoreMosaicOffset(old.bands, bands, target.current?.offset ?? scrollY.current);
     const { viewport } = heights.current;
     target.current = { offset, required: viewport ? Math.min(mosaicHeight(bands), offset + viewport) : 0 };
     applyTarget();
-  }, [bands, revision, width, fontScale, applyTarget]);
+  }, [bands, revision, width, fontScale, applyTarget, updateTiles]);
   const [viewport, setViewport] = useState({ ...visible.current });
   const mayPage = useRef(true);
   const anchor = useRef<{ key: string; rank: number; revision: number } | null>(null);
@@ -98,7 +120,8 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
     contentContainerStyle={{ paddingHorizontal: ranked ? 16 : 14, paddingBottom: 36 }}
     onLayout={ranked ? event => {
       const { width: nextWidth, height } = event.nativeEvent.layout;
-      if (height > 0) heights.current.viewport = height;
+      if (Number.isFinite(height)) heights.current.viewport = height;
+      updateTiles();
       if (nextWidth > 0) measure(nextWidth);
     } : undefined}
     onContentSizeChange={ranked ? (_, height) => {
@@ -113,6 +136,7 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
       if (!active) return;
       scrollY.current = Math.max(0, event.nativeEvent.contentOffset.y);
       visible.current.first = firstVisibleBand(bands, scrollY.current)?.start ?? 0;
+      updateTiles();
     } : undefined}
     keyExtractor={item => storyKey(item.items[0]!)}
     maintainVisibleContentPosition={ranked ? undefined : maintainPosition}
@@ -127,7 +151,10 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
         anchor.current = null;
         list.current?.scrollToIndex({ index, animated: false, viewOffset: -offset });
       } } : undefined}
-      active={active && (!busy || busy === 'more') && index >= viewport.first && index <= viewport.last}
+      active={active && (!busy || busy === 'more') &&
+        (ranked ? !reducedData : index >= viewport.first && index <= viewport.last)}
+      visibleTiles={ranked ? visibleTiles : undefined}
+      fontScale={fontScale}
       stories={item.items} now={now} revision={revision} onOpen={story => {
         const key = storyKey(story);
         opened.current = key;

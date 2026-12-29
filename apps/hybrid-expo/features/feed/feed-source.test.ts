@@ -108,13 +108,15 @@ test('tiles keep lead previews in a vertical mosaic', () => {
   assert.doesNotMatch(source, /setInterval|withTiming|heldMarket/);
   assert.match(source, /const shown = shownMarket\(story\)/);
   assert.match(source, /sparks\[shown\.symbol\]/);
-  assert.match(source, /storyHref\(story\.storySlug, shown\?\.symbol \?\? null, band \? story\.selectedItemId : undefined\)/);
+  assert.match(source, /storyHref\(story\.storySlug, shown\?\.symbol \?\? null, story\.selectedItemId\)/);
+  assert.match(source, /storyHref\(story\.storySlug, shown\?\.symbol \?\? null\)/);
   assert.match(source, /story\.latestDevelopment/);
   assert.match(source, /mosaicPages\(stories, true\)/);
   // Outside the compact layout only a lead preview may truncate.
-  const limits = source.match(/.*numberOfLines.*/g) ?? [];
-  assert.ok(limits.some(line => line.includes('story.latestDevelopment')));
-  assert.ok(limits.every(line => line.includes('story.latestDevelopment') || line.includes('compact ? 1 : undefined')));
+  const legacy = source.slice(source.indexOf('function LegacyMosaic'));
+  const limits = legacy.match(/.*numberOfLines.*/g) ?? [];
+  assert.equal(limits.length, 1);
+  assert.match(limits[0]!, /story\.latestDevelopment/);
   assert.match(source, /\{symbol\} <Text [^>]+>\{move\.text\}/);
   assert.match(source, /<Text style=\{styles.meta\}[^>]*>.*\{count\}<\/Text>/);
   assert.match(source, /accessibilityLabel=\{.*story\.name.*count/);

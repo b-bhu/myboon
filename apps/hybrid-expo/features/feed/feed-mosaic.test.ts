@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { StoryMarket } from '@myboon/shared/stories';
 import {
+  compactTileLayout,
   formatSignedPercent,
   formatTileMove,
   isOfflineMessage,
@@ -40,6 +41,25 @@ const ranked = Array.from({ length: 61 }, (_, i) => story('slug-' + i, 61 - i, {
   entityId: 'entity-' + i, selectedItemId: 'report-' + i, name: 'Long label '.repeat(40),
   score: i === 2 ? .87 : i === 3 ? .83 : .5,
 }));
+
+test('compact metrics reserve room for the 24h change before allocating a chart', () => {
+  const slots = (width: number, scale: number) => rankedMosaic(ranked, width, scale).flatMap(b => b.placements);
+  const mobile = slots(390, 1);
+  const rows = mobile.slice(0, 5).map((slot, i) => compactTileLayout(slot, 1, i === 1 ? 'LONG' : 'ABC', '+12.34%'));
+  assert.deepEqual(rows.map(r => r.title), [20, 18, 18, 15, 15]);
+  assert.deepEqual(rows.map(r => r.padding), [12, 12, 8, 8, 8]);
+  assert.deepEqual(rows.map(r => r.ticker), [true, true, true, true, false]);
+  assert.equal(rows[0]!.sparkWidth, 65);
+  assert.equal(rows[1]!.sparkWidth, 0);
+  assert.ok(rows[2]!.sparkWidth > 0);
+  assert.equal(compactTileLayout(mobile[3]!, 1, 'XYZ', '-1.12%').sparkWidth > 0, true);
+  assert.equal(compactTileLayout(mobile[0]!, 1, 'XYZ', '').sparkWidth, 0);
+  assert.equal(compactTileLayout(slots(600, 1)[4]!, 1, 'XYZ', '+1.25%').sparkWidth, 0);
+  const narrow = compactTileLayout(slots(320, 1.3)[4]!, 1.3, 'XYZ', '-12.34%');
+  assert.equal(narrow.stackInterval, true);
+  assert.equal(narrow.ticker, false);
+  assert.equal(narrow.sparkWidth, 0);
+});
 
 test('the 30-rank plan keeps the server order and uses only the two supplied score gaps', () => {
   const bands = rankedMosaic(ranked.slice(0, 30), 390, 1);
