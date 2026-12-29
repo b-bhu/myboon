@@ -6,7 +6,7 @@ import type pg from 'pg';
 import { createJev, createOllamaLlm, type Jev, type Llm } from './clients.js';
 import type { MarketsRunConfig, RunConfig } from './config.js';
 import { runAssetsPass } from './assets-worker.js';
-import { marketsConfig, assetsConfig, evidenceOptions } from './config.js';
+import { marketsConfig, assetsConfig, evidenceOptions, instrumentRegistry } from './config.js';
 import { itemReactions } from './market-evidence/store.js';
 import { runItemMarketsPass, runMarketsPass, type ItemMarketsDeps } from './markets-worker.js';
 import { createPool, lagWarning, oldestReadyEntityAgeMinutes, runOnce } from './worker.js';
@@ -60,9 +60,10 @@ export async function runEntityManager(cfg: RunConfig, event: string, workerSuff
     // #1691: only committed items, independent of V4 flags and claim retries.
     if (!workerSuffix && jev && process.env.ENTITY_MANAGER_ITEM_ASSETS_ENABLED === 'true') {
       try {
+        const evidence = evidenceOptions();
         await runItemMarketsPass({
-          pool, jev, limit: cfg.limit,
-          observations: deps.observations ?? (evidenceOptions() ? input => itemReactions(pool, input) : undefined),
+          pool, jev, limit: cfg.limit, registry: evidence?.registry ?? instrumentRegistry(),
+          observations: deps.observations ?? (evidence ? input => itemReactions(pool, input) : undefined),
         });
       } catch {
         console.error(JSON.stringify({ event: 'em_item_assets_retry', diagnostic: 'storage' }));

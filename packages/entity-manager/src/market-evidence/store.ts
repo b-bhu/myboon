@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { isEntityId } from '../profile.js';
-import { verifiedCandidateIds } from '../verified-candidates.js';
+import { resolveItemCandidateIds } from '../verified-candidates.js';
 import { captureItemMarketEvidence, type Snapshot } from './capture.js';
 import type { Instrument } from './anchors.js';
 import { instrumentKey, type Adapters } from './providers.js';
@@ -44,7 +44,10 @@ export async function captureCommitted(db: Reader, job: Job, options: Options) {
   const { rows } = await db.query(`select * from atlas.item_market_context($1,$2)`, [job.itemId, new Date(job.cutoff)]);
   const row = rows[0];
   if (!row || row.signal_id !== job.signalId || String(row.revision) !== job.revision) return;
-  const assetIds = verifiedCandidateIds(row.entity_id, job.signalId, options.candidateMappings);
+  const assetIds = await resolveItemCandidateIds(db, { ...job, entityId: row.entity_id }, {
+    registry: options.registry, candidateMappings: options.candidateMappings,
+    automatic: process.env.ENTITY_MANAGER_ITEM_ASSETS_ENABLED === 'true',
+  }) ?? [];
   if (isEntityId(row.primary_id)) assetIds.unshift(row.primary_id);
   if (!assetIds.length) return;
   const snapshots = await captureItemMarketEvidence({

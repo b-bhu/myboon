@@ -65,13 +65,19 @@ export function marketsConfig(env: ProcessEnvLike = process.env): MarketsRunConf
   };
 }
 
+// Identity lookup can use verified IDs without turning on provider requests.
+export function instrumentRegistry(env: ProcessEnvLike = process.env): Options['registry'] | null {
+  try {
+    const registry: unknown = JSON.parse(env.ENTITY_MANAGER_VERIFIED_INSTRUMENTS ?? '[]');
+    return Array.isArray(registry) ? registry : null;
+  } catch { return null; }
+}
+
 // No registry or flag means no new database reads or provider traffic.
 export function evidenceOptions(env: ProcessEnvLike = process.env): Options | undefined {
   if (env.ENTITY_MANAGER_MARKET_EVIDENCE !== 'true') return;
-  try {
-    const registry: unknown = JSON.parse(env.ENTITY_MANAGER_VERIFIED_INSTRUMENTS ?? '[]');
-    if (!Array.isArray(registry) || !registry.length) return;
-    return { registry, adapters: marketAdapters(Date.now, fetch, env.COINGECKO_PRO_API_KEY),
-      candidateMappings: env.ENTITY_MANAGER_ASSET_CANDIDATES };
-  } catch { return; }
+  const registry = instrumentRegistry(env);
+  if (!registry?.length) return;
+  return { registry, adapters: marketAdapters(Date.now, fetch, env.COINGECKO_PRO_API_KEY),
+    candidateMappings: env.ENTITY_MANAGER_ASSET_CANDIDATES };
 }

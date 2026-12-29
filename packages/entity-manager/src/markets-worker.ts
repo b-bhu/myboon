@@ -9,7 +9,8 @@ import type pg from 'pg';
 
 import type { Jev, Llm } from './clients.js';
 import { utcCutoff } from './profile.js';
-import { configuredCandidateIds } from './verified-candidates.js';
+import type { Instrument } from './market-evidence/anchors.js';
+import { resolveItemCandidateIds } from './verified-candidates.js';
 import { parseJsonReply, type RecentItem } from './decide.js';
 import { fetchHyperliquidMarkets } from './hyperliquid.js';
 import {
@@ -190,7 +191,8 @@ export type ObservationInput = Pick<ItemMarketSource, 'entityId' | 'itemId' | 'r
 export type ItemMarketsDeps = {
   pool: Q; jev: Jev; limit: number;
   clock?: () => Date;
-  candidates?: typeof configuredCandidateIds;
+  registry?: Instrument[] | null;
+  candidates?: (entityId: string, signalId: string) => string[] | null;
   observations?: (input: ObservationInput) => Promise<readonly ItemMarketObservation[]>;
   log?: (e: Record<string, unknown>) => void;
 };
@@ -234,7 +236,8 @@ type ItemWork = ItemMarketSource & { cutoff: string; target: string | null };
 
 async function processItemMarkets(deps: ItemMarketsDeps, { cutoff, target, ...item }: ItemWork) {
   const { entityId, itemId, eventAt, revision, signalId } = item;
-  const ids = target ? [] : (deps.candidates ?? configuredCandidateIds)(entityId, signalId);
+  const ids = target ? [] : deps.candidates ? deps.candidates(entityId, signalId)
+    : await resolveItemCandidateIds(deps.pool, item, { registry: deps.registry });
   const context = await itemMarketContext(deps.pool, entityId, cutoff, ids ?? []);
   if (!context) return { status: 'skipped' as const };
   const { primaryAssetId, candidates } = context;

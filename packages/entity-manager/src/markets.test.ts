@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type pg from 'pg';
 
 import { runEntityManager } from './entry.js';
-import { configuredCandidateIds, verifiedCandidateIds } from './verified-candidates.js';
+import { configuredCandidateIds, resolveItemCandidateIds } from './verified-candidates.js';
 
 import { assignMarketRanks, type MarketRow } from './markets-worker.js';
 import {
@@ -182,22 +182,34 @@ describe('#1691 item decisions', () => {
     baselineAt: item.eventAt, observedAt: cutoff,
   };
 
-  it('requires one exact issuer/signal mapping of registry IDs, never a symbol, wrapper or venue guess', () => {
+  it('uses exact issuer/signal overrides and distinguishes missing, malformed and explicit empty lists', () => {
     const mapping = { entityId, signalId: item.signalId, assetIds: [spot, spot] };
-    const select = (...entries: unknown[]) => verifiedCandidateIds(entityId, item.signalId, JSON.stringify(entries));
+    const select = (...entries: unknown[]) => configuredCandidateIds(entityId, item.signalId, JSON.stringify(entries));
     expect(select(mapping)).toEqual([spot]);
-    expect(select(mapping, mapping)).toEqual([]);
-    expect(select({ ...mapping, entityId: primary })).toEqual([]);
-    expect(select({ ...mapping, signalId: 'news-2' })).toEqual([]);
+    expect(select()).toBeUndefined();
+    expect(select({ ...mapping, entityId: primary })).toBeUndefined();
+    expect(select({ ...mapping, signalId: 'news-2' })).toBeUndefined();
     for (const id of ['ABC', 'xABC', 'xyz:ABC', 'ABC-PERP']) {
-      expect(select({ ...mapping, assetIds: [id] })).toEqual([]);
+      expect(select({ ...mapping, assetIds: [id] })).toBeNull();
     }
-    expect(select({ ...mapping, verified: false })).toEqual([]);
-    expect(verifiedCandidateIds(entityId, item.signalId, 'malformed')).toEqual([]);
-    for (const raw of ['', '[]', 'malformed', JSON.stringify([mapping, mapping])]) {
+    expect(select({ ...mapping, verified: false })).toBeNull();
+    for (const raw of ['', 'malformed', JSON.stringify([mapping, mapping])]) {
       expect(configuredCandidateIds(entityId, item.signalId, raw)).toBeNull();
     }
     expect(configuredCandidateIds(entityId, item.signalId, JSON.stringify([{ ...mapping, assetIds: [] }]))).toEqual([]);
+  });
+
+  it('skips automatic reads before rollout or with an override and tolerates #1692 installed first', async () => {
+    const query = vi.fn().mockRejectedValue({ code: '42883' });
+    const db = { query } as unknown as pg.Pool;
+    const mapping = { entityId, signalId: item.signalId, assetIds: [] };
+    for (const options of [{ automatic: false, candidateMappings: '[]' }, { candidateMappings: JSON.stringify([mapping]) }]) {
+      expect(await resolveItemCandidateIds(db, item, options)).toEqual([]);
+    }
+    expect(await resolveItemCandidateIds(db, item, { candidateMappings: 'bad' })).toBeNull();
+    expect(query).not.toHaveBeenCalled();
+    expect(await resolveItemCandidateIds(db, item, { candidateMappings: '[]' })).toBeNull();
+    expect(query).toHaveBeenCalledOnce();
   });
 
   it('keeps the pass default off even on a Jev worker and requires an explicit opt-in', async () => {

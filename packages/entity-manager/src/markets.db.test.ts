@@ -11,6 +11,7 @@ import pg from 'pg';
 
 import { applySqlFile, createThrowawayDatabase, MIGRATIONS_DIR, type ThrowawayDatabase } from '../../atlas-schema/src/index.js';
 import type { Jev, Llm } from './clients.js';
+import { instrumentRegistry } from './config.js';
 import { runEntityManager } from './entry.js';
 import { captureItemMarketEvidence } from './market-evidence/capture.js';
 import { spot } from './market-evidence/fixtures.js';
@@ -19,6 +20,7 @@ import {
   loadMarketCandidates, runMarketsPass, writeMarkets, type MarketsPassSummary,
   readItemMarketHistory, readItemMarkets, runItemMarketsPass, type ItemMarketsDeps,
 } from './markets-worker.js';
+import { resolveItemCandidateIds } from './verified-candidates.js';
 import { runOnce } from './worker.js';
 
 const ADMIN_URL = process.env.EM_TEST_ADMIN_URL?.trim() ?? '';
@@ -247,7 +249,7 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     await applySqlFile(db.url, join(MIGRATIONS_DIR, migration));
     await applySqlFile(db.url, join(MIGRATIONS_DIR, '20261230030000_atlas_item_market_evidence.sql'));
     await admin.query(`insert into atlas.assets values ($1,'Issuer','ABC','equity'),
-      ($2,'ABC spot','ABC','spot'),($3,'ABC wrapped','xABC','spot'),($4,'ABC perp','ABC','perpetual')`,
+      ($2,'Amber Protocol','ABC','spot'),($3,'ABC wrapped','xABC','spot'),($4,'ABC perp','ABC','perpetual')`,
     [primary, a, b, c]);
   });
 
@@ -264,27 +266,30 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
   });
 
   let seq = 0;
-  async function seedSignal(eventAt: string | null) {
+  const bind = () => admin.query(`insert into atlas.entities (slug,name,type,primary_asset_id)
+    values ('amber-protocol','Amber Protocol','asset',$1)`, [a]);
+
+  async function seedSignal(eventAt: string | null, text = 'A licensing agreement', rawIds: Record<string, string> = {}) {
     const sid = `story-${++seq}`;
     const handoff = {
       schema_version: 1, analyst_version: 'analyst-567-v1', signal_id: sid, decision: 'keep', reason: 'kept',
       signal: {
         signal_id: sid, schema_version: 1, source: 'tokens_xyz', source_id: sid, type: 'news', priority: 0,
-        occurred_at: eventAt, fetched_at: eventAt ?? at(0), text: 'A licensing agreement', numbers: {},
-        link: `https://example.test/${sid}`, raw_ids: {}, unusual_score: null, excerpt: null, raw_hash: null, created_at: eventAt ?? at(0),
+        occurred_at: eventAt, fetched_at: eventAt ?? at(0), text, numbers: {},
+        link: `https://example.test/${sid}`, raw_ids: rawIds, unusual_score: null, excerpt: null, raw_hash: null, created_at: eventAt ?? at(0),
       },
       entity: { slug: 'issuer', type: 'organization', angle: 'new_story', note: 'n' },
     };
-    await admin.query(`insert into atlas.signals(signal_id,schema_version,source,source_id,type,text,occurred_at)
-      values ($1,1,'tokens_xyz',$1,'news','test',$2)`, [sid, eventAt]);
+    await admin.query(`insert into atlas.signals(signal_id,schema_version,source,source_id,type,text,occurred_at,raw_ids)
+      values ($1,1,'tokens_xyz',$1,'news',$2,$3,$4)`, [sid, text, eventAt, rawIds]);
     await admin.query(`insert into atlas.decisions(schema_version,signal_id,analyst_version,decision,reason,targets,handoff,em_status)
       values (1,$1,'a','keep','test','[]',$2,'pending')`, [sid, handoff]);
     return sid;
   }
 
   /** Real claim, story insert, origin and finish. Only the model reply is synthetic. */
-  async function story(eventAt: string | null, readerValue = true) {
-    const sid = await seedSignal(eventAt);
+  async function story(eventAt: string | null, readerValue = true, text?: string, rawIds?: Record<string, string>) {
+    const sid = await seedSignal(eventAt, text, rawIds);
     const result = await runOnce({
       pool: worker, worker: 'test', limit: 1, approvals: [], log: () => {},
       llm: async () => JSON.stringify({ decision: 'story', title: sid, summary: 'Issuer signed a license ' + sid,
@@ -294,38 +299,97 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     return (await admin.query('select id from atlas.entity_items where signal_id=$1', [sid])).rows[0].id as string;
   }
 
-  it('uses the committed #1692 snapshot from the live entrypoint without requesting another quote', async () => {
-    const signalId = await seedSignal(at(0));
-    const baseline = anchor - 60_000;
-    const observed = Date.now() - 10_000;
-    vi.stubEnv('ENTITY_MANAGER_ASSETS_ENABLED', 'false');
-    vi.stubEnv('ENTITY_MANAGER_ITEM_ASSETS_ENABLED', 'true');
-    vi.stubEnv('ENTITY_MANAGER_MARKET_EVIDENCE', 'true');
-    vi.stubEnv('ENTITY_MANAGER_VERIFIED_INSTRUMENTS', JSON.stringify([{ ...spot, assetId: a }]));
-    vi.stubEnv('ENTITY_MANAGER_ASSET_CANDIDATES', JSON.stringify([{ entityId, signalId, assetIds: [a] }]));
-    vi.stubEnv('COINGECKO_PRO_API_KEY', undefined);
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    const quotes = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      Response.json({ prices: [[baseline, 100], [observed, 112.5]] }));
+  it.each(['override', 'canonical name', 'Scout ID', 'Scout ID without #1692'])(
+    'resolves a committed story via %s in the live entrypoint without repeat quotes', async mode => {
+      const evidence = mode !== 'Scout ID without #1692';
+      if (mode !== 'override') await bind();
+      const signalId = await seedSignal(at(0), mode === 'canonical name' ? 'Issuer licenses Amber Protocol.' : undefined,
+        mode.startsWith('Scout ID') ? { coingecko: 'other,' + spot.instrumentId } : undefined);
+      const baseline = anchor - 60_000;
+      const observed = Date.now() - 10_000;
+      vi.stubEnv('ENTITY_MANAGER_ASSETS_ENABLED', 'false');
+      vi.stubEnv('ENTITY_MANAGER_ITEM_ASSETS_ENABLED', 'true');
+      vi.stubEnv('ENTITY_MANAGER_MARKET_EVIDENCE', String(evidence));
+      vi.stubEnv('ENTITY_MANAGER_VERIFIED_INSTRUMENTS', JSON.stringify([{ ...spot, assetId: a }]));
+      vi.stubEnv('ENTITY_MANAGER_ASSET_CANDIDATES', mode === 'override'
+        ? JSON.stringify([{ entityId, signalId, assetIds: [a] }]) : undefined);
+      vi.stubEnv('COINGECKO_PRO_API_KEY', undefined);
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      const quotes = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+        Response.json({ prices: [[baseline, 100], [observed, 112.5]] }));
+      try {
+        await runEntityManager({ limit: 1, scope: undefined }, 'test', '', {
+          pool: new pg.Pool({ connectionString: db.url, max: 2, options: '-c role=entity_worker' }),
+          markets: { enabled: false, limit: 1 },
+          llm: async () => JSON.stringify({ decision: 'story', title: 'License', summary: 'Issuer signed a license',
+            readerValue: true, readerReason: 'Material agreement' }),
+          jev: async (_, __, choices) => ({
+            choice: choices.includes('story') ? 'story' : evidence ? 'reaction' : 'commercial', probabilities: {},
+          }),
+        });
+        expect(quotes).toHaveBeenCalledTimes(evidence ? 1 : 0);
+        expect((await admin.query('select em_status from atlas.decisions where signal_id=$1', [signalId])).rows)
+          .toEqual([{ em_status: 'story' }]);
+        expect((await read())?.secondary).toMatchObject([evidence ? {
+          assetId: a, category: 'reaction', marketReference: `cg:${spot.instrumentId}:${observed}`,
+          reason: expect.stringContaining(`12.5% between ${new Date(baseline).toISOString()}`),
+        } : { assetId: a, category: 'commercial', marketReference: null }]);
+      } finally {
+        vi.restoreAllMocks();
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it('completes without Jev guesses for ticker, prefix, wrapped and similar names', async () => {
+    await bind();
+    await story(at(0), true, 'ABC, $ABC, xAmber Protocol, xyz:Amber Protocol, Amber Protocol Labs, Amber Protocol Labs-X.');
+    await story(at(1), true, 'Issuer licenses wrapped (Amber Protocol).');
+    await story(at(2), true, 'Issuer lists Amber Protocol-PERP.');
+    const jev = vi.fn(choose('commercial'));
+    vi.stubEnv('ENTITY_MANAGER_ASSET_CANDIDATES', undefined);
     try {
-      await runEntityManager({ limit: 1, scope: undefined }, 'test', '', {
-        pool: new pg.Pool({ connectionString: db.url, max: 2, options: '-c role=entity_worker' }),
-        markets: { enabled: false, limit: 1 },
-        llm: async () => JSON.stringify({ decision: 'story', title: 'License', summary: 'Issuer signed a license',
-          readerValue: true, readerReason: 'Material agreement' }),
-        jev: async (_, __, choices) => ({ choice: choices.includes('story') ? 'story' : 'reaction', probabilities: {} }),
-      });
-      expect(quotes).toHaveBeenCalledOnce();
-      expect((await admin.query('select em_status from atlas.decisions where signal_id=$1', [signalId])).rows)
-        .toEqual([{ em_status: 'story' }]);
-      expect((await read())?.secondary).toMatchObject([{
-        assetId: a, category: 'reaction', marketReference: `cg:${spot.instrumentId}:${observed}`,
-        reason: expect.stringContaining(`12.5% between ${new Date(baseline).toISOString()}`),
-      }]);
+      expect(await run([], jev, { candidates: undefined })).toMatchObject({ completed: 3, retry: 0 });
+      expect(jev).not.toHaveBeenCalled();
+      expect(await ids()).toEqual([]);
     } finally {
-      vi.restoreAllMocks();
       vi.unstubAllEnvs();
     }
+  });
+
+  it('requires an active unique primary binding on the exact public origin and rejects an ambiguous alias', async () => {
+    const itemId = await story(at(0), true, 'Issuer licenses Amber Protocol.');
+    const signalId = (await admin.query('select signal_id from atlas.entity_items where id=$1', [itemId])).rows[0].signal_id;
+    const item = { entityId, itemId, revision: '1', signalId };
+    const resolve = (origin = item) => resolveItemCandidateIds(worker, origin, { candidateMappings: '[]' });
+    expect(await resolve()).toEqual([]);
+    await bind();
+    expect(await resolve()).toEqual([a]);
+    expect(await resolve({ ...item, revision: '2' })).toEqual([]);
+    expect(await resolve({ ...item, signalId: 'wrong' })).toEqual([]);
+    await admin.query(`insert into atlas.entity_aliases(entity_id,type,alias)
+      values ($1,'organization','AMBER-PROTOCOL')`, [entityId]);
+    expect(await resolve()).toEqual([]);
+    await admin.query('delete from atlas.entity_aliases where entity_id=$1', [entityId]);
+    await admin.query("update atlas.entities set status='retired' where primary_asset_id=$1", [a]);
+    expect(await resolve()).toEqual([]);
+  });
+
+  it('never substitutes a name for an unknown, unverified or ambiguous Scout ID', async () => {
+    await bind();
+    const itemId = await story(at(0), true, 'Issuer licenses Amber Protocol.', { coingecko: spot.instrumentId });
+    const signalId = (await admin.query('select signal_id from atlas.entity_items where id=$1', [itemId])).rows[0].signal_id;
+    const item = { entityId, itemId, revision: '1', signalId };
+    const unique = { ...spot, assetId: a };
+    for (const raw of [[], [{ ...unique, instrumentId: 'other' }], [{ ...unique, verified: false }],
+      [unique, { ...unique, assetId: b }], [unique, { ...unique, instrumentId: 'other' }]]) {
+      const registry = instrumentRegistry({ ENTITY_MANAGER_VERIFIED_INSTRUMENTS: JSON.stringify(raw) });
+      expect(await resolveItemCandidateIds(worker, item, { registry, candidateMappings: '[]' })).toEqual([]);
+    }
+    expect(await resolveItemCandidateIds(worker, item, { registry: [unique], candidateMappings: '[]' })).toEqual([a]);
+    expect(await resolveItemCandidateIds(worker, item, { registry: [unique], candidateMappings: JSON.stringify([
+      { entityId, signalId, assetIds: [] },
+    ]) })).toEqual([]);
   });
 
   it('keeps pins, primary and history, rotates ties and expires each category exactly without another write', async () => {
@@ -503,10 +567,15 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     },
   );
 
-  it('does not consume a live story until its candidate configuration is available, including an explicit empty list', async () => {
+  it('retries malformed configuration and accepts a subsequent explicit empty decision', async () => {
     const itemId = await story(at(0));
-    const pending = await run([], choose('none'), { candidates: () => null });
-    expect(pending).toMatchObject({ retry: 1, completed: 0 });
+    vi.stubEnv('ENTITY_MANAGER_ASSET_CANDIDATES', 'malformed');
+    try {
+      const pending = await run([], choose('none'), { candidates: undefined });
+      expect(pending).toMatchObject({ retry: 1, completed: 0 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
     expect((await admin.query('select status,diagnostic from atlas.item_asset_runs where item_id=$1', [itemId])).rows)
       .toEqual([{ status: 'retry', diagnostic: 'configuration' }]);
     expect(await run(['00000000-0000-4000-8000-000000000099'], choose('commercial'))).toMatchObject({ retry: 1 });
@@ -609,11 +678,13 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     expect(await run([a], choose('commercial'))).toEqual({ completed: 0, retry: 0, skipped: 0 });
     expect(await ids()).toEqual([]);
     const grants = await admin.query(`select role,has_table_privilege(role,'atlas.item_asset_evidence','select') as raw,
-      has_function_privilege(role,'atlas.item_asset_context(uuid,timestamptz,uuid[])','execute') as reader
+      has_function_privilege(role,'atlas.item_asset_context(uuid,timestamptz,uuid[])','execute') as reader,
+      has_function_privilege(role,'atlas.item_asset_candidates(uuid,uuid,bigint,text,jsonb)','execute') as resolver
       from unnest(array['anon','authenticated','service_role','atlas_analyst','entity_worker']) as role`);
     for (const row of grants.rows) {
       expect(row.raw).toBe(false);
       expect(row.reader).toBe(row.role === 'entity_worker');
+      expect(row.resolver).toBe(row.role === 'entity_worker');
     }
   });
 });

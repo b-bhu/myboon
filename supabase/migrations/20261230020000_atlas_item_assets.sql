@@ -30,6 +30,74 @@ select i.main_entity_id as entity_id, i.id as item_id, i.story_revision as revis
                 where d.signal_id = i.signal_id and d.em_status = 'story'
                   and d.em_done_at = i.created_at and d.handoff #>> '{entity,slug}' = e.slug);
 
+-- The one-entity Analyst handoff retains Scout's original signal. Resolve
+-- candidates only for that accepted public item, without exposing the signal
+-- or giving the worker general registry access.
+create function atlas.item_asset_candidates(
+  subject uuid, source_item uuid, source_revision bigint, origin text, verified_coins jsonb
+) returns uuid[] language plpgsql stable security definer set search_path = '' as $$
+declare
+  report text;
+  coin_ids text;
+  primary_id uuid;
+begin
+  if to_regclass('atlas.assets') is null then return null; end if;
+  select coalesce(nullif(btrim(sig.text),''),sig.excerpt),
+         case when sig.source = 'tokens_xyz' then sig.raw_ids->>'coingecko' end, e.primary_asset_id
+    into report,coin_ids,primary_id
+    from atlas.item_asset_sources s
+    join atlas.signals sig on sig.signal_id = s.signal_id
+    join atlas.entities e on e.id = s.entity_id
+   where s.entity_id = subject and s.item_id = source_item and s.revision = source_revision and s.signal_id = origin;
+  if not found then return '{}'; end if;
+
+  -- Provider IDs take precedence. An unrecognized ID never falls back to
+  -- guessing from text. Each input mapping has one verified CoinGecko spot ID.
+  if coin_ids is not null then
+    return array(
+      select distinct a.id
+        from unnest(string_to_array(coin_ids,',')) tag
+        join atlas.assets a on a.id = (verified_coins->>tag)::uuid
+        join atlas.entities bound on bound.primary_asset_id = a.id and bound.status = 'active'
+       where a.id is distinct from primary_id and trim(a.name) <> '' and trim(a.symbol) <> ''
+         and trim(a.type::text) <> '' and lower(a.type::text) not in ('perp','perpetual','futures')
+       order by a.id
+    );
+  end if;
+
+  -- Only intact, naturally cased proper names shared by the active entity
+  -- and its primary asset. Keep multiword names together. Reject wrapper
+  -- phrases, tickers, name collisions and other entities' aliases.
+  if report ~* '\m(wrapped|bridged|staked|synthetic|tokeni[sz]ed|perpetuals?|perps?|futures?)\M' then
+    return '{}';
+  end if;
+  return array(
+    with mentions as (
+      select distinct words[1] as label
+        from regexp_matches(report collate "C",
+          '(?:^|[[:space:]"(])([A-Z][A-Za-z0-9]*(?: [A-Z][A-Za-z0-9]*)*)(?![[:space:]]+[A-Z])(?=$|[[:space:]]|[.,;!?")](?:$|[[:space:]]))',
+          'g') words
+    )
+    select distinct a.id from mentions m
+      join atlas.entities bound on bound.name = m.label and bound.status = 'active'
+      join atlas.assets a on a.id = bound.primary_asset_id and a.name = m.label
+     where a.id is distinct from primary_id and m.label ~ '[a-z]'
+       and trim(a.symbol) <> '' and trim(a.type::text) <> ''
+       and not exists (select 1 from atlas.assets other
+         where lower(other.symbol) = lower(m.label)
+            or (other.id <> a.id and atlas.norm_alias(other.name) = atlas.norm_alias(m.label)))
+       and not exists (select 1 from atlas.entities other where other.id <> bound.id and other.status = 'active'
+         and atlas.norm_alias(other.name) = atlas.norm_alias(m.label))
+       and not exists (select 1 from atlas.entity_candidates_any(array[m.label]) candidate where candidate.entity_id <> bound.id)
+       and not exists (select 1 from atlas.entity_alias_conflicts conflict
+         where conflict.norm_alias = atlas.norm_alias(m.label) and conflict.resolved_at is null)
+     order by a.id
+  );
+end $$;
+revoke all on function atlas.item_asset_candidates(uuid,uuid,bigint,text,jsonb)
+  from public,anon,authenticated,service_role,atlas_analyst;
+grant execute on function atlas.item_asset_candidates(uuid,uuid,bigint,text,jsonb) to entity_worker;
+
 create table atlas.item_asset_runs (
   entity_id uuid not null references atlas.entities(id),
   item_id uuid not null references atlas.entity_items(id),
