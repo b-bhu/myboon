@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { marketChartTheme } from './market-chart.theme';
 
@@ -9,6 +9,26 @@ function source(relativeUrl: string): string {
 }
 
 describe('shared chart boundary', () => {
+  it('MC1520-11 keeps storage, preferences and host dependencies out of the actual V2 renderer graph', () => {
+    const files = readdirSync(fileURLToPath(new URL('.', import.meta.url).href));
+    const visited = new Set<string>();
+    function walk(name: string) {
+      if (visited.has(name)) return;
+      visited.add(name);
+      const file = files.find(f => f === name + '.ts' || f === name + '.tsx');
+      assert.ok(file, name);
+      const text = source('./' + file);
+      assert.doesNotMatch(text, /async-storage|AsyncStorage|market-chart\.prefer|market_screen_rsi_pane_open|useWallet|fetchPhoenix|fetchPacifica/);
+      for (const [, child] of text.matchAll(/(?:from\s+|require\()['"](?:\.\/|@\/features\/charts\/)([^'"]+)['"]/g)) {
+        if (!child.startsWith('../')) walk(child);
+      }
+    }
+    for (const name of ['market-chart', 'market-chart-panel', 'market-chart.split', 'price-chart', 'price-chart.input',
+      'price-chart.controls', 'price-chart.studies', 'price-chart.drawings']) walk(name);
+    assert.match(source('./market-chart.rsi-pane.tsx'), /market_screen_rsi_pane_open/);
+    assert.doesNotMatch(source('./index.ts'), /market-chart\.prefer/);
+  });
+
   it('does not import venue, wallet, route, API, or analytics concerns', () => {
     const chart = source('./market-chart.tsx');
     assert.doesNotMatch(chart, /features\/(?:perps|wallet|polymarket|meteora)/);

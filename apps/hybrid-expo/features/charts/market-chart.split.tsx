@@ -13,6 +13,8 @@ export interface MarketChartSplitProps {
   readonly minChart?: number;
   readonly minPanel?: number;
   readonly initialPanel?: number;
+  readonly panelHeight?: number;
+  readonly disabled?: boolean;
   readonly onCommit?: (panelHeight: number) => void;
 }
 
@@ -31,7 +33,7 @@ export function splitSize(height: number, minChart: number, minPanel: number, re
 
 /** Keep one child tree through all layout changes, including impossible minima. */
 export function MarketChartSplit({ chart, lower, minChart = 260, minPanel = 78, initialPanel = 136,
-  onCommit, height }: MarketChartSplitProps) {
+  onCommit, height, panelHeight, disabled }: MarketChartSplitProps) {
   const [measured, measure] = useState(0);
   const [committed, setCommitted] = useState(initialPanel);
   const [preview, setPreview] = useState<number | null>(null);
@@ -49,14 +51,16 @@ export function MarketChartSplit({ chart, lower, minChart = 260, minPanel = 78, 
     },
   }), []);
   const total = height ?? measured;
-  const sizes = splitSize(total, minChart, minPanel, preview ?? committed);
-  const current = splitSize(total, minChart, minPanel, committed).panel;
+  const accepted = panelHeight !== undefined && Number.isFinite(panelHeight) ? panelHeight : committed;
+  const available = disabled ? total + handle : total;
+  const sizes = splitSize(available, minChart, minPanel, preview ?? accepted);
+  const current = splitSize(available, minChart, minPanel, accepted).panel;
 
   function commit(value: number) {
     const panel = clamp(value, minPanel, sizes.maximum);
     setPreview(null);
     if (panel !== current) {
-      setCommitted(panel);
+      if (panelHeight === undefined) setCommitted(panel);
       onCommit?.(panel);
     }
   }
@@ -67,7 +71,7 @@ export function MarketChartSplit({ chart, lower, minChart = 260, minPanel = 78, 
     let foreground = !AppState.currentState || AppState.currentState === 'active';
     let focused = navigation?.isFocused() ?? true;
     function sync() {
-      enabled.current = foreground && focused && total > 0;
+      enabled.current = !disabled && foreground && focused && total > 0;
       capture.release();
     }
     sync();
@@ -81,7 +85,7 @@ export function MarketChartSplit({ chart, lower, minChart = 260, minPanel = 78, 
       focus?.();
       sub.remove();
     };
-  }, [total, minChart, minPanel, navigation, capture]);
+  }, [total, minChart, minPanel, navigation, capture, disabled]);
   const gestures = useMemo(() => {
     const pan = Gesture.Pan().runOnJS(true).maxPointers(1).minDistance(3);
     pan.onBegin(() => {
@@ -108,7 +112,7 @@ export function MarketChartSplit({ chart, lower, minChart = 260, minPanel = 78, 
         <SplitCapture.Provider value={capture}>
           <View style={{ height: sizes.chart }}>{chart(total > 0 ? sizes.chart : 0)}</View>
         </SplitCapture.Provider>
-        <GestureDetector gesture={gestures}>
+        {!disabled && <GestureDetector gesture={gestures}>
           <View accessible focusable accessibilityRole="adjustable" accessibilityLabel="Resize lower panel"
             onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
             accessibilityValue={{ min: minPanel, now: Math.round(sizes.panel), max: Math.round(sizes.maximum) }}
@@ -123,7 +127,7 @@ export function MarketChartSplit({ chart, lower, minChart = 260, minPanel = 78, 
               borderWidth: 2, borderColor: focused ? colors.accent : colors.walletCore }}>
             <View style={{ width: 48, height: 5, borderRadius: 4, backgroundColor: preview !== null || focused ? colors.accent : colors.textFaint }} />
           </View>
-        </GestureDetector>
+        </GestureDetector>}
         <View style={{ height: sizes.panel }}>{lower}</View>
       </ScrollView>
     </View>
