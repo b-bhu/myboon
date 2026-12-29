@@ -1,6 +1,10 @@
 import { searchCatalog, type Match, type Team } from './catalog';
 import { client } from './client';
 
+// The preview has exact SDK selections. Keep the primary-contract adapter
+// below for the legacy Discover sheet only.
+export * from './universalSearch';
+
 export interface PolymarketSearchEvent {
   id: string;
   slug: string;

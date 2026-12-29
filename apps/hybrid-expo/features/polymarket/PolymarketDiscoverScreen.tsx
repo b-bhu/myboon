@@ -19,6 +19,7 @@ import {
 import Svg, { Line, Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionTray } from '@/components/ui/ActionTray';
+import { UniversalSearch } from './UniversalSearch';
 import { destinations, useNavigationSession, type Destination } from './navigationSession';
 import { BrowseHeader, BrowseCarousel, BrowseRows, useBrowseBack, type BrowseRow } from './PolymarketBrowseShell';
 import { DiscoverCard, DiscoverRound, Heading, Shortcut } from './DiscoverCards';
@@ -748,6 +749,7 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const pollInFlight = useRef(false);
   const generation = useRef<symbol | null>(null);
   const searchRef = useRef<View>(null);
+  const inspectingSearch = useRef(false);
   const dismissSheet = useCallback(() => {
     if (searchOpen) setSearchOpen(false);
     else if (leagueOpen) {
@@ -762,8 +764,9 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const { remember, tabs, onBack, leaguesRef, leagueCards, leagueInvoker } = useBrowseBack(preview, session, dismissSheet);
   useFocusEffect(useCallback(() => {
     if (!preview) return;
+    inspectingSearch.current = false;
     return () => {
-      setSearchOpen(false);
+      if (!inspectingSearch.current) setSearchOpen(false);
       setLeagueOpen(false);
       setLeagueQuery('');
     };
@@ -1176,10 +1179,12 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
             refreshing={refreshing}
           />}
         </View>
-        <SearchSheet
+        <UniversalSearch
           visible={searchOpen}
           onClose={dismissSheet}
-          onOpenEvent={openSearchEvent}
+          onInspect={() => { inspectingSearch.current = true; }}
+          destination={destination}
+          walletKey={walletKey}
           restoreFocusRef={searchRef}
         />
         <ActionTray
