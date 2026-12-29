@@ -90,6 +90,9 @@ export async function runItemReports(pool:pg.Pool,options:Options) {
     if (Date.now()>=end) break;
     const {item,cutoff}=input;
     try {
+      const attempt=await pool.query<{started:boolean}>(
+        'select atlas.start_item_report($1,$2) as started',[item.itemId,item.revision]);
+      if (!attempt.rows[0]?.started) { tally.stale++; continue; }
       const market=await replayEvidence(pool,item.itemId,item.revision,cutoff);
       const evidence=jev ? await research({mode:'editor',entityId:item.entityId,cutoff,market,jev,
         item:{id:item.itemId,revision:item.revision,summary:item.summary ?? item.headline}}).catch(()=>[]) : [];

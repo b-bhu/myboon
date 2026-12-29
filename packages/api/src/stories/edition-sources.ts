@@ -34,9 +34,9 @@ const draft = report.extend({
   ])),
 })
 
-// Only open public origin links, never provider request URLs, opaque references,
+// Origins and thumbnails share the same public URL checks. Never expose
 // private network addresses, redirect parameters or signed query strings.
-function publicLink(value: unknown): string | null {
+export function publicLink(value: unknown): string | null {
   if (typeof value !== 'string' || value.length > 2048 || !/^https:\/\//i.test(value) ||
     /[\s\\\u0000-\u001f]/.test(value)) return null
   try {

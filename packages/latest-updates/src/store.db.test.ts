@@ -88,6 +88,21 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       await service.connect();
       try {return (await service.query(sql,params)).rows;} finally {await service.end();}
     }
+    it('keeps partial legacy records readable and rotates failed briefs behind untried revisions',async()=>{
+      const {id,subject}=await setup();
+      const text='An exchange published a note.';
+      const bad=await entityItem(subject,'  ',new Date(Date.now()-1000).toISOString(),
+        {signalId:await signal(text),summary:text});
+      await q('update atlas.entity_items set story_override=true where id=$1',[bad]);
+      const options=opts();
+      options.config={...options.config,maxPerRun:1};
+      const rows=await read('select original_title,original_text from atlas.story_item_reports where item_id=$1',[bad]);
+      expect(rows).toEqual([{original_title:text,original_text:text}]);
+      expect(await runItemReports(worker,options)).toMatchObject({published:0,fallback:1});
+      expect(await runItemReports(worker,options)).toMatchObject({published:1,fallback:0});
+      expect(await q('select item_id from atlas.item_edition_heads')).toEqual([{item_id:id}]);
+      await expect(worker.query('delete from atlas.item_edition_attempts')).rejects.toMatchObject({code:'42501'});
+    });
     it('commits once across concurrent workers, preserves evidence and rejects stale versions',async()=>{
       const {id,subject}=await setup();
       const [row]=await q<{input:ItemBrief}>('select input from atlas.pending_item_reports(2,24)');
@@ -141,8 +156,9 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       const db=await admin.connect();
       try {
         await db.query('begin');
-        await db.query(`create table atlas.assets(id uuid primary key,name text,symbol text,type text);
-          alter table atlas.entities add column primary_asset_id uuid;
+        await db.query(`create table atlas.assets(id uuid primary key,name text,symbol text,type text)`);
+        expect((await db.query('select current_assets from atlas.story_item_reports')).rows).toEqual([{current_assets:[]}]);
+        await db.query(`alter table atlas.entities add column primary_asset_id uuid;
           insert into atlas.assets values ('01900000-0000-4000-8000-000000000001','Primary','A','equity'),
             ('01900000-0000-4000-8000-000000000002','Related','B','spot');
           update atlas.entities set primary_asset_id='01900000-0000-4000-8000-000000000001';`);

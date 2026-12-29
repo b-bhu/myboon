@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { pickImageUrl } from '../latest-updates/routes.js'
 import { SAFE_STORY_SLUG_RE } from './slug.js'
 import { storyAssets, storyInstruments } from './edition-assets.js'
-import { storySupport } from './edition-sources.js'
+import { publicLink, storySupport } from './edition-sources.js'
 
 type Rest = ReturnType<typeof createSupabaseRest>
 const table = 'story_item_reports'
@@ -30,9 +30,12 @@ export function editionReader(rest: Rest, now: number) {
       text:data.original_text,originalTitle:data.original_title,
     }
     const support = storySupport(entityId,item,data)
+    // #678 checks the publisher's domain even when its link cannot be shown.
+    const origin = data.origin
+    const sourceLink = origin && typeof origin === 'object' && 'reference' in origin &&
+      typeof origin.reference === 'string' ? origin.reference : null
     const imageUrl = pickImageUrl([{itemId:item.id,occurredAt:item.eventAt,
-      imageUrl:typeof data.image_url === 'string' ? data.image_url : null,
-      sourceLink:support.sources[0]?.link ?? null}])
+      imageUrl:publicLink(data.image_url),sourceLink}])
     return {
       item:{...item,...support,imageUrl,imageKind:imageUrl ? 'content' : null,imageAttribution:null,
         itemAssets:storyAssets(data.item_assets,registry)},

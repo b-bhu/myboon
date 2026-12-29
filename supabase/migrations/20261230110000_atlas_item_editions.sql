@@ -80,6 +80,29 @@ begin
   return 'published';
 end $$;
 
+-- Record only started work, before leaving the database for the editor.
+-- Rejected briefs or a lost process must not monopolize the first batch.
+create table atlas.item_edition_attempts (
+  item_id uuid primary key references atlas.entity_items(id) on delete cascade,
+  revision bigint not null, started_at timestamptz not null
+);
+alter table atlas.item_edition_attempts enable row level security;
+revoke all on atlas.item_edition_attempts from public,anon,authenticated,service_role,entity_worker,latest_update_worker;
+create function atlas.start_item_report(target uuid, expected bigint) returns boolean
+language sql security definer set search_path='' as $$
+  with started as (
+    insert into atlas.item_edition_attempts as a(item_id,revision,started_at)
+    select i.id,i.story_revision,clock_timestamp() from atlas.entity_items i
+    join atlas.public_story_items p on p.id=i.id
+    where i.id=target and i.story_revision=expected and i.replay_batch_id is null
+    on conflict(item_id) do update set revision=excluded.revision,
+      started_at=greatest(a.started_at,excluded.started_at) where a.revision<=excluded.revision
+    returning 1
+  ) select exists(select from started)
+$$;
+revoke all on function atlas.start_item_report(uuid,bigint) from public,anon,authenticated,entity_worker,service_role;
+grant execute on function atlas.start_item_report(uuid,bigint) to latest_update_worker;
+
 create function atlas.pending_item_reports(batch_limit bigint, window_hours bigint)
 returns table (input jsonb)
 language sql stable security definer set search_path='' as $$
@@ -87,13 +110,14 @@ language sql stable security definer set search_path='' as $$
     select p.*,i.created_at,i.story_revision from atlas.public_story_items p
     join atlas.entities e on e.id=p.main_entity_id and e.status='active'
     join atlas.entity_items i on i.id=p.id
+    left join atlas.item_edition_attempts t on t.item_id=i.id and t.revision=i.story_revision
     join atlas.signals original on original.signal_id=p.signal_id
       and greatest(original.occurred_at,original.created_at)<=now()
     where to_jsonb(i)->>'replay_batch_id' is null and i.created_at<=now()
       and p.occurred_at>=now()-least(greatest(window_hours,1),720)*interval '1 hour'
       and not exists(select from atlas.item_edition_heads h join atlas.item_editions d on d.id=h.edition_id
         where h.item_id=p.id and d.revision>=i.story_revision)
-    order by p.occurred_at desc,p.id limit least(greatest(batch_limit,0),100)
+    order by t.started_at nulls first,p.occurred_at desc,p.id limit least(greatest(batch_limit,0),100)
   )
   select jsonb_build_object(
     'item',jsonb_build_object('itemId',c.id,'entityId',c.main_entity_id,'revision',c.story_revision::text,
@@ -143,7 +167,10 @@ returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare
   ctx jsonb;
 begin
-  if to_regclass('atlas.assets') is null then return '[]'::jsonb; end if;
+  if to_regclass('atlas.assets') is null or not exists(
+    select from pg_catalog.pg_attribute where attrelid='atlas.entities'::regclass
+      and attname='primary_asset_id' and not attisdropped
+  ) then return '[]'::jsonb; end if;
   ctx:=atlas.item_asset_context(subject,at_time,'{}'::uuid[]);
   return coalesce((
     with choices as (
@@ -169,7 +196,8 @@ revoke all on function atlas.story_report_assets(uuid,timestamptz) from public,a
 -- if either the original item or any historical context used by the draft is withdrawn.
 create view atlas.story_item_reports with (security_barrier=true) as
 select p.main_entity_id entity_id,p.id item_id,i.story_revision::text revision,p.occurred_at,
-       p.title as original_title,p.image_url,coalesce(nullif(trim(p.summary),''),p.title) as original_text,
+       coalesce(copy.title,copy.summary,'Update') as original_title,p.image_url,
+       coalesce(copy.summary,copy.title,'This update has no text.') as original_text,
        coalesce((select jsonb_agg(jsonb_build_object('itemId',hist.id,'revision',orig.story_revision::text,
           'sourceId',src.signal_id,'provider',src.source,'reference',src.link,
           'publishedAt',floor(extract(epoch from coalesce(src.occurred_at,src.created_at))*1000),
@@ -192,6 +220,10 @@ select p.main_entity_id entity_id,p.id item_id,i.story_revision::text revision,p
        atlas.story_report_assets(p.main_entity_id,coalesce(r.recorded_at,i.created_at)) item_assets
 from atlas.public_story_items p join atlas.entities e on e.id=p.main_entity_id and e.status='active'
 join atlas.entity_items i on i.id=p.id
+cross join lateral (
+  select nullif(regexp_replace(p.title,'^[[:space:]]+|[[:space:]]+$','','g'),'') title,
+         nullif(regexp_replace(p.summary,'^[[:space:]]+|[[:space:]]+$','','g'),'') summary
+) copy
 left join atlas.item_edition_heads h on h.item_id=p.id
 left join atlas.item_editions d on d.id=h.edition_id
 left join atlas.item_asset_runs r on r.item_id=p.id and r.entity_id=p.main_entity_id and r.revision=i.story_revision

@@ -173,6 +173,32 @@ test('private, malformed and credential-bearing links stay out while labels surv
   }
 })
 
+for (const image_url of ['https://user:synthetic@news.example/a.jpg','https://news.example/a.jpg?token=synthetic',
+  'https://127.0.0.1/a.jpg','https://images.internal/a.jpg','https://news.example/a.jpg#synthetic']) {
+  test('rejects unsafe thumbnail on exact lookup and Story detail '+image_url,async()=>{
+    const {app} = fake({enabled:true,rows:[{...row,image_url}]})
+    const {item} = await (await app.request(direct)).json() as StoryItemResponse
+    assert.equal(item.imageUrl,null)
+    assert.equal(item.imageKind,null)
+    assert.equal(item.sources[0].link,source.reference)
+    const page = await (await app.request('/orchard')).json() as {story:{imageUrl:string|null},events:StoryItem[]}
+    assert.equal(page.events[0].imageUrl,null)
+    assert.equal(page.story.imageUrl,null)
+    assert.ok(!JSON.stringify(page).includes(image_url))
+  })
+}
+
+test('applies #678 to the original source even when tracking parameters hide its public link',async()=>{
+  for (const domain of ['lookonchain.com','www.lookonchain.com','wire.example']) {
+    const reference = 'https://'+domain+'/a?utm_source=test'
+    const {app} = fake({enabled:true,rows:[{...row,origin:{...source,reference}}]})
+    const result = await (await app.request(direct)).json() as StoryItemResponse
+    assert.equal(result.item.sources[0].link,null)
+    assert.ok(!JSON.stringify(result).includes(reference))
+    assert.equal(result.item.imageUrl,domain==='wire.example' ? row.image_url : null)
+  }
+})
+
 test('direct lookup rejects missing, withdrawn and unrelated targets without substituting a different page',async()=>{
   for (const options of [{entities:[]},{entities:[{...entity,slug:'different'}]},{rows:[]},
     {rows:[{...row,item_id:older}]},{rows:[{...row,entity_id:older}]}]) {
