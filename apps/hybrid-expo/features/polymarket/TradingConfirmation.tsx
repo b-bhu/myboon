@@ -10,7 +10,7 @@ import { recheckMarketBuy, type BuyContext } from './marketBuy';
 import { CheckAction, OperationConfirm, useOperations } from './OperationConfirm';
 import { orderIntent, type OperationOwner, type OperationAttempt, type DispatchContext } from './operationGuard';
 import { approveTrading, matchesOwner, recoverApproval, recoverOrder } from './operationRecovery';
-import { missingPermissions, type PermissionScope } from './tradePermissions';
+import { missingPermissions, missingSalePermissions, type PermissionScope } from './tradePermissions';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
 import { units } from './orderUnits';
 import { fetchOrderbook, postReviewedOrder } from './polymarket.api';
@@ -81,24 +81,27 @@ export function BuyConfirmation(props: Buy & { close: () => void; ownsDraft?: ()
     onDetachedReceipt={props.ownsDraft && done} />;
 }
 
-type Setup = Account & { scope: PermissionScope; target: PolymarketInspectionTarget; refresh: () => void };
-export function SetupConfirmation({ client, owner, refresh, scope, target }: Setup) {
+type Setup = Account & { scope: PermissionScope; target: PolymarketInspectionTarget; refresh: () => void;
+  verifySale?: () => Promise<boolean> };
+export function SetupConfirmation({ client, owner, refresh, scope, target, verifySale }: Setup) {
   const { signer, wallet } = owner;
+  const check = verifySale ? missingSalePermissions : missingPermissions;
   const [read, set] = useState<{
-    client: SecureClient; signer: string; wallet: string; grants?: Awaited<ReturnType<typeof missingPermissions>>;
+    client: SecureClient; signer: string; wallet: string; scope: PermissionScope;
+    check: typeof check; grants?: Awaited<ReturnType<typeof missingPermissions>>;
   }>();
   const [revision, retry] = useState(0);
   useEffect(() => {
     let active = true;
     const account = { signer, wallet };
     if (matchesOwner(client, account)) {
-      void missingPermissions(wallet, scope).then(grants => {
-        if (active && matchesOwner(client, account)) set({ ...account, client, grants });
-      }).catch(() => { if (active) set({ ...account, client }); });
+      void check(wallet, scope).then(grants => {
+        if (active && matchesOwner(client, account)) set({ ...account, client, scope, check, grants });
+      }).catch(() => { if (active) set({ ...account, client, scope, check }); });
     }
     return () => { active = false; };
-  }, [client, signer, wallet, scope, revision]);
-  if (read?.client !== client || read.signer !== signer || read.wallet !== wallet)
+  }, [client, signer, wallet, scope, revision, check]);
+  if (read?.client !== client || read.signer !== signer || read.wallet !== wallet || read.scope !== scope || read.check !== check)
     return <Text style={styles.text}>Checking wallet permissions…</Text>;
   const { grants } = read;
   if (!grants) return <CheckAction label="Couldn’t verify permissions. Retry" onPress={() => {
@@ -119,6 +122,7 @@ export function SetupConfirmation({ client, owner, refresh, scope, target }: Set
       reviewKey={JSON.stringify([target, grant.subject])} label="Hold to approve"
       secondaryText={grant.label} eligible={matchesOwner(client, owner)}
       dispatch={attempt => approveTrading(client, owner, grant.subject, attempt, async () => {
+        if (verifySale) return grant.standard === 'erc1155' && await verifySale();
         const fresh = await readDraft(target, client, wallet);
         return fresh?.permissionScope === scope && sameTarget(fresh.target, target) && fresh.access.fresh &&
           fresh.access.venue === 'open' && fresh.access.approved === false;

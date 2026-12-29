@@ -753,6 +753,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
   }
 
   async function confirmCashOut(size: number, limitPrice: number) {
+    if (isPolymarketPreviewEnabled()) return;
     const position = cashOutPosition;
     if (!position || submitting || submitInFlightRef.current) return;
     if (!position.asset) {

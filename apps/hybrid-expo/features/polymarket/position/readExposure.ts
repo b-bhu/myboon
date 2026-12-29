@@ -18,7 +18,7 @@ function inspectOnly(event: Match) {
     event.markets.some(line => !!line.sports.sportsMarketType || !!line.sports.gameId);
 }
 
-async function verifyMarket(target: PositionLink, signal: AbortSignal) {
+export async function verifyMarket(target: PositionLink, signal: AbortSignal) {
   const page = await client.listMarkets({
     conditionIds: [target.conditionId], closed: 'any', version: protocolVersions(),
   }, { signal }).firstPage();

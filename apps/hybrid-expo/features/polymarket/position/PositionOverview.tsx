@@ -7,12 +7,13 @@ import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { semantic, tokens } from '@/theme';
 import { useAccessDraft } from '../AccessDraftSheet';
-import { getPolymarketInspectionHref } from '../polymarket.navigation';
+import { getPolymarketInspectionHref, type PolymarketInspectionTarget } from '../polymarket.navigation';
 import { useDetailBack } from '../useDetailBack';
 import { isPolymarketTradeEvent, usePolymarketUserStream } from '../usePolymarketUserStream';
 import { decimal, positionStatus } from './exposure';
 import { ownedPositionHref, type PositionLink } from './positionLink';
 import { readExposure, type PositionSnapshot } from './readExposure';
+import { SellReviewSheet } from './SellReviewSheet';
 
 function money(value?: string | number | null) {
   const n = typeof value === 'number' ? value : decimal(value);
@@ -29,7 +30,9 @@ function Link({ label, onPress }: { label: string; onPress: () => void }) {
   </Pressable>;
 }
 
-function Pick({ data, fresh, current }: { data: PositionSnapshot; fresh: boolean; current: () => boolean }) {
+function Pick({ data, fresh, current, sell }: {
+  data: PositionSnapshot; fresh: boolean; current: () => boolean; sell: (target: PolymarketInspectionTarget) => void;
+}) {
   const router = useRouter();
   const openDraft = useAccessDraft();
   const trigger = useRef<View>(null);
@@ -78,7 +81,10 @@ function Pick({ data, fresh, current }: { data: PositionSnapshot; fresh: boolean
           : 'Estimated proceeds before sale fees. The mark is not a sell quote.'}</Text>
         <Stat label="Payout if correct" value={money(position.shares)} />
         <Stat label="Remaining basis at risk" value={money(basis)} />
-        {selected.readOnly ? <Text style={s.note}>View only. Open the market to inspect this pick.</Text>
+        {!!position.inventory?.free && <Link label="Sell shares" onPress={() => {
+          if (current() && positionStatus(selected, position.holding, Date.now()) === 'Open') sell(selected.link);
+        }} />}
+        {selected.readOnly ? <Text style={s.note}>View only for purchases. Open the market to inspect this pick.</Text>
           : openDraft && position.ask != null ? <Pressable ref={trigger} accessibilityRole="button"
           accessibilityLabel="Add to pick" style={s.link} onPress={add}>
           <Text style={s.action}>Add to pick</Text>
@@ -119,12 +125,14 @@ function Pick({ data, fresh, current }: { data: PositionSnapshot; fresh: boolean
   </>;
 }
 
-/** Keyed by account and route in PositionDetailScreen. This surface is read-only. */
+/** Keyed by account and route in PositionDetailScreen. Keep the sale mounted
+ * through inventory refreshes, including the exit of the last share. */
 export function PositionOverview({ target }: { target: PositionLink | null }) {
   const { client, tradingAddress, isLoading } = usePolymarketWallet();
   const back = useDetailBack();
   const insets = useSafeAreaInsets();
   const [data, setData] = useState<PositionSnapshot | null>();
+  const [sale, sell] = useState<PolymarketInspectionTarget>();
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const controller = useRef<AbortController | null>(null);
   const reviewed = useRef<PositionSnapshot | null>(null);
@@ -173,9 +181,11 @@ export function PositionOverview({ target }: { target: PositionLink | null }) {
           {data ? 'Could not refresh. This information may be out of date.' : 'Could not load this position.'}</Text>}
         {status === 'ready' && !data && <Text style={s.value}>Position unavailable</Text>}
         {status !== 'loading' && <Link label={status === 'failed' ? 'Retry loading position' : 'Refresh position'} onPress={load} />}
-        {data && <Pick data={data} fresh={status === 'ready'} current={() => focused.current && reviewed.current === data} />}
+        {data && <Pick data={data} fresh={status === 'ready'} current={() => focused.current && reviewed.current === data} sell={sell} />}
       </>}
     </ScrollView>
+    {allowed && sale && <SellReviewSheet wallet={tradingAddress} target={sale}
+      close={() => { sell(undefined); void load(); }} />}
   </View>;
 }
 

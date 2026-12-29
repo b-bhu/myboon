@@ -34,6 +34,7 @@ interface UsePolymarketCashOutOptions {
   loadPortfolio: () => Promise<void>;
   actionsDisabled: boolean;
   positions: PortfolioPosition[];
+  reviewSale?: (position: PortfolioPosition) => void;
   redeemablePositions: PortfolioPosition[];
   sellQuotes: PositionSellQuoteMap;
   setOpenOrders: (update: OrderUpdate) => void;
@@ -49,6 +50,7 @@ export function usePolymarketCashOut({
   loadPortfolio,
   actionsDisabled,
   positions,
+  reviewSale,
   redeemablePositions,
   sellQuotes,
   setOpenOrders,
@@ -75,8 +77,8 @@ export function usePolymarketCashOut({
   // through equivalent reads. Identity, quantity or price changes revoke it.
   const client = poly.client;
   const snapshot = useMemo(() => ({
-    client, positions, redeemablePositions, actionsDisabled, sellQuotes, selection,
-  }), [client, positions, redeemablePositions, actionsDisabled, sellQuotes, selection]);
+    client, positions, redeemablePositions, actionsDisabled, sellQuotes, selection, reviewSale,
+  }), [client, positions, redeemablePositions, actionsDisabled, sellQuotes, selection, reviewSale]);
   const current = useRef<typeof snapshot | null>(null);
   const cashOutPosition = selection && selection.client === client && !actionsDisabled
     ? positions.find(row => positionKey(row) === positionKey(selection.position)
@@ -103,6 +105,13 @@ export function usePolymarketCashOut({
   }
 
   function handleCashOut(position: PortfolioPosition) {
+    // Preview never authorizes a sale from the card's whole-position quote.
+    // Navigate to the owned side and re-read locks, terms and executable bids.
+    if (reviewSale) {
+      if (current.current === snapshot && positions.includes(position) && client &&
+          client.account.wallet.toLowerCase() === position.proxyWallet.toLowerCase()) reviewSale(position);
+      return;
+    }
     if (!eligible(position, positions) || selected.current || collecting.current || submitting.current) return;
     const quote = sellQuotes[positionKey(position)];
     if (!quote?.executable || !quote.bestBid || quote.asset !== position.asset || quote.loading || quote.error) return;
@@ -111,6 +120,7 @@ export function usePolymarketCashOut({
   }
 
   async function handleConfirmCashOut(size: number, limitPrice: number) {
+    if (reviewSale) return;
     const position = cashOutPosition;
     if (!position || !eligible(position, positions) || selected.current !== selection || submitting.current) return;
     const quote = sellQuotes[positionKey(position)];
