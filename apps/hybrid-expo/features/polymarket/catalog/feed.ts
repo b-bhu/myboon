@@ -199,8 +199,9 @@ function previewSides(event: Match, sides: [Market, Side, string][]): PreviewSid
 }
 
 export function previewFor(event: Match, now: number, source?: string): Preview | null {
-  if (!event.id || !event.state.active || event.state.closed || event.state.archived || event.state.ended || isFastRound(event)) return null;
-  const lines = event.markets.filter(m => visible(m) && m.resolution.umaResolutionStatus !== 'settled');
+  if (!event.id || !event.state.active || event.state.closed !== false || event.state.archived || event.state.ended || isFastRound(event)) return null;
+  const lines = event.markets.filter(m => visible(m) && m.state.closedTime == null
+    && m.resolution.resolutionStatus !== 'resolved' && !m.resolution.umaResolutionStatus);
   const moneylines = [...new Map(lines.filter(m => m.sports.sportsMarketType === 'moneyline')
     .map(m => [m.conditionId, m])).values()];
   if (moneylines.length) {
@@ -220,8 +221,9 @@ export function previewFor(event: Match, now: number, source?: string): Preview 
         moneylines.length !== event.markets.filter(m => m.sports.sportsMarketType === 'moneyline').length,
     };
   }
+  const eventEnd = kickoff(event.schedule.endDate);
   if (event.sports.sport || event.tags.some(tag => tag.slug === 'sports') ||
-      lines.some(m => m.sports.sportsMarketType) || kickoff(event.schedule.endDate) <= now) return null;
+      lines.some(m => m.sports.sportsMarketType) || eventEnd <= now) return null;
   const category = categoryFor([...event.tags.map(t => t.slug ?? ''), source ?? '']);
   const questions = lines.filter(m => m.question && m.slug && !(kickoff(m.state.endDate) <= now)
     && ['Yes', 'No'].every(label => [m.outcomes.yes.label, m.outcomes.no.label].includes(label)))
@@ -231,10 +233,13 @@ export function previewFor(event: Match, now: number, source?: string): Preview 
     const reversed = m.outcomes.yes.label === 'No';
     const outcomes = previewSides(event, [[m, reversed ? 'no' : 'yes', 'Yes'], [m, reversed ? 'yes' : 'no', 'No']]);
     if (!outcomes.length || !m.conditionId || !m.version) continue;
+    // A preview can stay mounted past either deadline. Use the same cutoff
+    // as binary detail even before the next catalog refresh arrives.
+    const deadlines = [eventEnd, kickoff(m.state.endDate)].filter(Number.isFinite);
     return {
       id: event.id, type: 'binary', title: m.question!, slug: m.slug!, category,
       volume: volume(event, questions), image: m.image || event.image || undefined,
-      endDate: m.state.endDate ?? event.schedule.endDate ?? undefined, outcomes,
+      endDate: deadlines.length ? new Date(Math.min(...deadlines)).toISOString() : undefined, outcomes,
       inspectQuestion: event.parentEventId || event.markets.length !== 1
         ? { questionId: m.id, conditionId: m.conditionId, version: m.version } : undefined,
     };

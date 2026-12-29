@@ -167,6 +167,38 @@ test('Trending fetches only the requested cursor, preserving earlier picks and r
     ['10', '1', '4', '5', '6', '7', '8', '9']);
 });
 
+test('Discover and Trending reject resolved and timestamp-closed v2 questions and use the earliest valid deadline', async t => {
+  const past = '2020-04-01T12:00:00Z';
+  const first = '2100-04-01T12:00:00.000Z';
+  const last = '2100-04-05T12:00:00.000Z';
+  const highVolume = (id: number, changes: object, endDate = last) => ({
+    ...event(id), volume24hr: 1_000_000, endDate, markets: [{ ...contract(id, 'ended-' + id), endDate: last, ...changes }],
+  });
+  const sdk = createPublicClient({ fetch: async () => Response.json({ events: [
+    highVolume(1, { resolutionStatus: 'resolved' }),
+    highVolume(2, { closedTime: past }),
+    highVolume(3, {}, past),
+    highVolume(4, { endDate: past }),
+    highVolume(5, { umaResolutionStatus: 'disputed' }),
+    { ...event(6), endDate: first, markets: [{ ...contract(6, 'event-earlier'), endDate: last }] },
+    { ...event(7), endDate: last, markets: [{ ...contract(7, 'market-earlier'), endDate: first }] },
+    { ...event(8), endDate: first, markets: [contract(8, 'event-only')] },
+    { ...event(9), markets: [
+      { ...contract(91, 'resolved-sibling'), resolutionStatus: 'resolved', volume24hr: 1_000_000 },
+      { ...contract(92, 'open-sibling'), endDate: first },
+    ] },
+  ] }) });
+  t.mock.method(client, 'listEvents', sdk.listEvents);
+  const preview = await fetchPreviewSource(previewSources.find(s => s.tag === 'politics')!);
+  const trending = await fetchTrendingPage();
+  for (const page of [preview, rankPreviews(trending.items)]) {
+    assert.deepEqual(page.map(item => item.slug), ['event-earlier', 'market-earlier', 'event-only', 'open-sibling']);
+    assert.ok(page.every(item => item.endDate === first && item.volume === 5));
+  }
+  const parent = await sdk.listEvents().firstPage();
+  assert.equal(previewFor(parent.items.find(item => item.id === '6')!, Date.parse(first)), null);
+});
+
 test('unsupported multi-market questions inspect the exact line with both assets, including No-first ordering', async () => {
   const question = { ...event(81), markets: [
     { ...contract(82, 'one'), outcomes: '["No","Yes"]', volume24hr: 15 },
