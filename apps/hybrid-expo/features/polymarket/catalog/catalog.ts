@@ -86,7 +86,7 @@ export async function searchCatalog(q: string, options: CatalogSearchOptions = {
   q = q.trim();
   if (q.length < 2) return { events: [], tags: [], nextCursor: undefined, hasMore: false };
 
-  const { items, hasMore, nextCursor } = await client.search({
+  const page = await client.search({
     q,
     cursor,
     pageSize,
@@ -98,13 +98,17 @@ export async function searchCatalog(q: string, options: CatalogSearchOptions = {
     searchTags: true,
   }, { signal }).firstPage();
 
+  const { items, hasMore, nextCursor } = page;
   const events = await searchRoots(items.events, closed, seen, ids =>
     collect(listCatalogEvents({ ids, closed: 'any', pageSize: ids.length }, { signal })),
     options.retainFixtureHits,
     signal,
   );
-  const more = hasMore && nextCursor !== undefined && nextCursor !== cursor;
-  return { events, tags: items.tags, nextCursor: more ? nextCursor : undefined, hasMore: more };
+  const more = hasMore && !!nextCursor && nextCursor !== cursor && !page.limitReached;
+  return {
+    events, tags: items.tags, nextCursor: more ? nextCursor : undefined, hasMore: more,
+    limitReached: page.limitReached || (hasMore && !more),
+  };
 }
 
 // The football preview needs one page. Full search uses searchCatalog's cursor.

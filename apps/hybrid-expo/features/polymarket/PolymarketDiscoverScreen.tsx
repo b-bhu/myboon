@@ -741,6 +741,9 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const selectedLeague = preview ? state.league : legacyLeague;
   const [featuredIndex, setFeaturedIndex] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [allMarkets, setAllMarkets] = useState(false);
+  const finderBack = useRef<(() => boolean) | null>(null);
+  const marketsRef = useRef<View>(null);
   const [leagueOpen, setLeagueOpen] = useState(false);
   const [leagueQuery, setLeagueQuery] = useState('');
   const [showAllLive, setShowAllLive] = useState(false);
@@ -752,7 +755,10 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const searchRef = useRef<View>(null);
   const inspectingSearch = useRef(false);
   const dismissSheet = useCallback(() => {
-    if (searchOpen) setSearchOpen(false);
+    if (searchOpen) {
+      if (finderBack.current?.()) return true;
+      setSearchOpen(false);
+    }
     else if (leagueOpen) {
       setLeagueOpen(false);
       setLeagueQuery('');
@@ -1034,6 +1040,11 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
     if (destination === 'More') {
       rows.push({ id: 'directory', content: (
         <View style={styles.previewList}>
+          <Pressable ref={marketsRef} accessibilityRole="button" accessibilityLabel="All markets"
+            style={styles.searchResultRow} onPress={() => { setAllMarkets(true); setSearchOpen(true); }}>
+            <MaterialIcons name="manage-search" size={22} color={tokens.colors.accent} />
+            <Text style={styles.searchResultTitle}>All markets</Text>
+          </Pressable>
           {destinations.filter(name => name !== 'More').map(name => (
             <SearchRow key={name} title={name} mark={name[0]} subtitle={'Browse ' + name.toLowerCase()} onPress={() => select(name)} />
           ))}
@@ -1156,7 +1167,7 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
             tabs={tabs}
             title={trending ? 'Trending predictions' : leagueTitle}
             searchRef={searchRef}
-            onSearch={() => setSearchOpen(true)}
+            onSearch={() => { setAllMarkets(false); setSearchOpen(true); }}
             connected={Boolean(walletKey)}
           />
           {trending ? (
@@ -1187,11 +1198,13 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
         </View>
         <UniversalSearch
           visible={searchOpen}
+          allMarkets={allMarkets}
+          dismissPanel={finderBack}
           onClose={dismissSheet}
           onInspect={() => { inspectingSearch.current = true; }}
           destination={destination}
           walletKey={walletKey}
-          restoreFocusRef={searchRef}
+          restoreFocusRef={allMarkets ? marketsRef : searchRef}
         />
         <ActionTray
           visible={leagueOpen}

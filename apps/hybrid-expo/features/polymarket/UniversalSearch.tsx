@@ -1,7 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, findNodeHandle, FlatList, Keyboard, Pressable, ScrollView,
   StyleSheet, Text, TextInput, View,
@@ -14,6 +14,9 @@ import {
 } from './catalog/search';
 import { getPolymarketInspectionHref, type PolymarketInspectionTarget } from './polymarket.navigation';
 import type { Destination } from './navigationSession';
+import { FinderControls, type Panel } from './FinderControls';
+import { defaults, needsBooks, orderGroups } from './catalog/marketFinder';
+import type { FinderCriteria, SavedSearch } from './catalog/savedSearches';
 
 type Props = {
   visible: boolean;
@@ -22,18 +25,35 @@ type Props = {
   destination: Destination;
   walletKey: string | null;
   restoreFocusRef: RefObject<View | null>;
+  allMarkets?: boolean;
+  dismissPanel?: RefObject<(() => boolean) | null>;
 };
 
 // Never put search text or an address into the URL or analytics. A guest's
 // list lasts only for that opening of the public browsing session.
 const walletRecents = new Map<string, string[]>();
 
-export function UniversalSearch({ visible, onClose, restoreFocusRef, ...props }: Props) {
+export function UniversalSearch({ visible, onClose, restoreFocusRef, dismissPanel, ...props }: Props) {
   const [guest, setGuest] = useState<string[]>([]);
+  const [guestSaved, setGuestSaved] = useState<SavedSearch[]>([]);
+  const [panel, show] = useState<Panel | null>(null);
+  useLayoutEffect(() => {
+    if (!visible) show(null);
+    if (!dismissPanel) return;
+    dismissPanel.current = () => {
+      if (!visible || !panel) return false;
+      show(null);
+      return true;
+    };
+    return () => { dismissPanel.current = null; };
+  }, [dismissPanel, visible, panel]);
+  useLayoutEffect(() => { show(null); }, [props.walletKey]);
   return (
-    <ActionTray visible={visible} title="Search Polymarket" onDismiss={onClose}
+    <ActionTray visible={visible} title={panel ?? (props.allMarkets ? 'All markets' : 'Search Polymarket')}
+      onDismiss={() => panel ? show(null) : onClose()}
       restoreFocusRef={restoreFocusRef} scrollable={false} backHandledByParent>
-      {visible && <SearchBody key={props.walletKey ?? 'guest'} {...props} guest={guest} setGuest={setGuest} />}
+      {visible && <SearchBody key={props.walletKey ?? 'guest'} {...props} guest={guest} setGuest={setGuest}
+        panel={panel} show={show} guestSaved={guestSaved} setGuestSaved={setGuestSaved} />}
     </ActionTray>
   );
 }
@@ -47,17 +67,27 @@ function Chip({ label, selected, press }: { label: string; selected: boolean; pr
   );
 }
 
-function SearchBody({ walletKey, destination, onInspect, guest, setGuest }: Pick<Props,
-  'walletKey' | 'destination' | 'onInspect'> & { guest: string[]; setGuest: (list: string[]) => void }) {
+function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMarkets = false, panel, show,
+  guestSaved, setGuestSaved }: Pick<Props, 'walletKey' | 'destination' | 'onInspect' | 'allMarkets'> & {
+    guest: string[]; setGuest: (list: string[]) => void; guestSaved: SavedSearch[]; setGuestSaved: (list: SavedSearch[]) => void;
+    panel: Panel | null; show: (panel: Panel | null) => void;
+  }) {
   const router = useRouter();
   const key = walletKey?.toLowerCase();
   const [recent, setRecent] = useState(() => key ? walletRecents.get(key) ?? [] : guest);
   const [text, setText] = useState('');
-  const [scope, setScope] = useState<SearchScope>(destination === 'Discover' ? 'Everywhere' : destination);
-  const [shortcut, setShortcut] = useState<SearchCriteria['shortcut']>(null);
+  const [scope, setScope] = useState<SearchScope>(allMarkets || destination === 'Discover' ? 'Everywhere' : destination);
+  const [finder, setFinder] = useState(() => defaults(allMarkets));
   const [categories, setCategories] = useState(false);
   const query = text.trim().replace(/\s+/g, ' ');
-  const criteria = { text: query, scope, shortcut };
+  const criteria = { text: query, scope, shortcut: null, finder };
+  const quick = { Live: finder.status === 'live', Today: finder.window === 'today', Settled: finder.status === 'resolved' };
+  const custom = JSON.stringify(finder) !== JSON.stringify(defaults(allMarkets));
+  function apply(next: FinderCriteria) {
+    setText(next.text);
+    choose(next.scope);
+    setFinder(next.finder);
+  }
 
   function remember(list: string[]) {
     if (key) walletRecents.set(key, list);
@@ -80,9 +110,9 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest }: Pick
   }
   return (
     <View style={styles.body}>
-      <View style={styles.inputRow}>
+      <View style={panel ? styles.hidden : styles.inputRow}>
         <MaterialIcons name="search" size={21} color={semantic.text.dim} />
-        <TextInput autoFocus autoCorrect={false} autoCapitalize="none" returnKeyType="search"
+        <TextInput autoFocus={!allMarkets} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
           placeholder="Team, coin, person, or question" placeholderTextColor={semantic.text.dim}
           accessibilityLabel="Search Polymarket" value={text} style={styles.input}
           onChangeText={value => { setText(value); setCategories(false); }} onSubmitEditing={commit} />
@@ -91,7 +121,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest }: Pick
           <MaterialIcons name="cancel" color={semantic.text.dim} size={21} />
         </Pressable>}
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.rail}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={panel ? styles.hidden : styles.rail}
         keyboardShouldPersistTaps="handled" contentContainerStyle={styles.row}>
         <Pressable accessibilityRole="button" accessibilityLabel={scope === 'Everywhere' ? 'All categories' : scope}
           accessibilityState={{ expanded: categories }} style={[styles.chip, styles.row]}
@@ -101,21 +131,26 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest }: Pick
         </Pressable>
         {scope !== 'Everywhere' && <Chip label="Everywhere" selected={false} press={() => choose('Everywhere')} />}
         {(['Live', 'Today', 'Settled'] as const).map(value =>
-          <Chip key={value} label={value} selected={value === shortcut}
-            press={() => { setCategories(false); setShortcut(value === shortcut ? null : value); }} />)}
+          <Chip key={value} label={value} selected={quick[value]} press={() => {
+            setCategories(false);
+            setFinder(value === 'Today' ? { ...finder, window: quick.Today ? 'all' : 'today', from: '', to: '' }
+              : { ...finder, status: quick[value] ? defaults(allMarkets).status : value === 'Live' ? 'live' : 'resolved' });
+          }} />)}
       </ScrollView>
-      {categories && <ScrollView keyboardShouldPersistTaps="handled">
+      <FinderControls panel={panel} show={show} criteria={criteria} apply={apply} walletKey={walletKey}
+        guest={guestSaved} setGuest={setGuestSaved} allMarkets={allMarkets} />
+      {categories && !panel && <ScrollView keyboardShouldPersistTaps="handled">
         {searchScopes.map(name => <Chip key={name} label={name} selected={scope === name} press={() => choose(name)} />)}
       </ScrollView>}
-      <View style={categories ? styles.hidden : styles.results}>
+      <View style={categories || panel ? styles.hidden : styles.results}>
         {query.length === 1 ? <Text style={styles.meta}>Enter at least two characters.</Text>
-        : <SearchResults key={JSON.stringify(criteria)} criteria={criteria} onInspect={open}
+        : <SearchResults key={JSON.stringify(criteria)} criteria={criteria} onInspect={open} broad={scope === 'Everywhere' && !custom}
             broaden={() => {
-              if (scope === 'Everywhere' && !shortcut) setText('');
+              if (scope === 'Everywhere' && !custom) setText('');
               choose('Everywhere');
-              setShortcut(null);
+              setFinder(defaults(allMarkets));
             }}
-            landing={!query && !shortcut ? <>
+            landing={!query && !allMarkets && !custom ? <>
               {!!recent.length && <>
                 <View style={styles.row}>
                   <Text style={[styles.heading, styles.flex]}>Recent searches</Text>
@@ -151,13 +186,15 @@ type Page = {
   cursor?: SearchCursor;
   pending: boolean;
   failed: boolean;
+  limited?: boolean;
   received?: number;
 };
 
-function SearchResults({ criteria, onInspect, broaden, landing }: {
+function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
   criteria: SearchCriteria;
   onInspect: (target: PolymarketInspectionTarget) => void;
   broaden: () => void;
+  broad: boolean;
   landing: React.ReactNode;
 }) {
   const [page, setPage] = useState<Page>({ groups: [], pending: true, failed: false });
@@ -170,7 +207,7 @@ function SearchResults({ criteria, onInspect, broaden, landing }: {
   const invoker = useRef<View | null>(null);
   const list = useRef<FlatList<SearchGroup>>(null);
   const offset = useRef(0);
-  const { text, scope, shortcut } = criteria;
+  const { text, scope, shortcut, finder } = criteria;
 
   // The criteria key remounts this reader on edits. Older promises may
   // finish after cancellation, including after a scope switch or sign-out.
@@ -186,21 +223,22 @@ function SearchResults({ criteria, onInspect, broaden, landing }: {
     }
     setPage(prev => ({ ...prev, pending: true }));
     try {
-      const result = await searchPage({ text, scope, shortcut }, cursor, controller.signal);
+      const result = await searchPage({ text, scope, shortcut, finder }, cursor, controller.signal);
       if (controller.signal.aborted) return;
       if (cursor) cursors.current.add(cursor);
       const next = result.cursor;
       setPage(prev => ({
         received: cursor ? prev.received : Date.now(), pending: false, failed: false,
-        groups: cursor ? mergeSearchGroups(prev.groups, result.groups) : result.groups,
+        groups: cursor ? orderGroups(mergeSearchGroups(prev.groups, result.groups), finder?.sort ?? 'rank') : result.groups,
         cursor: next && !cursors.current.has(next) ? next : undefined,
+        limited: result.limited || !!(next && cursors.current.has(next)),
       }));
     } catch {
       if (!controller.signal.aborted) setPage(prev => ({ ...prev, pending: false, failed: true }));
     } finally {
       if (pending.current === controller) pending.current = null;
     }
-  }, [text, scope, shortcut]);
+  }, [text, scope, shortcut, finder]);
 
   useEffect(() => {
     const timer = setTimeout(() => { void load(); }, text ? 250 : 0);
@@ -236,7 +274,7 @@ function SearchResults({ criteria, onInspect, broaden, landing }: {
     try {
       const details = await searchFamily(group.id, criteria, controller.signal);
       if (!controller.signal.aborted) setPage(prev => ({
-        ...prev, groups: mergeSearchGroups(prev.groups, [details]),
+        ...prev, groups: orderGroups(mergeSearchGroups(prev.groups, [details]), finder?.sort ?? 'rank'),
       }));
     } catch {
       if (!controller.signal.aborted) setPage(prev => ({
@@ -248,7 +286,6 @@ function SearchResults({ criteria, onInspect, broaden, landing }: {
   }
 
   const stale = page.failed || (page.received !== undefined && now - page.received >= 60_000);
-  const broad = scope === 'Everywhere' && !shortcut;
   const empty = !page.groups.length && !page.failed && !page.pending;
   return (
     <FlatList ref={list} data={page.groups} style={styles.results}
@@ -256,6 +293,8 @@ function SearchResults({ criteria, onInspect, broaden, landing }: {
       keyboardShouldPersistTaps="handled" keyExtractor={group => group.id}
       ListHeaderComponent={<>
         {landing}
+        {(page.cursor || page.limited) && <Text style={styles.meta}>{page.limited
+          ? 'Catalog limit reached. Narrow your search.' : 'Showing matches from loaded pages. More markets available.'}</Text>}
         {stale && !!page.groups.length && <Text accessibilityLiveRegion="polite" style={styles.meta}>
           Results may be out of date.
         </Text>}
@@ -282,8 +321,12 @@ function SearchResults({ criteria, onInspect, broaden, landing }: {
               <View key={line.id} style={styles.line}>
                 {line.label !== item.title && <Text style={styles.meta}>{line.label}</Text>}
                 <Text style={styles.meta}>{(stale || item.failed) && line.status === 'Live' ? 'Status unavailable' : line.status}</Text>
+                {finder && (line.volume !== null || Number.isFinite(line.closeTime)) && <Text style={styles.meta}>
+                  {[line.volume != null ? '$' + line.volume.toLocaleString(undefined, { maximumFractionDigits: 0 }) + ' volume' : '',
+                    Number.isFinite(line.closeTime) ? new Date(line.closeTime).toUTCString() : ''].filter(Boolean).join('   ')}
+                </Text>}
                 <View style={styles.wrap}>
-                  {line.choices.map(({ target, label, probability }, i) => (
+                  {line.choices.map(({ target, label, probability, quote }, i) => (
                     <Pressable key={target?.assetId ?? i} disabled={!target} accessibilityState={{ disabled: !target }}
                       accessibilityRole="button" accessibilityLabel={'Inspect ' + line.label + ', ' + label}
                       onPress={event => {
@@ -292,7 +335,12 @@ function SearchResults({ criteria, onInspect, broaden, landing }: {
                         onInspect(target);
                       }} style={styles.chip}>
                       <Text style={target ? styles.label : styles.meta}>{label} {target
-                        ? probability != null && !stale && !item.failed ? Math.round(probability * 100) + '%' : '' : 'Unavailable'}</Text>
+                        ? probability != null && !stale && !item.failed
+                          ? probability.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 2 }) : '' : 'Unavailable'}</Text>
+                      {finder && needsBooks(finder) && !stale && !item.failed && <Text style={styles.meta}>{quote
+                        ? quote.depth + ' shares at ' + Number((quote.ask * 100).toFixed(6)) + '¢' +
+                          (quote.spread == null ? '   No spread' : '   ' + quote.spread + '¢ spread')
+                        : 'Book unavailable'}</Text>}
                     </Pressable>
                   ))}
                 </View>
@@ -308,8 +356,9 @@ function SearchResults({ criteria, onInspect, broaden, landing }: {
             <Text style={styles.accent}>{page.groups.length ? 'More results couldn’t load. Retry' : 'Search unavailable. Retry'}</Text>
           </Pressable> : <>
             {empty && <Text style={styles.meta}>{page.cursor ? 'No matches on this page.' : 'No matching markets.'}</Text>}
-            {empty && <Pressable accessibilityRole="button" accessibilityLabel="Broaden search" onPress={broaden} style={styles.control}>
-              <Text style={styles.accent}>{broad ? 'Clear search' : 'Search everywhere'}</Text>
+            {empty && <Pressable accessibilityRole="button" accessibilityLabel={broad && !text ? 'Refresh results' : 'Broaden search'}
+              onPress={broad && !text ? () => { void load(); } : broaden} style={styles.control}>
+              <Text style={styles.accent}>{!broad ? 'Search everywhere' : text ? 'Clear search' : 'Refresh results'}</Text>
             </Pressable>}
             {stale && <Chip label="Refresh results" selected={false} press={() => { void load(); }} />}
             {page.cursor && <Chip label="Show more events" selected={false} press={() => { void load(page.cursor); }} />}

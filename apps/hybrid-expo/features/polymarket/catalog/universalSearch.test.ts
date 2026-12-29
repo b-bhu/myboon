@@ -8,6 +8,7 @@ import * as navigation from '../polymarket.navigation';
 import { inspectMarket } from '../inspection';
 import { client } from './client';
 import * as search from './search';
+import { finderFixture } from './marketFinder.fixture';
 import { searchTerms } from './searchTerms';
 
 const now = new Date('2027-01-10T12:02:00Z');
@@ -285,6 +286,7 @@ async function mounted(t: TestContext) {
   f.router.push = href => { routes.push(href); };
   const pending: Pending[] = [];
   const { UniversalSearch } = f.load('UniversalSearch.tsx', {
+    ...finderFixture(f),
     '@/components/ui/ActionTray': { ActionTray: ({ children }: { children: React.ReactNode }) => children },
     './catalog/search': {
       ...search,

@@ -3,6 +3,7 @@ import test, { type TestContext } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { navigationFixture } from './navigationSession.fixture';
+import { finderFixture } from './catalog/marketFinder.fixture';
 import * as home from './catalog/discoverHome';
 import { parsePreviewLink } from './catalog/previewInspection';
 import * as session from './navigationSession';
@@ -74,6 +75,7 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
       './catalog/discoverHome': home, './catalog/feed': feed, '@/hooks/useFocusedAppStateInterval': polling,
     }),
     './UniversalSearch': f.load('UniversalSearch.tsx', {
+      ...finderFixture(f),
       '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
       './catalog/search': { searchScopes: [], searchPage: async () => ({ groups: [] }) },
       './polymarket.navigation': navigation,
@@ -168,6 +170,20 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
     searchFields: () => tree.root.findAll(node => typeof node.type === 'string' && node.props.onChangeText),
   };
 }
+
+test('More opens All markets and Back discards the draft before closing the finder', async t => {
+  const ui = await mount(t);
+  await ui.press('More');
+  await ui.press('All markets');
+  await ui.press('Filters');
+  await ui.press('Tomorrow');
+  await ui.androidBack();
+  assert.equal(ui.buttons('Remove Tomorrow').length, 0);
+  assert.equal(ui.buttons('Filters').length, 1);
+  await ui.androidBack();
+  assert.equal(ui.activeTab(), 'More');
+  assert.equal(ui.focused.at(-1), 'All markets');
+});
 
 test('visitor returns to the same league, then dismisses sheet, league, Sports and caller in order', async t => {
   const ui = await mount(t);

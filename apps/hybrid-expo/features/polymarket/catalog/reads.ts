@@ -86,10 +86,10 @@ export async function fetchOrderbook(assetId: string): Promise<Orderbook> {
   return mapOrderbook(book);
 }
 
-export async function fetchOrderbooks(assetIds: string[], conditionId?: string): Promise<Record<string, Orderbook>> {
+export async function fetchOrderbooks(assetIds: string[], conditionId?: string, signal?: AbortSignal): Promise<Record<string, Orderbook>> {
   const ids = distinct(assetIds);
   if (!ids.length) return {};
-  const books = await client.fetchOrderBooks(ids.map(assetId => ({ assetId })));
+  const books = await client.fetchOrderBooks(ids.map(assetId => ({ assetId })), { signal });
   const result: Record<string, Orderbook> = {};
   for (const book of books) {
     if (conditionId && book.conditionId?.toLowerCase() !== conditionId.toLowerCase()) continue;
