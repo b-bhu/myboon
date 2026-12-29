@@ -1,13 +1,14 @@
-import { defaults, finderOptions, validDates, type FilterKey, type Finder } from './marketFinder';
+import { defaults, finderOptions, milestones, validDates, type FilterKey, type Finder, type Milestone } from './marketFinder';
 import { searchScopes, type SearchScope } from './universalSearch';
 
-export type FinderCriteria = { text: string; scope: SearchScope; finder: Finder };
+/** Presence of a milestone identifies the UTC calendar, including its default. */
+export type FinderCriteria = { text: string; scope: SearchScope; finder: Finder; milestone?: Milestone };
 export type SavedSearch = { name: string; criteria: FinderCriteria };
 type Storage = {
   getItem: (key: string) => Promise<string | null>;
   setItem: (key: string, data: string) => Promise<void>;
 };
-export function cleanCriteria({ text, scope, finder }: FinderCriteria): FinderCriteria {
+export function cleanCriteria({ text, scope, finder, milestone }: FinderCriteria): FinderCriteria {
   const next = defaults();
   for (const key of Object.keys(finderOptions) as FilterKey[]) {
     const value = finder[key];
@@ -19,7 +20,11 @@ export function cleanCriteria({ text, scope, finder }: FinderCriteria): FinderCr
     next.to = finder.to;
   }
   if (!searchScopes.includes(scope) || !validDates(next)) throw Error('Invalid saved criteria');
-  return { text: text.trim().replace(/\s+/g, ' '), scope, finder: next };
+  const criteria = { text: text.trim().replace(/\s+/g, ' '), scope, finder: next };
+  if (milestone === undefined) return criteria;
+  if (typeof milestone !== 'string' || !Object.hasOwn(milestones, milestone)) throw Error('Invalid calendar milestone');
+  next.sort = 'soon';
+  return { ...criteria, milestone: next.window === 'releases' ? 'all' as const : milestone };
 }
 
 export function criteriaKey(criteria: FinderCriteria) {

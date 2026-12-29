@@ -4,6 +4,7 @@ import { createPublicClient } from '@polymarket/client';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { navigationFixture } from '../navigationSession.fixture';
+import * as depth from './selectedDepth';
 import * as math from '../components/orderComposerMath';
 import * as rules from './marketRules';
 import { contractRules, lifecycle, publicSource, readResolution, refreshRules, resolutionAllowsEntry, settlement } from './marketRules';
@@ -255,6 +256,7 @@ test('the existing ticket reads rules in place and Back preserves amount, side a
   const f = navigationFixture();
   const { OrderComposerSheet } = f.load('components/OrderComposerSheet.tsx', {
     'react-native': hosts,
+    '../catalog/selectedDepth': depth, './OrderbookView': { ExecutionPreview: 'ExecutionPreview' },
     '@/features/polymarket/components/orderComposerMath': math,
     '@/features/polymarket/minimumOrderSize': { getMinimumOrderGuardrail: () => null },
     '@/features/polymarket/formatPolymarketMoney': { truncateUsd: String },

@@ -15,6 +15,8 @@ export const finderOptions = {
   sort: { rank: 'Best match', volume: 'Volume', soon: 'Closing soon', liquidity: 'Ask depth', tight: 'Tightest spread', chance: 'Highest chance' },
 } as const;
 export type FilterKey = keyof typeof finderOptions;
+export const milestones = { all: 'Next milestone', event: 'Event time', close: 'Trading closes', result: 'Expected result' } as const;
+export type Milestone = keyof typeof milestones;
 export type Finder = { [K in FilterKey]: keyof typeof finderOptions[K] } & { from: string; to: string };
 export const defaults = (allMarkets = false): Finder => ({
   status: allMarkets ? 'open' : 'all', format: 'all', window: 'all', probability: 'all',
@@ -30,20 +32,26 @@ export function validDates(f: Finder) {
   return f.window !== 'dates' || (dateOnly(f.from) && dateOnly(f.to) && f.from <= f.to);
 }
 
+/** UTC, lower bound inclusive and upper bound exclusive. */
+export function periodBounds(f: Finder, now: number): [number, number] {
+  if (f.window === 'all' || f.window === 'releases') return [now, Infinity];
+  const today = Math.floor(now / day) * day;
+  if (f.window === 'dates') return validDates(f) ? [Date.parse(f.from), Date.parse(f.to) + day] : [NaN, NaN];
+  if (f.window === '48h' || f.window === 'week') return [now, now + (f.window === '48h' ? 2 : 7) * day];
+  if (f.window === 'weekend') {
+    const saturday = today + (6 - (new Date(now).getUTCDay() || 7)) * day;
+    return [saturday, saturday + 2 * day];
+  }
+  const begin = today + (f.window === 'tomorrow' ? day : 0);
+  return [begin, begin + day];
+}
+
 export function inPeriod(line: SearchLine, f: Finder, now: number) {
   if (f.window === 'all') return true;
   if (f.window === 'releases') return line.release && isOpen(line) && line.eventTime >= now;
   const at = f.window === '48h' || !Number.isFinite(line.eventTime) ? line.closeTime : line.eventTime;
-  if (!Number.isFinite(at)) return false;
-  const today = Math.floor(now / day) * day;
-  if (f.window === 'dates') return validDates(f) && at >= Date.parse(f.from) && at < Date.parse(f.to) + day;
-  if (f.window === '48h' || f.window === 'week') return at >= now && at < now + (f.window === '48h' ? 2 : 7) * day;
-  if (f.window === 'weekend') {
-    const saturday = today + (6 - (new Date(now).getUTCDay() || 7)) * day;
-    return at >= saturday && at < saturday + 2 * day;
-  }
-  const begin = today + (f.window === 'tomorrow' ? day : 0);
-  return at >= begin && at < begin + day;
+  const [from, until] = periodBounds(f, now);
+  return at >= from && at < until;
 }
 
 export function marketFormat(event: Match, m: Market, fast: boolean): Finder['format'] {

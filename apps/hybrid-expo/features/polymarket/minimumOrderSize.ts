@@ -101,12 +101,27 @@ type SizingResult =
 /** Validate a displayed ticket or its fresh pre-submit snapshot. No signing,
  * order creation, fallback price, automatic resizing or retry. */
 export function sizeOrder(input: SizeInput): SizingResult {
+  return calculateSize(input);
+}
+
+type DepthSize = { book: SizingBook | null; assetId: string } &
+  ({ side: 'BUY'; spend: number } | { side: 'SELL'; shares: number }) &
+  ({ mode: 'limit'; price: number } | { mode: 'market' });
+
+/** Validate principal against depth and venue rules only. The returned value
+ * never attests to funding or fees and cannot be used to submit an order. */
+export function sizeDepth(input: DepthSize) {
+  const result = calculateSize(input, true);
+  return result.ok ? { ok: true as const, orderShares: result.orderShares } : result;
+}
+
+function calculateSize(input: SizeInput | DepthSize, beforeFees = false): SizingResult {
   const { book, assetId } = input;
-  const fee = units(input.feeCap);
+  const fee = beforeFees ? 0n : 'feeCap' in input ? units(input.feeCap) : null;
   const minimum = units(book?.minOrderSize);
   const tick = units(book?.tickSize);
   const shareStep = tick && marketShareStep(tick);
-  if (!book || book.stale !== false || !assetId.trim() || book.assetId !== assetId
+  if (!book || book.invalid || book.stale !== false || !assetId.trim() || book.assetId !== assetId
     || !minimum || !tick || !shareStep || fee === null) return { ok: false, reason: 'unavailable' };
 
   const onGrid = (p: bigint | null): p is bigint =>
@@ -124,11 +139,11 @@ export function sizeOrder(input: SizeInput): SizingResult {
   if (bestBid >= bestAsk) return { ok: false, reason: 'unavailable' };
 
   const buy = input.side === 'BUY';
-  const available = units(buy ? input.availableCash : input.freeShares);
+  const available = units('availableCash' in input ? input.availableCash : 'freeShares' in input ? input.freeShares : null);
   const requested = units(buy ? input.spend : input.shares);
-  if (available === null) return { ok: false, reason: 'unavailable' };
+  if (!beforeFees && available === null) return { ok: false, reason: 'unavailable' };
   if (!requested || requested % CENT !== 0n) return { ok: false, reason: 'invalid' };
-  if (requested > available) return { ok: false, reason: 'balance' };
+  if (!beforeFees && available != null && requested > available) return { ok: false, reason: 'balance' };
   if (buy && fee >= requested) return { ok: false, reason: 'balance' };
 
   const market = input.mode === 'market';

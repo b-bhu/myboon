@@ -14,7 +14,7 @@ import { readDraft, type RequestedSelection } from './accessReads';
 import { TicketRules } from './MarketRules';
 import type { ContractRules } from './catalog/marketRules';
 import { normalizePolymarketError } from './polymarket.errors';
-import { buildExecutableBuyQuote, getBestAsk } from './orderbookQuote';
+import { buildExecutableBuyQuote, depthLevels, getBestAsk } from './orderbookQuote';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 
 type Request = {
@@ -182,10 +182,10 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
     else if (draft === null) close();
   }, [draft, close]);
   const stream = usePolymarketMarketStream([target.assetId], {
-    conditionId: target.conditionId, enabled: visible && !wrongOwner && !restoring,
+    conditionId: target.conditionId, enabled: visible && !wrongOwner && !restoring, refreshKey: revision,
   });
   const book = stream.books[target.assetId];
-  const verifiedBook = stream.status === 'live' && book?.assetId === target.assetId &&
+  const verifiedBook = stream.status === 'live' && !stream.closed.includes(target.assetId) && book?.assetId === target.assetId &&
     book.conditionId?.toLowerCase() === target.conditionId.toLowerCase() ? book : null;
   const quote = buildExecutableBuyQuote(verifiedBook, Number(input.amount));
   const state = checked?.failure ?? accessState({
@@ -198,7 +198,7 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
   useEffect(() => {
     if (unavailable && target.roundSlug) close();
   }, [unavailable, target.roundSlug, close]);
-  const display = unavailable ? 'unavailable' : state === 'review' && !verifiedBook ? 'stale' : state;
+  const display = unavailable ? 'unavailable' : state === 'review' && depthLevels(verifiedBook).issue ? 'stale' : state;
   const [label, message] = accessCopy[display];
 
   async function advance() {
@@ -245,6 +245,7 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
     <>
       <OrderComposerSheet
         rules={rules && <TicketRules rules={rules} />}
+        selectedDepth={{ assetId: target.assetId, conditionId: target.conditionId, book: verifiedBook, expectedPrice: request.price }}
         visible={visible && !sheet.visible}
         side={request.side} pickLabel={request.label} question={request.question}
         amount={input.amount} onAmountChange={amount => setInput(prev => ({ ...prev, amount }))}

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, findNodeHandle, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { cents, depthMessages, estimateDepth, selectedBook, type DepthSelection } from '../catalog/selectedDepth';
+import { ExecutionPreview } from './OrderbookView';
 import {
   buildComposerReview,
   clampLimitPrice,
@@ -29,6 +31,8 @@ export interface OrderComposerSheetProps {
   question?: string | null;
   /** Current outcome price 0–1 (drives default limit price). */
   currentPrice: number | null;
+  /** Preview routes only. Keep the exact asset, contract and tap price together. */
+  selectedDepth?: DepthSelection;
   amount: string;
   onAmountChange: (amount: string) => void;
   /** Live executable average price for market mode (from orderbookQuote.ts), null when unknown. */
@@ -84,6 +88,11 @@ function formatAmountInput(value: number): string {
   return truncated.toFixed(2).replace(/\.00$/u, '').replace(/(\.\d)0$/u, '$1');
 }
 
+function Body({ scroll, children }: { scroll: boolean; children: ReactNode }) {
+  return scroll ? <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroll}
+    contentContainerStyle={styles.content}>{children}</ScrollView> : <>{children}</>;
+}
+
 export function OrderComposerSheet({
   rules,
   visible,
@@ -91,6 +100,7 @@ export function OrderComposerSheet({
   pickLabel,
   question,
   currentPrice,
+  selectedDepth,
   amount,
   onAmountChange,
   executableAvgPrice,
@@ -137,7 +147,23 @@ export function OrderComposerSheet({
   }, [defaultLimitCents, side, visible]);
 
   const amountNum = parseFloat(amount) || 0;
-  const executionPrice = mode === 'market' ? executableAvgPrice : limitCents / 100;
+  const depth = selectedDepth && selectedBook(selectedDepth);
+  const estimate = selectedDepth && estimateDepth(selectedDepth, 'BUY', amountNum, mode === 'limit' ? limitCents / 100 : undefined);
+  const signature = estimate?.signature;
+  const identity = selectedDepth && selectedDepth.conditionId + ':' + selectedDepth.assetId;
+  const [accepted, accept] = useState({ identity, price: selectedDepth?.expectedPrice, amount, signature });
+  // A deeper ask can move the average and worst price with no change at
+  // the top. Only a new size or explicit review can acknowledge that change.
+  useEffect(() => {
+    if (identity === accepted.identity && (amount !== accepted.amount || !accepted.signature) && signature) {
+      accept(old => ({ ...old, amount, signature }));
+    }
+  }, [identity, accepted.identity, accepted.amount, accepted.signature, amount, signature]);
+  const changed = !!depth && (identity !== accepted.identity || (mode === 'market' && (
+    (accepted.price != null && depth.bestAsk !== accepted.price) ||
+    (amount === accepted.amount && !!accepted.signature && signature !== accepted.signature))));
+  const executionPrice = !selectedDepth ? mode === 'market' ? executableAvgPrice : limitCents / 100
+    : changed || !estimate || estimate.message ? null : mode === 'market' ? estimate.executableAverage : limitCents / 100;
   const review = buildComposerReview({ amount: amountNum, executionPrice });
   const minimumGuardrail = getMinimumOrderGuardrail({
     orderSize: review.shares,
@@ -152,9 +178,9 @@ export function OrderComposerSheet({
 
   const hasCashLimit = availableCash !== null && Number.isFinite(availableCash);
   const exceedsCash = hasCashLimit && amountNum > (availableCash ?? 0) + 0.000001;
-  const inputDisabled = disabled || submitting;
+  const inputDisabled = submitting || (disabled && !(selectedDepth && guardrail?.blocking));
   const confirmDisabled = access ? !access.onPress || inputDisabled :
-    inputDisabled ||
+    inputDisabled || disabled || !!selectedDepth ||
     amountNum <= 0 ||
     exceedsCash ||
     effectiveGuardrail?.blocking === true ||
@@ -172,22 +198,13 @@ export function OrderComposerSheet({
     setLimitCents((prev) => clampLimitPrice(prev + deltaCents));
   }
 
-  function setLimitFromKey(key: string) {
-    if (key === 'del') {
-      setLimitCents((prev) => Math.max(1, Math.floor(prev / 10)));
-      return;
-    }
-    if (key === '.') return;
-    // Append digit to a rolling two-digit entry, clamped to the 1–99 band.
-    setLimitCents((prev) => clampLimitPrice((prev % 100) * 10 + Number(key)));
-  }
-
   return (
     <Modal transparent visible={visible} animationType="slide" onRequestClose={back}>
       <View style={styles.backdrop}>
         <Pressable style={styles.backdropTouch} accessibilityLabel={reading ? 'Close rules' : 'Close order sheet'} onPress={back} />
-        <View style={[styles.sheet, reading && styles.rulesSheet]}>
+        <View style={[styles.sheet, selectedDepth && styles.preview, reading && styles.rulesSheet]}>
           <View style={styles.grabber} accessibilityElementsHidden />
+          <Body scroll={!!selectedDepth && !reading}>
 
           {reading && rules ? <>
             <Pressable accessibilityRole="button" accessibilityLabel="Back to ticket" style={styles.rulesAction} onPress={back}>
@@ -212,7 +229,8 @@ export function OrderComposerSheet({
               <Text style={styles.rulesText}>Rules</Text>
             </Pressable>}
             <Text style={styles.currentPrice}>
-              {currentPrice !== null ? `${Number((currentPrice * 100).toFixed(2))}¢` : '--'}
+              {depth ? !depth.issue && depth.bestAsk != null ? cents(depth.bestAsk) : '—'
+                : currentPrice !== null ? cents(currentPrice) : '--'}
             </Text>
           </View>
 
@@ -311,6 +329,15 @@ export function OrderComposerSheet({
             ))}
           </View>
 
+          {depth && (depth.issue ? <Text accessibilityLiveRegion="polite" style={styles.feedback}>
+            {depthMessages[depth.issue]}
+          </Text> : changed ? <Pressable accessibilityRole="button" style={styles.recheck}
+            disabled={identity !== accepted.identity || depth.bestAsk == null}
+            onPress={() => accept({ identity, price: depth.bestAsk, amount, signature })}>
+            <Text accessibilityLiveRegion="polite" style={styles.feedback}>
+              {depth.bestAsk == null ? 'No asks available.' : 'Prices changed. Review updated depth'}
+            </Text>
+          </Pressable> : amountNum > 0 && estimate ? <ExecutionPreview estimate={estimate} buying compact /> : null)}
           {/* Review block — copy-frozen per conventions */}
           <View style={styles.reviewCard}>
             <View style={styles.reviewRow}>
@@ -320,7 +347,8 @@ export function OrderComposerSheet({
             <View style={styles.reviewRow}>
               <Text style={styles.reviewLabel}>Average price</Text>
               <Text style={styles.reviewValue}>
-                {review.averagePriceCents !== null ? `${review.averagePriceCents}¢` : '--'}
+                {selectedDepth && executionPrice != null ? cents(executionPrice)
+                  : review.averagePriceCents !== null ? `${review.averagePriceCents}¢` : '--'}
               </Text>
             </View>
             <View style={styles.reviewRow}>
@@ -347,6 +375,7 @@ export function OrderComposerSheet({
             </Text>
           )}
 
+          </Body>
           {/* Actions */}
           <View style={styles.actionsRow}>
             <Pressable
@@ -390,6 +419,9 @@ const styles = StyleSheet.create({
   rulesSheet: { maxHeight: '86%' },
   rulesAction: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
   rulesText: { color: semantic.text.accentDim, fontSize: tokens.fontSize.md, fontWeight: '600' },
+  scroll: { flexShrink: 1 },
+  content: { gap: 8 },
+  recheck: { minHeight: 44, justifyContent: 'center' },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(3,31,44,.72)',
@@ -398,6 +430,7 @@ const styles = StyleSheet.create({
   backdropTouch: {
     ...StyleSheet.absoluteFillObject,
   },
+  preview: { maxHeight: '96%' },
   sheet: {
     backgroundColor: tokens.colors.ground,
     borderTopLeftRadius: 24,
