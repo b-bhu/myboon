@@ -226,12 +226,14 @@ test('quiet and untimed reads keep the venue watermark and protect newer tick ch
   await flush(tick(1400, '0.01'), tick(1200, '0.001'), snapshot(1300, '0.001'));
   assert.equal(current().tickSize, 0.01);
   assert.ok(estimateDepth({ ...target, book: current() }, 'BUY', 10, 0.505)?.message);
-  rest = [{ ...wire, timestamp: 1600, tickSize: '0.005' }];
+  rest = [{ ...wire, asks: [], timestamp: 1600, tickSize: '0.005' }];
   t.mock.timers.tick(10_000);
   await flush({ type: 'price_change', payload: { conditionId: target.conditionId,
     priceChanges: [{ assetId: '101', price: '0.5', size: '8', side: 'SELL' }] } });
   t.mock.timers.tick(10_000);
   await flush();
+  assert.deepEqual(current().asks, [], 'newer REST levels replace active WS levels');
   await flush(snapshot(1500));
+  assert.deepEqual(current().asks, [], 'late updates never restore removed asks');
   assert.equal(current().tickSize, 0.005);
 });

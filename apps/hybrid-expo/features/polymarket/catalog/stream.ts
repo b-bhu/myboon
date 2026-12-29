@@ -131,13 +131,13 @@ export function watchMarket(
         const preserveTick = (at != null && at < (tickTime.get(id) ?? 0)) ||
           (at == null && (tickReceived.get(id) ?? -1) >= now);
         if (book && preserveTick) book.tickSize = current?.tickSize;
-        if (at != null && book && !book.invalid) {
-          bookTime.set(id, at);
-          if (book.tickSize && !preserveTick) tickTime.set(id, at);
-        }
+        const newer = at != null && at > (bookTime.get(id) ?? 0);
+        if (at != null && book?.tickSize && !book.invalid && !preserveTick) tickTime.set(id, at);
         // The subscription can deliver a newer book while REST is in flight.
         // WS snapshots sometimes omit the minimum, which REST can still fill.
-        if ((updated.get(id) ?? -1) >= now || (book && now - (confirmed.get(id) ?? 0) < QUIET_MS)) {
+        // A newer timed REST book replaces depth too. Never advance the
+        // watermark past a level change without applying that snapshot.
+        if (!newer && ((updated.get(id) ?? -1) >= now || (book && now - (confirmed.get(id) ?? 0) < QUIET_MS))) {
           if (current && book && current.conditionId === book.conditionId && !book.invalid && now >= (metadata.get(id) ?? 0)) {
             state.books[id] = {
               ...current, minOrderSize: book.minOrderSize,
@@ -153,7 +153,10 @@ export function watchMarket(
           state.books[id] = book;
           metadata.set(id, now);
         }
-        if (at != null) priceTimes[id] = at;
+        if (at != null) {
+          bookTime.set(id, at);
+          priceTimes[id] = at;
+        }
         else delete priceTimes[id];
         state.prices[id] = price;
         confirmed.set(id, Date.now());
