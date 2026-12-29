@@ -17,6 +17,8 @@ import { roundState } from './catalog/rounds';
 import { criteriaKey, loadSearches, type FinderCriteria, type SavedSearch } from './catalog/savedSearches';
 import { getPolymarketInspectionHref } from './polymarket.navigation';
 import { UniversalSearch } from './UniversalSearch';
+import { AlertDirectory, AlertEditor, useAlertList } from './WatchAlertPanel';
+import type { AlertSubject } from './watchAlerts';
 import { StorageStatus, useWatchlist, WatchAction, WatchSignIn } from './WatchSave';
 import { pendingRow, sorts, watchGroups, watchKey, watchRows,
   type Sort, type WatchReads, type WatchRow, type WatchSave } from './watchlistState';
@@ -157,7 +159,11 @@ function WatchBody({ walletKey, onBack, onDiscover, dismissPanel }: Props) {
   const [tab, setTab] = useState<typeof tabs[number]>('Active');
   const [category, setCategory] = useState('All');
   const [sort, setSort] = useState<Sort>('Recently saved');
-  const [panel, show] = useState<WatchSave | 'sort' | 'category'>();
+  const [panel, show] = useState<WatchSave | 'sort' | 'category' | 'alerts'>();
+  const [editing, edit] = useState<AlertSubject>();
+  const alertBack = useRef<(() => boolean) | null>(null);
+  const alerts = useAlertList(walletKey);
+  const alertRef = useRef<View>(null);
   const [criteria, setCriteria] = useState<FinderCriteria>();
   const panelBack = useRef<(() => boolean) | null>(null);
   const trigger = useRef<View | null>(null);
@@ -170,6 +176,12 @@ function WatchBody({ walletKey, onBack, onDiscover, dismissPanel }: Props) {
   const groups = watchGroups(feed.rows, tab === 'Resolved', category, sort);
   const categories = [...new Set(['All', category, ...feed.rows.map(row => row.save.category)])];
   const chosen = typeof panel === 'object' ? panel : null;
+  const existing = chosen?.kind === 'outcome' ? alerts.data?.alerts.find(a => a.target.marketId === chosen.target.marketId) : null;
+  const dismiss = useCallback(() => {
+    if (list.saving || alerts.busy || alertBack.current?.()) return;
+    if (editing) edit(undefined);
+    else show(undefined);
+  }, [list.saving, alerts.busy, editing]);
   const blocked = !!(panel || criteria);
   const obscured = useRef(false);
   useLayoutEffect(() => { obscured.current = blocked; }, [blocked]);
@@ -187,17 +199,21 @@ function WatchBody({ walletKey, onBack, onDiscover, dismissPanel }: Props) {
       if (criteria) {
         if (!panelBack.current?.()) setCriteria(undefined);
       } else if (panel) {
-        if (!list.saving) show(undefined);
+        dismiss();
       } else return false;
       return true;
     };
     return () => { dismissPanel.current = null; };
-  }, [dismissPanel, criteria, panel, list.saving]);
+  }, [dismissPanel, criteria, panel, dismiss]);
 
   return <View style={[s.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
     <View style={s.flex} accessibilityElementsHidden={blocked}
       importantForAccessibility={blocked ? 'no-hide-descendants' : 'auto'}>
       <AppTopBar left={<AppTopBarIconButton icon="arrow-back" accessibilityLabel="Back from Watchlist" onPress={onBack} />}
+        right={walletKey && <Pressable ref={alertRef} accessibilityRole="button" accessibilityLabel="Watchlist alerts"
+          style={s.icon} onPress={() => { trigger.current = alertRef.current; show('alerts'); }}>
+          <MaterialIcons name="notifications-none" size={24} color={tokens.colors.accent} />
+        </Pressable>}
         center={<View ref={title} accessible accessibilityRole="header" accessibilityLabel="Watchlist">
           <AppTopBarTitle>Watchlist</AppTopBarTitle></View>} />
       {!walletKey ? <View style={s.body}><WatchSignIn /></View> : <>
@@ -239,18 +255,26 @@ function WatchBody({ walletKey, onBack, onDiscover, dismissPanel }: Props) {
         </ScrollView>
       </>}
     </View>
-    <ActionTray visible={!!panel} title={panel === 'category' ? 'Category' : panel === 'sort' ? 'Sort by' : 'Manage save'}
-      restoreFocusRef={trigger} onDismiss={() => show(undefined)} backHandledByParent locked={list.saving}>
+    <ActionTray visible={!!panel} title={editing ? 'Market alert' : panel === 'alerts' ? 'Watchlist alerts'
+      : panel === 'category' ? 'Category' : panel === 'sort' ? 'Sort by' : 'Manage save'}
+      restoreFocusRef={trigger} onDismiss={dismiss} backHandledByParent locked={list.saving || alerts.busy}>
       <View style={s.body}>
+        {editing && walletKey && <AlertEditor initial={editing} wallet={walletKey} list={alerts}
+          dismiss={() => edit(undefined)} reviewBack={alertBack} />}
+        {!editing && panel === 'alerts' && <AlertDirectory list={alerts} items={list.items} edit={edit} />}
         {panel === 'category' && categories.map(name => <WatchAction key={name} label={name}
           press={() => { setCategory(name); show(undefined); }} />)}
         {panel === 'sort' && sorts.map(name => <WatchAction key={name} label={name}
           press={() => { setSort(name); show(undefined); }} />)}
-        {chosen && <>
+        {!editing && chosen && <>
           <Text style={s.title}>{chosen.title}</Text>
           <Text style={s.meta}>Saved {new Date(chosen.at).toUTCString()}</Text>
           {chosen.kind === 'outcome' && <Text style={s.meta}>{chosen.baseline == null ? 'No starting chance available'
             : 'Saved at ' + percent(chosen.baseline)}</Text>}
+          {chosen.kind === 'outcome' && <>
+            <WatchAction label={existing ? 'Edit alert' : 'Set alert'} disabled={list.saving} press={() => edit(chosen)} />
+            {existing && <Text style={s.meta}>Removing this save keeps its alert.</Text>}
+          </>}
           {list.error && <Text style={s.meta}>Couldn’t remove this save. Try again.</Text>}
           <WatchAction label={'Remove ' + labelOf(chosen)} disabled={list.loading || list.failed || list.saving}
             press={async () => { if (await list.change(chosen, 'remove')) {
