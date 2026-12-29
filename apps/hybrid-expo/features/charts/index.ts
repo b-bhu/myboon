@@ -25,7 +25,7 @@ export type {
   MarketChartLayers,
   MarketChartMode,
   MarketChartProps, MarketChartV2Props, LegacyMarketChartProps, MarketPoint, MarketSample, MarketSeries,
-  MarketInterval, IntervalIntent, MarketLevel, LevelVisibility, MarketDrawing, MarketStudy, MarketChartAction,
+  MarketInterval, IntervalIntent, MarketLevel, LevelVisibility, MarketDrawingKind, MarketStudyId, MarketStudyParameters, MarketDrawing, MarketStudy, MarketChartAction,
   MarketLayer, MarketLayerState, ChartProjection,
   MarketChartSelection,
   MarketChartStatus,

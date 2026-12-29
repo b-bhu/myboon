@@ -132,6 +132,11 @@ export interface MarketLevel {
   readonly tone?: 'accent' | 'positive' | 'negative' | 'neutral';
 }
 export type LevelVisibility = Readonly<Record<string, boolean>>;
+export type MarketDrawingKind = 'trendline' | 'horizontal' | 'vertical' | 'ray' | 'rectangle' | 'fibonacci' | 'measure';
+export type MarketStudyId = 'volume' | 'sma' | 'ema' | 'bollinger' | 'vwap' | 'supertrend' | 'rsi' | 'macd' | 'stochRsi' | 'atr';
+export type MarketStudyParameters = Readonly<Partial<Record<
+  'period' | 'multiplier' | 'fast' | 'slow' | 'signal' | 'window' | 'k' | 'd', number>>>;
+
 export interface MarketDrawing {
   readonly id: string;
   readonly kind: string;
@@ -166,6 +171,10 @@ export interface MarketLayer {
 }
 interface PriceOptions extends MarketLayerState, Omit<LegacyMarketChartProps, 'preset' | 'candles' | 'mode' | 'initialRange'> {
   readonly marketKey: string;
+  readonly allowedDrawingKinds?: readonly MarketDrawingKind[];
+  readonly allowedStudyIds?: readonly MarketStudyId[];
+  readonly studyParameters?: Partial<Record<MarketStudyId, MarketStudyParameters>>;
+  readonly formatMeasureDelta?: (delta: number) => string;
   readonly initialRange?: import('./price-chart.geometry').PriceRange;
   /** Grow to the host's available height after measuring controls and retained copy. */
   readonly fitContainer?: boolean;

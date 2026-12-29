@@ -1,4 +1,4 @@
-import type { MarketCandle } from '@/features/charts/market-chart.types';
+import type { MarketCandle, MarketPoint } from '@/features/charts/market-chart.types';
 
 export function buildMarketChartAccessibilityValue(
   candle: MarketCandle | null,
@@ -23,4 +23,8 @@ export function buildMarketChartAccessibilityValue(
     parts.push(`volume ${volume}`);
   }
   return parts.join(', ');
+}
+
+export function anchorAnnouncement(point: MarketPoint, formatPrice: (v: number) => string, formatTime: (t: number) => string) {
+  return formatTime(point.timeMs) + ', ' + formatPrice(point.value);
 }
