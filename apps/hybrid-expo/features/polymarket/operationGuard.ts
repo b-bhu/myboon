@@ -33,7 +33,7 @@ export type DispatchContext = {
   recordIds(ids: OperationIds): Promise<void>;
 };
 type Work = (context: DispatchContext) => Promise<OperationResult>;
-type Verify = (attempt: OperationAttempt) => Promise<OperationResult>;
+type Verify = (attempt: OperationAttempt, current: () => boolean) => Promise<OperationResult>;
 const kinds = new Set(['buy', 'setup', 'move', 'sell', 'cancel', 'claim']);
 const states = new Set(['prepared', 'pending', 'accepted', 'completed', 'failed']);
 const changed = () => new Error('Review the current wallet and terms again.');
@@ -209,13 +209,15 @@ export function createOperationGuard(storage: Storage, enabled: () => boolean) {
       // Once the original lock is gone, a preparation without the durable
       // send marker cannot possibly have reached an external service.
       let result: OperationResult;
+      let active = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         result = row.state === 'prepared' ? 'failed' : await Promise.race([
-          verify(row),
+          verify(row, () => active && current()),
           new Promise<OperationResult>(resolve => { timer = setTimeout(() => resolve('pending'), 30_000); }),
         ]);
       } finally {
+        active = false;
         clearTimeout(timer);
       }
       if (!current()) throw changed();
