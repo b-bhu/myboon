@@ -181,6 +181,7 @@ async function mount(t: TestContext, store: ReturnType<typeof storage>, screen: 
   const family = await fixture();
   const { Watchlist } = f.load('Watchlist.tsx', {
     ...shared, './WatchSave': saving,
+    './WatchAlertPanel': { useAlertList: () => ({}) },
     './catalog/marketRules': { readResolution: result },
     './catalog/crypto': {}, './catalog/family': { matchDetails: async () => family },
     './catalog/rounds': {}, './catalog/savedSearches': saved,

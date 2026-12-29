@@ -11,6 +11,7 @@ import type { useNavigationSession } from './navigationSession';
 import { getPolymarketInspectionHref } from './polymarket.navigation';
 
 export type FeedProps = {
+  following?: React.ReactNode;
   session: ReturnType<typeof useNavigationSession>;
   bottom: number;
   remember: (trigger: RefObject<View | null>) => void;
@@ -102,7 +103,7 @@ export function Choice({ choice, remember, line, stale }: {
 }
 
 export function Questions({ item, remember, stale, story }: {
-  item: CivicEvent; remember: FeedProps['remember']; stale: boolean;
+  item: Pick<CivicEvent, 'group'>; remember: FeedProps['remember']; stale: boolean;
   story?: { open: () => void; context: string };
 }) {
   const [count, setCount] = useState(3);

@@ -5,6 +5,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { navigationFixture } from './navigationSession.fixture';
 import { finderFixture } from './catalog/marketFinder.fixture';
 import * as directory from './catalog/moreDirectory';
+import * as following from './catalog/following';
+import * as civic from './catalog/civic';
 import * as finder from './catalog/marketFinder';
 import * as home from './catalog/discoverHome';
 import { parsePreviewLink } from './catalog/previewInspection';
@@ -79,11 +81,23 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
       '@/components/AppProfileButton': profile,
     });
   const storage = new Map<string, string>();
+  const local = {
+    getItem: async (key: string) => storage.get(key) ?? null,
+    setItem: async (key: string, value: string) => { storage.set(key, value); },
+  };
+  const shared = {
+    './CivicFeed': f.load('CivicFeed.tsx', {
+      './catalog/civic': civic, './polymarket.navigation': navigation, '@/hooks/useFocusedAppStateInterval': polling,
+    }),
+    './catalog/following': { ...following, readPage: async () => ({ items: [] }) },
+  };
+  const preferences = f.load('Following.tsx', {
+    ...shared, '@react-native-async-storage/async-storage': local,
+    './catalog/sportsDirectory': { readCompetitions: async () => [] },
+    '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
+  });
   const more = f.load('MoreDirectory.tsx', {
-    '@react-native-async-storage/async-storage': {
-      getItem: async (key: string) => storage.get(key) ?? null,
-      setItem: async (key: string, value: string) => { storage.set(key, value); },
-    },
+    '@react-native-async-storage/async-storage': local,
     './catalog/moreDirectory': directory, './catalog/marketFinder': finder,
     './PolymarketBrowseShell': shell, './UniversalSearch': searchModule,
     './polymarket.navigation': navigation,
@@ -99,6 +113,11 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
     }),
     './UniversalSearch': searchModule,
     './MoreDirectory': more,
+    './Following': preferences,
+    './PersonalFeed': f.load('PersonalFeed.tsx', {
+      ...shared, './Following': preferences, './PersonalActivity': { PersonalActivity: 'PersonalActivity' },
+      './PolymarketBrowseShell': shell, '@/hooks/useFocusedAppStateInterval': polling,
+    }),
     './catalog/marketFinder': finder,
     './navigationSession': session,
     './PolymarketBrowseShell': shell,
@@ -202,6 +221,31 @@ test('More opens All markets and Back discards the draft before closing the find
   await ui.androidBack();
   assert.equal(ui.activeTab(), 'More');
   assert.equal(ui.focused.at(-1), 'All markets');
+});
+
+test('following a topic from More reaches Discover preferences without changing pins, Back returns to that topic', async t => {
+  const ui = await mount(t);
+  await ui.press('More');
+  await ui.press('Pin Technology & AI');
+  await ui.press('Technology & AI');
+  await ui.press('Show AI rankings');
+  await ui.press('Follow AI rankings, Technology');
+  await ui.press('Yours');
+  await ui.androidBack();
+  assert.equal(ui.focused.at(-1), 'Yours');
+  assert.ok(ui.buttons('Show AI rankings')[0].props.accessibilityState.selected);
+  await ui.press('Discover');
+  await ui.press('AI rankings');
+  await ui.androidBack();
+  assert.equal(ui.focused.at(-1), 'Following');
+  await ui.press('Discover preferences');
+  await ui.press('Unfollow AI rankings, Technology');
+  await ui.androidBack();
+  assert.equal(ui.focused.at(-1), 'Discover preferences');
+  assert.equal(ui.buttons('AI rankings').length, 0);
+  await ui.press('Technology & AI');
+  assert.ok(ui.buttons('Follow AI rankings, Technology').length);
+  assert.deepEqual(ui.routes, []);
 });
 
 test('More opens Calendar with UTC shortcuts, nested filter Back then focus return', async t => {

@@ -85,7 +85,8 @@ function EventRow({ event, now, observed, remember, fresh }: {
   );
 }
 
-export function SportsHub({ session, bottom, remember, fallback }: {
+export function SportsHub({ session, bottom, remember, fallback, follow }: {
+  follow?: (league: NonNullable<ReturnType<typeof useSportsDirectory>['competition']>) => ReactNode;
   session: ReturnType<typeof useNavigationSession>; bottom: number; remember: Remember; fallback: ReactNode;
 }) {
   const { state, enterLeague, update } = session;
@@ -97,6 +98,7 @@ export function SportsHub({ session, bottom, remember, fallback }: {
   const { events, pages, directory, competition, failed, retryDirectory, refresh, load, now } = hub;
   if (competition) return (
     <CompetitionScreen key={competition.key} competition={competition} hub={hub} session={session}
+      follow={follow?.(competition)}
       bottom={bottom} remember={remember}
       card={(event, observed, fresh) => <EventRow {...{ event, now, observed, remember, fresh }} />} />
   );

@@ -11,6 +11,7 @@ export const destinations = ['Discover', 'Sports', 'Crypto', 'Politics', 'World'
 export type Destination = typeof destinations[number];
 
 export interface BrowseState {
+  personal?: { only?: string; origin: Pick<BrowseState, 'anchorId' | 'anchorIndex' | 'anchorOffset' | 'scrollY'> };
   league: string | null;
   sportsQuery?: string;
   electionSort?: 'By date' | 'By volume';
@@ -130,7 +131,10 @@ export function useNavigationSession(walletKey: string | null | undefined) {
     const current = session.pages.Sports;
     const world = session.pages.World?.world;
     const story = world?.trail?.at(-1);
-    if (session.destination === 'World' && story) {
+    const personal = session.pages[session.destination]?.personal;
+    if (personal) {
+      update({ personal: undefined, ...personal.origin }, session.destination);
+    } else if (session.destination === 'World' && story) {
       update({ world: { ...world, trail: world?.trail?.slice(0, -1) }, ...story.origin }, 'World');
     } else if (session.destination === 'World' && world?.tab === 'Map' && (world.query != null || world.country)) {
       update({ world: { ...world, query: undefined, country: undefined }, scrollY: 0,
