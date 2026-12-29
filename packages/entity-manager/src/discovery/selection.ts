@@ -116,7 +116,7 @@ export async function selectDiscoveryCandidates(input: Input): Promise<Discovery
     if (older.length) {
       diagnostics.calls++;
       const { decision, newFact } = await checkRenewal(input.jev, item, older);
-      diagnostics.renewals.push({ itemId: item.itemId, decision });
+      diagnostics.renewals.push({ itemId: item.itemId, decision, ...(newFact && { newFact: { ...newFact } }) });
       if (decision === 'renewed' && newFact) member.newFact = newFact;
       else if (decision !== 'independent') {
         const reason = decision === 'recap' ? 'recap' : 'unresolved_renewal';

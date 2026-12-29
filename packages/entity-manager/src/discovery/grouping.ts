@@ -43,6 +43,10 @@ export function shortlist(members: DiscoveryCandidate[]) {
 
 export const compareIds = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 
+export function eventGroupId(ids: string[]) {
+  return createHash('sha256').update(JSON.stringify([...ids].sort(compareIds))).digest('hex');
+}
+
 type Graph = Map<string, Map<string, number>>;
 
 // Exact maximum clique with a size bound. Each recursion intersects the still-eligible
@@ -82,7 +86,7 @@ export function groupEvents(members: DiscoveryCandidate[], pairs: DiscoveryPair[
 
   const groups: DiscoveryGroup[] = [];
   function emit(ids: string[]) {
-    const groupId = createHash('sha256').update(JSON.stringify(ids)).digest('hex');
+    const groupId = eventGroupId(ids);
     groups.push({ groupId, members: ids.map(id => byId.get(id)!) });
   }
   let remaining = [...byId.keys()].sort();

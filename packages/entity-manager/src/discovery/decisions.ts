@@ -70,12 +70,16 @@ function facts(item: DiscoveryEvidence) {
   return result;
 }
 
+export function renewalFacts(item: DiscoveryEvidence, older: DiscoveryEvidence[]) {
+  const normalize = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
+  const repeated = new Set(older.flatMap(facts).map(fact => normalize(fact.text)));
+  return facts(item).filter(fact => !repeated.has(normalize(fact.text)));
+}
+
 type Renewal = DiscoveryDiagnostics['renewals'][number]['decision'];
 export async function checkRenewal(jev: Jev, item: DiscoveryEvidence, older: DiscoveryEvidence[]):
   Promise<{ decision: Renewal, newFact?: DiscoveryCandidate['newFact'] }> {
-  const normalize = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
-  const repeated = new Set(older.flatMap(facts).map(fact => normalize(fact.text)));
-  const options = facts(item).filter(fact => !repeated.has(normalize(fact.text)));
+  const options = renewalFacts(item, older);
   const claims = Object.fromEntries(options.map((fact, i) => ['fact_' + i, fact.text]));
   const choices = options.length ? ['independent', 'recap', 'uncertain', ...Object.keys(claims)] : ['recap', 'uncertain'];
   const answer = await ask(jev, { report: report(item), older: older.map(report), claims }, renewalQuestion, choices);

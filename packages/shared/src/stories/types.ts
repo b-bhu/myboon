@@ -111,6 +111,7 @@ export interface DiscoveryDiagnostics {
   renewals: {
     itemId: string
     decision: 'independent' | 'renewed' | 'recap' | 'uncertain' | 'unavailable' | 'malformed'
+    newFact?: DiscoveryCandidate['newFact']
   }[]
   exclusions: {
     itemId: string | null

@@ -105,9 +105,46 @@ it('binds headline, reason, evidence and revision to the winning earlier develop
     answer(names(state)[0] === 'Bank refunds fees' || names(state)[1] === 'New office opened' ? 'left' : 'right', choices);
   const ranked = await rank({ ...base, selection: daily, jev });
   expect(ranked.firstPage).toMatchObject([
-    { itemId: 'older', headline: 'Bank refunds fees', reason: 'Clients got $2 million back.', storyRevision: '9007199254740993' },
+    { itemId: 'older', headline: 'Bank refunds fees', reason: 'Clients got $2 million back. An appeal is pending.', storyRevision: '9007199254740993' },
     { itemId: 'other', headline: 'Only summary', reason: 'Only summary' },
   ]);
+});
+
+it('quotes an intact field through abbreviations and falls back to the headline for a long report', async () => {
+  const summary = 'The U.S. Treasury blocked the merger affecting ten lenders. Shares fell 8%.';
+  const selection = await select([row('a', { summary }), row('b', { title: 'Acquisition halted', summary: summary.repeat(5) })]);
+  const result = await rank({ ...base, selection });
+  expect(result.ordered.map(item => item.reason)).toEqual([summary, 'Acquisition halted']);
+  for (const end of [1, summary.length]) {
+    const item = selection.groups.flatMap(g => g.members).find(i => i.itemId === 'a')!;
+    item.newFact = { field: 'summary', start: 0, end };
+    expect(await rank({ ...base, selection })).toMatchObject({
+      status: 'failed', publishable: false, diagnostics: { calls: 0, issues: ['invalid_input'] },
+    });
+  }
+});
+
+it('requires the full fact chosen at renewal, even when another sentence also has valid offsets', async () => {
+  const selection = await selectDiscoveryCandidates({ ...fixture, observations, jev: fixtureJev });
+  const item = selection.groups.flatMap(g => g.members).find(i => i.itemId === 'b3')!;
+  const renewal = selection.diagnostics.renewals.find(r => r.itemId === item.itemId)!;
+  expect((await rank({ ...base, selection })).status).toBe('ok');
+  item.newFact = { field: 'headline', start: 0, end: item.headline.length };
+  expect((await rank({ ...base, selection })).status).toBe('failed');
+  item.newFact = { field: 'summary', start: 0, end: 1 };
+  renewal.newFact = { ...item.newFact };
+  expect(await rank({ ...base, selection })).toMatchObject({
+    status: 'failed', publishable: false, diagnostics: { calls: 0, issues: ['invalid_input'] },
+  });
+});
+
+it('rejects stale group IDs when distinct developments have been combined after selection', async () => {
+  const selection = await select([row('a'), row('b')]);
+  expect((await rank({ ...base, selection })).ordered).toHaveLength(2);
+  selection.groups[0].members.push(...selection.groups.pop()!.members);
+  expect(await rank({ ...base, selection })).toMatchObject({
+    status: 'failed', publishable: false, ordered: [], diagnostics: { calls: 0, issues: ['invalid_input'] },
+  });
 });
 
 it('sends neutral attributed reports through the actual Jev adapter without identity or editorial metadata', async () => {

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { DiscoveryCandidate, DiscoveryEvidence, DiscoverySelection } from '@myboon/shared/stories';
-import { compareIds } from './grouping.js';
+import { renewalFacts } from './decisions.js';
+import { compareIds, eventGroupId } from './grouping.js';
 import { daysBefore, utc } from './snapshot.js';
 
 export const RANKING_PROMPT_VERSION = 'discovery-importance-v1';
@@ -31,25 +32,15 @@ function validEvidence(item: DiscoveryEvidence, start: string, cutoff: string) {
     (obs.price !== null || obs.change24hPct !== null) && [obs.price, obs.change24hPct].every(v => v === null || Number.isFinite(v));
 }
 
-function factText(item: DiscoveryCandidate) {
-  const ref = item.newFact;
-  if (ref === undefined) return null;
-  if (!ref || !['headline', 'summary'].includes(ref.field)) return '';
-  const text = item[ref.field] ?? '';
-  return Number.isInteger(ref.start) && Number.isInteger(ref.end) && ref.start >= 0 && ref.end <= text.length
-    ? text.slice(ref.start, ref.end).trim() : '';
-}
-
 export function sources(item: DiscoveryEvidence) {
   return [...new Set([item.signalId, ...(item.originSignalIds ?? [])].filter(nonempty))].sort(compareIds);
 }
 
-// A choice model supplies no free-text rationale. Quote the renewed fact or a whole
-// sentence from the selected revision. Never splice two reports or truncate a claim.
+// Quote a complete field from the selected revision. Periods in abbreviations
+// make a guessed sentence boundary unsafe, even for an identified new fact.
 export function citedText(item: DiscoveryCandidate) {
   const headline = item.headline.trim() || item.summary!.trim();
-  const summary = item.summary?.trim();
-  const fact = factText(item) ?? summary?.match(/^.*?[.!?](?=\s|$)/u)?.[0] ?? summary;
+  const fact = item[item.newFact?.field ?? 'summary']?.trim();
   return { headline, reason: fact && fact.length <= 240 ? fact : headline };
 }
 
@@ -67,7 +58,7 @@ function report(item: DiscoveryEvidence, aliases: Map<string, string>) {
 export function prepareRanking(selection: DiscoverySelection, cutoff: string) {
   if (selection?.version !== 1 || selection.status !== 'ok' || selection.cutoff !== cutoff ||
       !Array.isArray(selection.groups) || !Array.isArray(selection.evidence) ||
-      !Array.isArray(selection.diagnostics?.exclusions)) return;
+      !Array.isArray(selection.diagnostics?.exclusions) || !Array.isArray(selection.diagnostics.renewals)) return;
   const start = daysBefore(cutoff, 1);
   const oldest = daysBefore(cutoff, 7);
   const evidence = new Map<string, DiscoveryEvidence>();
@@ -80,16 +71,25 @@ export function prepareRanking(selection: DiscoverySelection, cutoff: string) {
   }
 
   const ids = new Set<string>();
+  const renewals = new Map(selection.diagnostics.renewals.map(r => [r?.itemId, r]));
+  if (renewals.size !== selection.diagnostics.renewals.length) return;
   for (const group of selection.groups) {
     if (!nonempty(group?.groupId) || ids.has(group.groupId) || !Array.isArray(group.members) || !group.members.length) return;
     ids.add(group.groupId);
     for (const member of group.members) {
       if (!remaining.delete(member?.itemId)) return;
       const { contextItemIds, newFact, ...item } = member;
-      if (!isDeepStrictEqual(evidence.get(item.itemId), item) || factText(member) === '' ||
+      if (!isDeepStrictEqual(evidence.get(item.itemId), item) ||
           !Array.isArray(contextItemIds) || new Set(contextItemIds).size !== contextItemIds.length ||
           contextItemIds.some(id => id === item.itemId || evidence.get(id)?.mainEntityId !== item.mainEntityId)) return;
+      const renewal = renewals.get(item.itemId);
+      if (renewal?.decision === 'renewed') {
+        const older = contextItemIds.map(id => evidence.get(id)!).filter(other => other.occurredAt < start);
+        if (!older.length || !newFact || !isDeepStrictEqual(newFact, renewal.newFact) ||
+            !renewalFacts(item, older).some(fact => isDeepStrictEqual(fact.ref, newFact))) return;
+      } else if (newFact !== undefined || (renewal && renewal.decision !== 'independent')) return;
     }
+    if (group.groupId !== eventGroupId(group.members.map(item => item.itemId))) return;
   }
   if (remaining.size) return;
 
@@ -103,7 +103,8 @@ export function prepareRanking(selection: DiscoverySelection, cutoff: string) {
     return sorted.map(item => ({
       groupId, item,
       prompt: {
-        item: reports.get(item.itemId)!, newFact: factText(item),
+        item: reports.get(item.itemId)!,
+        newFact: item.newFact ? item[item.newFact.field]!.slice(item.newFact.start, item.newFact.end) : null,
         context: [...item.contextItemIds].sort(compareIds).map(id => reports.get(id)!),
         supporting: sorted.filter(other => other.mainEntityId !== item.mainEntityId).map(other => reports.get(other.itemId)!),
       },
