@@ -31,18 +31,22 @@ function Ticket({ line, pick, close }: { line: FixtureLine; pick: Picked; close:
   const stream = usePolymarketMarketStream([pick.assetId], { conditionId: pick.conditionId });
   const { outcomes } = binarySelection(line.detail, stream, Date.now());
   const evidence = useRuleEvidence(line.detail.rules, false);
-  const outcome = evidence.allow(Date.now()) ? outcomes.find(o => o.target && sameContract(o.target, pick)) : undefined;
+  const outcome = outcomes.find(o => o.target && sameContract(o.target, pick));
+  const available = evidence.allow(Date.now()) && (outcome?.price != null || !!outcome?.resting);
   const waiting = (evidence.read === 'loading' || stream.status === 'connecting' || stream.status === 'idle') && !stream.closed.length;
-  const ready = useRef(false);
+  const opened = useRef(false);
+  useFocusEffect(useCallback(() => () => {
+    if (!opened.current) close();
+  }, [close]));
   useEffect(() => {
-    if (outcome?.price != null || outcome?.resting) ready.current = true;
-    else if (!waiting || ready.current) close();
-  }, [outcome?.price, outcome?.resting, waiting, close]);
-  if (outcome?.price == null && !outcome?.resting) {
+    if (available) opened.current = true;
+    else if (!waiting || !outcome) close();
+  }, [available, waiting, outcome, close]);
+  if (!outcome || (!available && (!opened.current || !waiting))) {
     return <Action label="Cancel price check" onPress={close} />;
   }
   return <AccessDraftSheet close={close} request={{
-    inspection: { book: outcome.book }, target: outcome.target!, rules: line.detail.rules,
+    inspection: { book: available ? outcome.book : null }, target: outcome.target!, rules: line.detail.rules,
     side: pick.side, label: outcome.label, question: line.detail.question,
     price: pick.expectedPrice, cutoff: line.detail.rules.cutoff,
   }} />;
@@ -110,9 +114,11 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
     return () => {
       clearInterval(timer);
       pending.current?.abort();
-      close();
+      // The active sheet distinguishes a Wallet trip from abandoning this
+      // route. Only cancel a price lookup that hasn't opened a sheet yet.
+      setChecking(false);
     };
-  }, [load, close]));
+  }, [load]));
   const results = useMemo(() => data ? filterFixture(data, query, filter) : [], [data, query, filter]);
   if (!data) return <View>
     {data === undefined && !failed ? <ActivityIndicator accessibilityLabel="Loading match" /> : <>
