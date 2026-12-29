@@ -1,3 +1,6 @@
+import { DetailSession } from '@/features/polymarket/DetailSession';
+import { PolymarketInspectionScreen } from '@/features/polymarket/PolymarketInspectionScreen';
+import { hasInspectionParams } from '@/features/polymarket/polymarket.navigation';
 import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import { PolymarketMarketDetailScreen } from '@/features/polymarket/PolymarketMarketDetailScreen';
@@ -5,6 +8,7 @@ import { semantic, tokens } from '@/theme';
 
 export default function PolymarketMarketDetailRoute() {
   const params = useLocalSearchParams<{ slug?: string }>();
+  if (hasInspectionParams(params)) return <PolymarketInspectionScreen params={params} />;
   const slug = typeof params.slug === 'string' ? params.slug : '';
 
   if (!slug) {
@@ -15,7 +19,7 @@ export default function PolymarketMarketDetailRoute() {
     );
   }
 
-  return <PolymarketMarketDetailScreen slug={slug} />;
+  return <DetailSession><PolymarketMarketDetailScreen slug={slug} /></DetailSession>;
 }
 
 const styles = StyleSheet.create({

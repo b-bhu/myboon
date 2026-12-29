@@ -1,0 +1,101 @@
+import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import React from 'react';
+import ts from 'typescript';
+import { semantic, tokens } from '@/theme';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// Same VM boundary as ActionTray.test.tsx. Run the actual navigation components
+// against inert native hosts, with an Android last-registered-first Back stack.
+export function navigationFixture() {
+  const handlers = new Set<() => boolean>();
+  const focused: string[] = [];
+  const router = {
+    canGoBack: () => true,
+    back: (): void => {},
+    push: (_href: unknown): void => {},
+    replace: (_href: unknown): void => {},
+    navigate: (_href: unknown): void => {},
+  };
+  const fixture = {
+    wallet: null as string | null,
+    screenFocused: true,
+    router,
+    focused,
+    hardwareBack: () => [...handlers].reverse().some(callback => callback()),
+    load,
+  };
+  const modules: Record<string, unknown> = {
+    react: React,
+    'react-native': {
+      ActivityIndicator: 'ActivityIndicator', Image: 'Image', Pressable: 'Pressable',
+      RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
+      Platform: { OS: 'android' },
+      StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
+      useWindowDimensions: () => ({ width: 320, height: 640, fontScale: 1.3 }),
+      AccessibilityInfo: { setAccessibilityFocus: (label: string) => focused.push(label) },
+      findNodeHandle: (node?: { label: string }) => node?.label,
+      BackHandler: {
+        addEventListener: (_event: string, callback: () => boolean) => {
+          handlers.add(callback);
+          return { remove: () => { handlers.delete(callback); } };
+        },
+      },
+      Animated: {
+        Value: class { stopAnimation() {} },
+        timing: () => ({ start() {}, stop() {} }),
+        View: 'AnimatedView',
+      },
+      Keyboard: { isVisible: () => false, addListener: () => ({ remove() {} }) },
+      PanResponder: { create: () => ({ panHandlers: {} }) },
+    },
+    'react-native-reanimated': { useReducedMotion: () => true },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 15, bottom: 12 }) },
+    'react-native-svg': { __esModule: true, default: 'Svg', Line: 'Line', Path: 'Path' },
+    'expo-router': {
+      useRouter: () => router,
+      useFocusEffect: (effect: React.EffectCallback) => {
+        const active = fixture.screenFocused;
+        React.useEffect(() => { if (active) return effect(); }, [effect, active]);
+      },
+    },
+    'expo-image': { Image: 'Image' },
+    '@expo/vector-icons/MaterialIcons': 'Icon',
+    '@/theme': { tokens, semantic },
+    '../assets/branding/myboon-wordmark-header.png': 1,
+    '@/features/chain/chain.contract': { POLYMARKET_REQUIREMENT: {} },
+    '@/features/chain/useChainSigner': {
+      useChainSigner: () => ({
+        privyOwner: fixture.wallet,
+        signer: fixture.wallet ? { descriptor: { address: fixture.wallet } } : null,
+      }),
+    },
+  };
+
+  function load(file: string, overrides: Record<string, unknown> = {}) {
+    const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+    const code = ts.transpileModule(source, {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.React, esModuleInterop: true,
+      },
+    }).outputText;
+    const exports: Record<string, any> = {};
+    runInNewContext(code, {
+      exports, React, AbortController, setTimeout, clearTimeout, setInterval, clearInterval,
+      requestAnimationFrame: (cb: () => void) => { cb(); return 1; },
+      cancelAnimationFrame: () => {},
+      require(name: string) {
+        if (name in overrides) return overrides[name];
+        if (name in modules) return modules[name];
+        throw new Error('Unexpected dependency in ' + file + ': ' + name);
+      },
+    }, { filename: file });
+    return exports;
+  }
+
+  modules['@/components/AppTopBar'] = load('../../components/AppTopBar.tsx');
+  return fixture;
+}

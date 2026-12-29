@@ -1,3 +1,4 @@
+import { useDetailBack } from '@/features/polymarket/useDetailBack';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -48,6 +49,7 @@ function formatDate(timestamp: number): string {
 export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: PositionDetailScreenProps) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const goBack = useDetailBack();
   const poly = usePolymarketWallet();
   const { formatOdds } = useOddsFormat();
 
@@ -172,7 +174,7 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
   if (loading) {
     return (
       <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <Header onBack={() => router.back()} title="Position" />
+        <Header onBack={goBack} title="Position" />
         <View style={styles.center}>
           <ActivityIndicator size="small" color={tokens.colors.primary} />
         </View>
@@ -183,7 +185,7 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
   if (!position) {
     return (
       <View style={[styles.screen, { paddingTop: insets.top }]}>
-        <Header onBack={() => router.back()} title="Position" />
+        <Header onBack={goBack} title="Position" />
         <View style={styles.center}>
           <Text style={styles.emptyText}>Position not found</Text>
           <Pressable
@@ -205,7 +207,7 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
-      <Header onBack={() => router.back()} title={position.outcome?.toUpperCase() ?? 'POSITION'} />
+      <Header onBack={goBack} title={position.outcome?.toUpperCase() ?? 'POSITION'} />
 
       <ScrollView
         style={styles.scroll}

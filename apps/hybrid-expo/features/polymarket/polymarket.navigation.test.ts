@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getPolymarketMarketHref } from './polymarket.navigation';
+import { createPublicClient } from '@polymarket/client';
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { inspectMarket, type InspectedMarket } from './inspection';
+import { navigationFixture } from './navigationSession.fixture';
+import {
+  getPolymarketInspectionHref, getPolymarketMarketHref, hasInspectionParams,
+  parseInspectionTarget, type PolymarketInspectionTarget,
+} from './polymarket.navigation';
 
 function sportFor(slug: string): string | null {
   const href = getPolymarketMarketHref(slug);
@@ -49,4 +57,149 @@ test('keeps direct sport prefixes and generic dated fixtures unchanged', () => {
   assert.equal(sportFor('epl-ars-che-2026-08-15'), 'epl');
   assert.equal(sportFor('fifwc-bra-arg-2026-06-20'), 'fifwc');
   assert.equal(sportFor('nba-lal-bos-2026-03-01'), 'nba');
+});
+
+const target: PolymarketInspectionTarget = {
+  rootEventId: '10', eventId: '11', marketId: '42', conditionId: '0x' + 'a'.repeat(64),
+  side: 'no', version: 'v2', assetId: '202',
+};
+const line = {
+  id: '42', slug: 'goals-2pt5', version: 'v2', conditionId: target.conditionId,
+  question: 'Total goals 2.5', outcomes: '["Over","Under"]',
+  positionIds: ['201', '202'], clobTokenIds: ['101', '102'],
+  active: true, closed: false, acceptingOrders: true,
+};
+const rootEvent = { id: '10', slug: 'match', active: true, closed: false, markets: [] };
+const child = {
+  ...rootEvent, id: '11', parentEventId: 10, title: 'Liverpool v Everton', slug: 'match-goals',
+  markets: [{ ...line, id: '41', question: 'Other line' }, line],
+};
+
+function mockSdk(event: object, root: object = rootEvent) {
+  return createPublicClient({
+    fetch: async input => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname === '/events/10') return Response.json(root);
+      assert.equal(url.pathname, '/events/11');
+      return Response.json(event);
+    },
+  });
+}
+
+test('rich link carries only the verified identity and malformed selections cannot become slug links', () => {
+  const fromQuote = { ...target, draft: '20', label: 'wrong' };
+  assert.deepEqual(getPolymarketInspectionHref(fromQuote), {
+    pathname: '/markets/polymarket/inspect', params: target,
+  });
+  assert.equal(hasInspectionParams({ slug: 'match', sport: 'epl' }), false);
+  assert.equal(hasInspectionParams({ side: '' }), true);
+  assert.equal(parseInspectionTarget({ side: 'yes' }), null);
+  for (const delta of [
+    { assetId: '' }, { side: ['yes', 'no'] }, { side: 'Under' }, { version: undefined },
+    { conditionId: '0xbad' }, { marketId: 'abc' }, { eventId: '11/12' },
+    { positionId: '202' }, { tokenId: '102' }, { roundSlug: ['bad'] },
+  ]) {
+    const params = { ...target, ...delta };
+    assert.equal(hasInspectionParams(params), true);
+    assert.equal(parseInspectionTarget(params), null);
+  }
+});
+
+test('the selected child, line and second SDK outcome survive reordering and closure', async () => {
+  const result = {
+    eventTitle: 'Liverpool v Everton', marketTitle: 'Total goals 2.5', outcome: 'Under', status: 'Open',
+  };
+  assert.deepEqual(await inspectMarket(target, 'match', mockSdk(child)), result);
+  const reordered = { ...child, markets: [...child.markets].reverse() };
+  assert.deepEqual(await inspectMarket(target, 'goals-2pt5', mockSdk(reordered)), result);
+  assert.deepEqual(await inspectMarket(target, undefined, mockSdk(child, { ...rootEvent, closed: true })),
+    { ...result, status: 'Closed' });
+  const v1 = { ...child, markets: [{ ...line, version: 'v1' }] };
+  assert.deepEqual(await inspectMarket({ ...target, version: 'v1', assetId: '102' }, undefined, mockSdk(v1)), result);
+});
+
+test('matching the parent alone, a stale protocol or a duplicate identity cannot select another market', async () => {
+  for (const delta of [
+    { marketId: '99' }, { rootEventId: '99' }, { version: 'v1' as const }, { assetId: '102' },
+    { side: 'yes' as const }, { conditionId: '0x' + 'b'.repeat(64) }, { roundSlug: 'other' },
+  ]) assert.equal(await inspectMarket({ ...target, ...delta }, undefined, mockSdk(child)), null);
+  assert.equal(await inspectMarket(target, 'wrong-slug', mockSdk(child)), null);
+  assert.equal(await inspectMarket(target, undefined, mockSdk({ ...child, markets: [line, line] })), null);
+  assert.equal(await inspectMarket(target, undefined, mockSdk({
+    ...child, markets: [{ ...line, positionIds: ['202', '202'] }],
+  })), null);
+});
+
+test('a fixed window never advances to another round, even while awaiting settlement', async () => {
+  const startTime = '2026-01-01T00:00:00Z';
+  const endDate = '2026-01-01T00:05:00Z';
+  const slug = 'btc-updown-5m-1767225600';
+  const sdk = mockSdk({ ...child, slug, startTime, endDate, parentEventId: undefined, markets: [line] });
+  const fixed = { ...target, rootEventId: '11', roundSlug: slug };
+  assert.equal((await inspectMarket(fixed, undefined, sdk, new Date(startTime)))?.status, 'Open');
+  assert.equal((await inspectMarket(fixed, undefined, sdk, new Date(endDate)))?.status, 'Ended');
+  assert.equal(await inspectMarket({ ...fixed, roundSlug: 'next' }, undefined, sdk), null);
+  assert.equal(await inspectMarket({ ...fixed, roundSlug: undefined }, undefined, sdk), null);
+});
+
+test('mounted inspection ignores a stale result and returns to the same Story by Android or header Back', async () => {
+  const f = navigationFixture();
+  f.wallet = 'original';
+  const stack = ['Discover', 'Story 91', 'Inspection'];
+  f.router.back = () => { stack.pop(); };
+  f.router.replace = href => { stack[stack.length - 1] = String(href); };
+  const pending: ((market: InspectedMarket | null) => void)[] = [];
+  let preview = true;
+  const { PolymarketInspectionScreen } = f.load('PolymarketInspectionScreen.tsx', {
+    './inspection': { inspectMarket: () => new Promise(resolve => pending.push(resolve)) },
+    './navigationSession': { isPolymarketPreviewEnabled: () => preview, resetNavigationSession: () => {} },
+    './polymarket.navigation': { parseInspectionTarget },
+  });
+  const screen = (params: Record<string, unknown>) => React.createElement(PolymarketInspectionScreen, { params });
+  let tree!: ReactTestRenderer;
+  await act(() => { tree = create(screen(target)); });
+  const next = { ...target, assetId: '201', side: 'yes' };
+  await act(() => tree.update(screen(next)));
+  const market = { eventTitle: 'Fixture', marketTitle: 'Goals', status: 'Closed' as const, outcome: 'Over' };
+  await act(async () => pending[1](market));
+  await act(async () => pending[0]({ ...market, outcome: 'Under' }));
+  const visible = () => JSON.stringify(tree.toJSON());
+  assert.match(visible(), /Over/);
+  assert.match(visible(), /View only/);
+  assert.doesNotMatch(visible(), /Under|Buy|Sell|Confirm/);
+  await act(() => { assert.ok(f.hardwareBack()); });
+  assert.equal(stack.at(-1), 'Story 91');
+  stack.push('Inspection');
+  const headerBack = () => tree.root.findByProps({ accessibilityLabel: 'Back' }).props.onPress();
+  await act(() => { headerBack(); });
+  assert.equal(stack.at(-1), 'Story 91');
+
+  await act(() => tree.update(screen(target)));
+  await act(async () => pending[2](null));
+  assert.match(visible(), /Market unavailable/);
+  await act(() => tree.root.findByProps({ children: 'Try again' }).parent!.props.onPress());
+  await act(async () => pending[3](market));
+  assert.match(visible(), /View only/);
+  f.wallet = null;
+  await act(() => tree.update(screen(target)));
+  assert.doesNotMatch(visible(), /Over/);
+  await act(() => { headerBack(); });
+  assert.equal(stack.at(-1), '/markets/polymarket');
+  const calls = pending.length;
+  await act(() => tree.update(screen({ side: 'yes' })));
+  assert.match(visible(), /Market unavailable/);
+  preview = false;
+  await act(() => tree.update(screen(target)));
+  assert.match(visible(), /Market unavailable/);
+  assert.equal(pending.length, calls);
+  await act(() => tree.unmount());
+  assert.equal(f.hardwareBack(), false);
+
+  preview = true;
+  f.router.canGoBack = () => false;
+  stack.splice(0, stack.length, 'Cold link');
+  await act(() => { tree = create(screen(target)); });
+  await act(() => { assert.ok(f.hardwareBack()); });
+  assert.deepEqual(stack, ['/markets/polymarket']);
+  await act(() => tree.unmount());
 });

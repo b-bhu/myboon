@@ -1,3 +1,4 @@
+import { DetailSession } from '@/features/polymarket/DetailSession';
 import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import { PositionDetailScreen } from '@/features/polymarket/position/PositionDetailScreen';
@@ -23,11 +24,9 @@ export default function PolymarketPositionDetailRoute() {
   }
 
   return (
-    <PositionDetailScreen
-      conditionId={conditionId}
-      slug={slug}
-      outcomeIndex={outcomeIndex}
-    />
+    <DetailSession>
+      <PositionDetailScreen conditionId={conditionId} slug={slug} outcomeIndex={outcomeIndex} />
+    </DetailSession>
   );
 }
 

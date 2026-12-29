@@ -1,0 +1,247 @@
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import {
+  AccessibilityInfo, BackHandler, findNodeHandle, Pressable, RefreshControl, ScrollView,
+  StyleSheet, Text, View, useWindowDimensions,
+} from 'react-native';
+import { AppProfileButton } from '@/components/AppProfileButton';
+import { AppTopBarLogo } from '@/components/AppTopBar';
+import { semantic, tokens } from '@/theme';
+import { destinations, nearestAnchor, type Destination, type useNavigationSession } from './navigationSession';
+
+type Navigation = ReturnType<typeof useNavigationSession>;
+
+export function useBrowseBack(
+  enabled: boolean, session: Navigation, dismissSheet: () => boolean,
+) {
+  const router = useRouter();
+  const returnTarget = useRef<RefObject<View | null> | null>(null);
+  const tabs = useRef(new Map<Destination, View>());
+  const { back, state: { league }, destination } = session;
+  const onBack = useCallback(() => {
+    if (dismissSheet()) return true;
+    if (back()) {
+      const target = tabs.current.get(league ? destination : 'Discover');
+      const tag = findNodeHandle(target ?? null);
+      if (tag) requestAnimationFrame(() => AccessibilityInfo.setAccessibilityFocus(tag));
+    } else if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+    return true;
+  }, [back, destination, dismissSheet, league, router]);
+
+  // Rebind the handler without treating a sheet change as the screen gaining focus.
+  useFocusEffect(useCallback(() => {
+    if (!enabled) return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', onBack);
+    return () => listener.remove();
+  }, [enabled, onBack]));
+  useFocusEffect(useCallback(() => {
+    if (!enabled) return;
+    const target = returnTarget.current;
+    returnTarget.current = null;
+    if (target) requestAnimationFrame(() => {
+      const tag = findNodeHandle(target.current);
+      if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+    });
+  }, [enabled]));
+
+  const remember = (target: RefObject<View | null>) => {
+    returnTarget.current = target;
+  };
+  return { onBack, tabs, remember };
+}
+
+export function BrowseHeader({
+  session, onBack, tabs, connected, onSearch, searchRef, title,
+}: {
+  session: Navigation;
+  onBack: () => void;
+  tabs: RefObject<Map<Destination, View>>;
+  connected: boolean;
+  onSearch: () => void;
+  searchRef: RefObject<View | null>;
+  title?: string;
+}) {
+  const router = useRouter();
+  const { width, fontScale } = useWindowDimensions();
+  const { destination, select } = session;
+  const rail = useRef<ScrollView>(null);
+  const positions = useRef(new Map<Destination, number>());
+  const reveal = useCallback(() => {
+    const x = positions.current.get(destination);
+    if (x != null) rail.current?.scrollTo({ x: Math.max(0, x - width / 3), animated: false });
+  }, [destination, width]);
+  useEffect(reveal, [reveal]);
+  return (
+    <>
+      <View style={styles.header}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={styles.control}>
+          <MaterialIcons name="arrow-back" size={22} color={semantic.text.primary} />
+        </Pressable>
+        <View style={styles.brand}>
+          {title ? <Text accessibilityRole="header" style={styles.title}>{title}</Text> : (
+            <>
+              <AppTopBarLogo logoHeight={28} />
+              {width >= 200 + fontScale * 110 ? <Text style={styles.brandText}>Polymarket</Text> : null}
+            </>
+          )}
+        </View>
+        <Pressable
+          ref={searchRef}
+          accessibilityRole="button"
+          accessibilityLabel="Search markets, teams, and leagues"
+          onPress={onSearch}
+          style={styles.control}
+        >
+          <MaterialIcons name="search" size={24} color={semantic.text.primary} />
+        </Pressable>
+        <AppProfileButton
+          onPress={() => router.navigate({ pathname: '/', params: { openApp: 'polymarket' } })}
+          connected={connected}
+          label="Open Polymarket profile"
+          hint="View your Polymarket account, picks, and winnings"
+          backgroundColor={tokens.colors.accent}
+          borderColor={tokens.colors.accent}
+          iconColor={tokens.colors.backgroundDark}
+        />
+      </View>
+      <ScrollView
+        ref={rail}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.rail}
+        contentContainerStyle={styles.tabs}
+        accessibilityRole="tablist"
+        accessibilityLabel="Destinations"
+      >
+        {destinations.map(name => {
+          const active = destination === name;
+          return (
+            <Pressable
+              key={name}
+              ref={node => { if (node) tabs.current.set(name, node); else tabs.current.delete(name); }}
+              onLayout={event => {
+                positions.current.set(name, event.nativeEvent.layout.x);
+                if (active) reveal();
+              }}
+              accessibilityRole="tab"
+              accessibilityLabel={name}
+              accessibilityState={{ selected: active }}
+              onPress={() => select(name)}
+              style={[styles.tab, active && styles.active]}
+            >
+              <Text style={[styles.label, active && styles.selected]}>{name}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </>
+  );
+}
+
+export type BrowseRow = { id: string; content: ReactNode };
+
+// The SDK preview is bounded. Measuring actual cards allows restoration at any
+// font size, even when another event has been inserted above the old viewport.
+export function BrowseRows({ rows, session, bottom, onRefresh, refreshing }: {
+  rows: BrowseRow[];
+  session: Navigation;
+  bottom: number;
+  onRefresh: () => void;
+  refreshing: boolean;
+}) {
+  const { state, update } = session;
+  const scroll = useRef<ScrollView>(null);
+  const yById = useRef(new Map<string, number>());
+  const ids = rows.map(row => row.id);
+  const anchor = ids[nearestAnchor(ids, state.anchorId, state.anchorIndex)];
+  const remember = (y: number) => {
+    const scrollY = Math.max(0, y);
+    let anchorIndex = 0;
+    for (let i = 0; i < ids.length; i++) {
+      if ((yById.current.get(ids[i]) ?? Infinity) <= scrollY) anchorIndex = i;
+    }
+    const anchorId = ids[anchorIndex] ?? null;
+    update({ scrollY, anchorId, anchorIndex, anchorOffset: scrollY - (yById.current.get(anchorId) ?? 0) });
+  };
+  return (
+    <ScrollView
+      ref={scroll}
+      contentContainerStyle={{ paddingBottom: bottom + 16 }}
+      showsVerticalScrollIndicator={false}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={tokens.colors.accent} />}
+      scrollEventThrottle={120}
+      onScroll={event => remember(event.nativeEvent.contentOffset.y)}
+    >
+      {rows.map(({ id, content }) => (
+        <View
+          key={id}
+          onLayout={event => {
+            const y = event.nativeEvent.layout.y;
+            yById.current.set(id, y);
+            if (id === anchor && state.scrollY > 0) {
+              scroll.current?.scrollTo({ y: y + (state.anchorId === id ? state.anchorOffset : 0), animated: false });
+            }
+          }}
+        >
+          {content}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+export function BrowseCarousel({ ids, session, stride, children }: {
+  ids: string[];
+  session: Navigation;
+  stride: number;
+  children: ReactNode;
+}) {
+  const { state, update } = session;
+  const rail = useRef<ScrollView>(null);
+  const index = nearestAnchor(ids, state.carouselId, state.carouselIndex);
+  const id = ids[index];
+  const restore = useCallback(() => {
+    rail.current?.scrollTo({ x: index * stride, animated: false });
+  }, [index, stride]);
+  useEffect(() => {
+    restore();
+    if (id) update({ carouselId: id, carouselIndex: index });
+  }, [restore, id, index, update]);
+  return (
+    <ScrollView
+      ref={rail}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      decelerationRate="fast"
+      snapToInterval={stride}
+      contentContainerStyle={styles.carousel}
+      onContentSizeChange={restore}
+      onMomentumScrollEnd={event => {
+        const i = nearestAnchor(ids, null, Math.round(event.nativeEvent.contentOffset.x / stride));
+        update({ carouselIndex: i, carouselId: ids[i] });
+      }}
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: { flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingLeft: 4, paddingRight: 16 },
+  control: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  brand: { flex: 1, flexDirection: 'row', gap: 10, alignItems: 'center' },
+  title: { color: semantic.text.primary, fontSize: 16, fontWeight: '700', flexShrink: 1 },
+  brandText: { color: semantic.text.dim, fontWeight: '600', fontSize: 15, flexShrink: 1 },
+  rail: { flexGrow: 0, marginHorizontal: 12, backgroundColor: tokens.colors.ground, borderRadius: 6 },
+  tabs: { minWidth: '100%', padding: 2 },
+  tab: { minHeight: 44, minWidth: 44, flexGrow: 1, paddingHorizontal: 9, alignItems: 'center', justifyContent: 'center', borderRadius: 4 },
+  active: { backgroundColor: semantic.background.lift },
+  label: { color: semantic.text.dim, fontSize: 14, fontWeight: '500' },
+  selected: { color: semantic.text.primary, fontWeight: '700' },
+  carousel: { paddingHorizontal: 16, gap: 10 },
+});
