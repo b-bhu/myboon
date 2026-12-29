@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { semantic, tokens } from '@/theme';
 import { BinaryQuestion } from '../BinaryQuestion';
 import type { GroupedDetail, GroupedLine } from '../catalog/details';
-import { useSelectionHistory } from '../catalog/selectionHistory';
-import { MultiLineChart } from './MultiLineChart';
+import type { OddsRange } from '../catalog/oddsAdapter';
+import { OddsHistory } from './OddsHistory';
 
 /**
  * EventOutcomeLadder + ResolutionRulesSheet — multi-outcome event detail
@@ -17,24 +17,23 @@ export type EventOddsFormat = 'probability' | 'decimal' | 'american';
 const colors = [tokens.colors.accent, tokens.colors.viridian, tokens.colors.vermillion];
 const pageSize = 4;
 
-function Compare({ lines, anchor, attempt, retry }: {
-  lines: GroupedLine[]; anchor: string; attempt: number; retry: () => void;
+function Compare({ lines, anchor, attempt }: {
+  lines: GroupedLine[]; anchor: string; attempt: number;
 }) {
-  const { width } = useWindowDimensions();
+  const [range, setRange] = useState<OddsRange>('1D');
   const [choosing, setChoosing] = useState(false);
   const [selection, setSelection] = useState(() => [anchor, ...lines.map(line => line.key).filter(key => key !== anchor)]
     .slice(0, colors.length));
   const verified = lines.filter(line => selection.includes(line.key));
-  const ids = verified.map(line => line.detail.outcomes[0].target!.assetId);
-  const history = useSelectionHistory(ids, '1h', {}, attempt);
   const series = verified.map((line, index) => ({
+    ...line.detail.outcomes[0].target!,
     label: lines.filter(other => other.label === line.label).length > 1 ? line.detail.question : line.label,
-    color: colors[index], points: history.lines[index] ?? [],
+    color: colors[index], live: line.detail.active && !line.detail.closed && !line.detail.resolved,
+    timing: line.detail,
   }));
-  const plotted = series.filter(line => line.points.length > 1);
   return (
     <View style={styles.comparison}>
-      <Text accessibilityRole="header" style={styles.rowLabel}>Yes probabilities over 7 days</Text>
+      <Text accessibilityRole="header" style={styles.rowLabel}>Yes probabilities</Text>
       {lines.length > colors.length && <>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: choosing }} style={styles.control}
           onPress={() => setChoosing(!choosing)}>
@@ -53,22 +52,8 @@ function Compare({ lines, anchor, attempt, retry }: {
           );
         })}
       </>}
-      {history.loading ? <ActivityIndicator accessibilityLabel="Loading comparison" color={tokens.colors.accent} /> : (
-        <>
-          {plotted.length > 1 && <MultiLineChart series={plotted} width={width - 2 * tokens.spacing.lg} height={172} />}
-          {series.map((line, index) => (
-            <Text key={ids[index]} style={{ color: line.color }}>
-              {line.label}{line.points.length < 2 ? '  (history unavailable)' : ''}
-            </Text>
-          ))}
-          {verified.length < 2 ? <Text style={styles.note}>Choose at least two questions.</Text> :
-            (history.failed || plotted.length < 2) && (
-            <Pressable accessibilityRole="button" onPress={retry} style={styles.control}>
-              <Text style={styles.link}>{history.failed ? 'History failed. Retry' : 'Too little history to compare. Refresh'}</Text>
-            </Pressable>
-          )}
-        </>
-      )}
+      {verified.length < 2 ? <Text style={styles.note}>Choose at least two questions.</Text> :
+        <OddsHistory assets={series} attempt={attempt} range={range} onRange={setRange} />}
     </View>
   );
 }
@@ -118,7 +103,7 @@ export function GroupedOutcomeLadder({ detail, read, retry, attempt }: {
       {read === 'failed' ? <Pressable accessibilityRole="button" style={styles.control} onPress={retry}>
         <Text style={styles.link}>Refresh failed. Retry</Text>
       </Pressable> : read === 'loading' ? <Text style={styles.note}>Refreshing questions…</Text> : null}
-      {comparing ? <Compare key={group.id} lines={comparable} anchor={view.anchor} attempt={attempt} retry={retry} /> :
+      {comparing ? <Compare key={group.id} lines={comparable} anchor={view.anchor} attempt={attempt} /> :
         comparable.length > 1 && (
           <Pressable style={styles.control} accessibilityRole="button" onPress={() => setView({ ...view, compare: true })}>
             <Text style={styles.link}>Compare outcomes</Text>

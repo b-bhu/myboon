@@ -6,14 +6,15 @@ import { MarketRules, TicketRules, useRuleEvidence } from './MarketRules';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, ActivityIndicator, findNodeHandle, Pressable, StyleSheet, Text, useWindowDimensions, View,
+  AccessibilityInfo, findNodeHandle, Pressable, StyleSheet, Text, View,
 } from 'react-native';
 import { formatUsdCompact } from '@/lib/format';
 import { semantic, tokens } from '@/theme';
 import type { BinaryDetail } from './catalog/details';
 import { binarySelection } from './catalog/selection';
-import { useSelectionHistory } from './catalog/selectionHistory';
-import { MultiLineChart } from './components/MultiLineChart';
+import type { OddsRange } from './catalog/oddsAdapter';
+import type { OddsAsset } from './catalog/selectionHistory';
+import { OddsHistory } from './components/OddsHistory';
 import { OrderbookView } from './components/OrderbookView';
 import { OrderComposerSheet } from './components/OrderComposerSheet';
 import { buildExecutableBuyQuote } from './orderbookQuote';
@@ -26,6 +27,7 @@ type Props = {
   retry: () => void;
   attempt: number;
   row?: { label: string; selected: boolean; onInspect: () => void;
+    winners?: OddsAsset[];
     onPreview?: (target: PolymarketInspectionTarget, price: number) => void; onReconnect?: () => void };
 };
 
@@ -36,11 +38,11 @@ function percent(value: number) {
 const preview = { blocking: true, title: 'Preview only', message: 'You can review this pick. No order will be placed.' };
 
 export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
-  const { width } = useWindowDimensions();
   const openDraft = useAccessDraft();
   const [panel, setPanel] = useState<'Chart' | 'Order book'>('Chart');
   const [side, setSide] = useState(detail.initial);
-  const [interval, setInterval] = useState<'5m' | '1h' | '1d'>('1h');
+  const [range, setRange] = useState<OddsRange>('1D');
+  const [comparing, compare] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [broken, setBroken] = useState<string | null>();
   const [draft, setDraft] = useState<(PolymarketInspectionTarget & { expectedPrice: number }) | null>(null);
@@ -77,9 +79,6 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
   const rulesLabel = row ? 'Market rules' : 'How this settles';
   const inspected = outcomes.find(o => o.side === side)!;
   const expandedRow = !row || row.selected;
-  const id = expandedRow ? inspected.target?.assetId : null;
-  const history = useSelectionHistory(id ? [id] : [], interval, inspected.book ? stream.prices : {}, attempt);
-  const points = history.lines[0] ?? [];
   const picked = draft && read === 'ready' && evidence.allow(now) && outcomes.find(o => o.target?.assetId === draft.assetId &&
     o.target.conditionId === draft.conditionId && o.target.version === draft.version && o.side === draft.side && o.price != null);
   const quote = picked && buildExecutableBuyQuote(picked.book, Number(amount));
@@ -104,7 +103,13 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
     : stream.status !== 'live' ? 'Checking prices…'
     : !inspected.book ? 'Order book unavailable.'
     : !inspected.book.asks.length ? 'No asks available for ' + inspected.label + '.' : null;
-  const color = inspected === outcomes[0] ? semantic.sentiment.positive : semantic.sentiment.negative;
+  const sides = outcomes.flatMap((o, i) => o.target ? [{
+    ...o.target, label: o.label, color: i === 0 ? semantic.sentiment.positive : semantic.sentiment.negative,
+    live: status === 'Open', timing: detail,
+  }] : []);
+  const winners = row?.winners?.some(o => o.assetId === inspected.target?.assetId) ? row.winners : undefined;
+  const comparison = winners ?? sides;
+  const compared = comparing && comparison.length > 1;
   const rowStatus = status === 'Open' && outcomes[0].probability != null
     ? percent(outcomes[0].probability) + '% ' + outcomes[0].label : status;
   return (
@@ -159,7 +164,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
       <View style={styles.row} accessibilityRole="tablist">
         {outcomes.map((o, i) => (
           <Pressable key={o.side} accessibilityRole="tab" accessibilityState={{ selected: o.side === side }}
-            accessibilityLabel={'Inspect ' + o.label} onPress={() => setSide(o.side)}
+            accessibilityLabel={'Inspect ' + o.label} onPress={() => { compare(false); setSide(o.side); }}
             style={[styles.tab, o.side === side && styles.selected]}>
             <Text style={styles.label}>{o.label}</Text>
             <Text style={[styles.probability, { color: i === 0 ? semantic.sentiment.positive : semantic.sentiment.negative }]}>
@@ -170,29 +175,20 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
       </View>
       {panel === 'Chart' ? (
         <>
-          {history.loading ? <ActivityIndicator accessibilityLabel="Loading history" color={tokens.colors.accent} />
-            : history.failed ? <Text style={styles.meta}>Couldn’t load history.</Text>
-            : points.length ? <MultiLineChart key={id + interval} series={[{ points, label: inspected.label, color }]}
-                width={width - 2 * tokens.spacing.lg} height={180} />
-            : <Text style={styles.meta}>No price history available.</Text>}
-          <View style={styles.row}>
-            <Text style={[styles.meta, styles.flex]}>7 days</Text>
-            {(['5m', '1h', '1d'] as const).map(bucket => (
-              <Pressable accessibilityRole="button" key={bucket} accessibilityLabel={'Sample every ' + bucket}
-                accessibilityState={{ selected: interval === bucket }} onPress={() => setInterval(bucket)}
-                style={[styles.bucket, interval === bucket && styles.selected]}>
-                <Text style={styles.label}>{bucket}</Text>
-              </Pressable>
-            ))}
-          </View>
+          {comparison.length > 1 && <Pressable accessibilityRole="button" style={styles.link}
+            accessibilityLabel="Compare sides" accessibilityState={{ selected: compared }} onPress={() => compare(!compared)}>
+            <Text style={styles.status}>{compared ? 'Show ' + inspected.label : winners ? 'Compare match winners' : 'Compare sides'}</Text>
+          </Pressable>}
+          {inspected.target ? <OddsHistory assets={compared ? comparison : sides.filter(o => o.assetId === inspected.target!.assetId)}
+            stream={compared && winners ? undefined : stream} attempt={attempt} range={range} onRange={setRange} />
+            : <Text style={styles.meta}>No verified history for this side.</Text>}
         </>
       ) : <OrderbookView book={inspected.book} selected={inspected.target ?? undefined}
         loading={read === 'loading' || stream.status === 'connecting'} failed={read === 'failed'}
         stale={stream.status === 'degraded'} retry={retry} />}
 
       {!!issue && <Text accessibilityLiveRegion="polite" style={styles.meta}>{issue}</Text>}
-      {read !== 'loading' && (issue || history.failed || status !== 'Open' ||
-        (panel === 'Chart' && !history.loading && !points.length)) && (
+      {read !== 'loading' && (issue || status !== 'Open') && (
         <Pressable accessibilityRole="button" accessibilityLabel="Refresh market" style={styles.link} onPress={retry}>
           <Text style={styles.status}>Refresh market</Text>
         </Pressable>
@@ -279,7 +275,6 @@ const styles = StyleSheet.create({
     paddingVertical: tokens.spacing.sm, paddingHorizontal: tokens.spacing.xs },
   selected: { backgroundColor: semantic.background.lift },
   active: { backgroundColor: tokens.colors.primary },
-  bucket: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: tokens.radius.md },
   link: { minHeight: 44, justifyContent: 'center' },
   buy: { backgroundColor: semantic.background.surface, minHeight: 56 },
   yes: { backgroundColor: semantic.sentiment.positive },
