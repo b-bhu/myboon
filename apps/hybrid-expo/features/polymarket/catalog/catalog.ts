@@ -101,6 +101,7 @@ export async function searchCatalog(q: string, options: CatalogSearchOptions = {
   const events = await searchRoots(items.events, closed, seen, ids =>
     collect(listCatalogEvents({ ids, closed: 'any', pageSize: ids.length }, { signal })),
     options.retainFixtureHits,
+    signal,
   );
   const more = hasMore && nextCursor !== undefined && nextCursor !== cursor;
   return { events, tags: items.tags, nextCursor: more ? nextCursor : undefined, hasMore: more };

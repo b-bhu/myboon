@@ -3,7 +3,7 @@ import { listCatalogEvents, searchCatalog, type CatalogSearchOptions } from './c
 import { matchDetails } from './family';
 import { assetId, kickoff, open, type Match, type Market } from './model';
 import { isCurrentRound, isFastRound } from './rounds';
-import { matchedSides, searchTerms } from './searchTerms';
+import { matchedSides, searchLabels, searchTerms } from './searchTerms';
 
 const scopes = {
   Everywhere: '', Sports: 'sports', Crypto: 'crypto', Politics: 'politics', World: 'geopolitics',
@@ -81,6 +81,7 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
         m.state.endDate ?? event.schedule.endDate);
       if (criteria.shortcut === 'Today' && new Date(at).toDateString() !== now.toDateString()) continue;
       const fast = isFastRound(event);
+      const labels = searchLabels(m);
       const choices = sides.map(side => {
         const outcome = m.outcomes[side];
         const asset = assetId(m, side);
@@ -92,7 +93,7 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
         const target = asset && asset !== opposite && outcome.label?.trim() && (!fast || event.slug)
           && (!event.version || event.version === m.version) ? parseInspectionTarget(identity) : null;
         const p = outcome.price == null ? NaN : Number(outcome.price);
-        return { label: outcome.label?.trim() || 'Outcome unavailable', target, probability: p >= 0 && p <= 1 ? p : null };
+        return { label: labels[side === 'yes' ? 0 : 1]?.trim() || 'Outcome unavailable', target, probability: p >= 0 && p <= 1 ? p : null };
       });
       const title = m.question || m.groupItemTitle || event.title || 'Question unavailable';
       const detail = m.groupItemTitle && !title.includes(m.groupItemTitle) ? m.groupItemTitle : '';
@@ -134,9 +135,20 @@ export async function searchPage(criteria: SearchCriteria, cursor: SearchCursor,
   const pageSize = 8;
   const tagSlug = scopes[scope] || undefined;
   const typed = !!text.trim();
+  // Text search ranks current windows and omits older rounds. Request the
+  // UTC start window directly, then verify the exact duration, date and side.
+  const dated = terms.date && (terms.interval || terms.time) && !terms.priceTarget;
+  const start = dated ? Date.parse(terms.date + 'T' + (terms.time ?? '00:00') + ':00Z') : NaN;
+  if (dated && !Number.isFinite(start)) return { groups: [], cursor: undefined };
+  const asset = terms.words.find(w => ['bitcoin', 'ethereum', 'solana', 'xrp'].includes(w));
   // The SDK search and event endpoints own their own opaque cursors. Text
   // searches retain settled children even if the parent game is still open.
-  const page = typed
+  const page = dated
+    ? await listCatalogEvents({
+        cursor, pageSize: 30, tagSlug: asset ?? 'crypto', closed: 'any',
+        startTimeMin: new Date(start), startTimeMax: new Date(start + (terms.time ? 60_000 : 86_400_000)),
+      }, { signal }).firstPage()
+    : typed
     ? await searchCatalog(terms.sdkQuery, { cursor, signal, pageSize, closed: 'any', retainFixtureHits: true })
     : await listCatalogEvents({
         cursor, pageSize, tagSlug, order: 'volume24hr', ascending: false,
@@ -160,11 +172,15 @@ export async function searchPage(criteria: SearchCriteria, cursor: SearchCursor,
   // the family up front. Other fixtures are hydrated on View markets.
   const groups = await Promise.all([...sources.entries()].map(async ([id, source]): Promise<SearchGroup> => {
     const group = groupLines(source, criteria, terms, now);
+    // Missing batch results must not hide a direct SDK hit or force another
+    // request for every missing family. The row offers its own retry.
+    if (typed && source.fixture && source.root.id !== id) return { ...group, failed: true };
     if (!source.fixture || !terms.lineQuery) return group;
     try {
       const family = await searchFamily(id, criteria, signal, now);
       return mergeSearchGroups([group], [family])[0];
-    } catch {
+    } catch (error) {
+      if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
       return { ...group, failed: true };
     }
   }));

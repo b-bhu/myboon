@@ -25,7 +25,8 @@ function terms(raw: string) {
     .replace(/−/g, '-').replace(/([+-])\s+(?=\d)/g, '$1');
   return (text.match(/[+-]?\d+(?:\.\d+)?(?:min)?|[\p{L}]+/gu) ?? [])
     .filter(word => !ignored.has(word))
-    .map(word => aliases.get(word) ?? (/^\d+(?:\.\d+)?$/.test(word) ? String(Number(word)) : word));
+    .map(word => aliases.get(word) ?? (/^[+-]?\d+(?:\.\d+)?$/.test(word)
+      ? (word.startsWith('+') ? '+' : '') + String(Number(word)) : word));
 }
 
 function windowText(event: Match) {
@@ -56,6 +57,26 @@ export function searchTerms(query: string) {
 
 type Terms = ReturnType<typeof searchTerms>;
 
+/** The SDK often names only the conceding team and line in the question.
+ * Resolve the handicap by its named team, never by a fixed outcome index. */
+export function searchLabels(market: Market): [string, string] {
+  const labels: [string, string] = [market.outcomes.yes.label, market.outcomes.no.label];
+  if (!/spread|handicap/i.test(market.sports.sportsMarketType ?? '') || labels.some(l => /[+-]\d/.test(l))) return labels;
+  const question = market.question?.split(':').at(-1) || market.groupItemTitle;
+  const named = question?.match(/^\s*(.+?)\s*\(([+−-]\d+(?:\.\d+)?)\)\s*$/);
+  if (!named) return labels;
+  const amount = Number(named[2].replace('−', '-'));
+  if (!amount || (market.sports.line != null && Number(market.sports.line) !== amount)) return labels;
+  const team = terms(named[1]).filter(w => w !== 'halftime').join(' ');
+  const names = labels.map(l => terms(l).join(' '));
+  if (!team || !names.includes(team) || names[0] === names[1] || names.some(n => !n || n === 'yes' || n === 'no')) return labels;
+  for (const index of [0, 1]) {
+    const value = names[index] === team ? amount : -amount;
+    labels[index] += ' ' + (value > 0 ? '+' : '') + value;
+  }
+  return labels;
+}
+
 export function matchedSides(input: Terms, root: Match, event: Match, market: Market): Side[] {
   const { words, direction, spread, interval } = input;
   const fast = isFastRound(event);
@@ -73,15 +94,23 @@ export function matchedSides(input: Terms, root: Match, event: Match, market: Ma
     if ((input.date && input.date !== iso.slice(0, 10)) || (input.time && input.time !== iso.slice(11, 16))) return [];
   }
   if (spread && !/spread|handicap/i.test(name)) return [];
+  if (input.lineQuery && /first_half/.test(type) && !words.includes('halftime')) return [];
   if (words.includes('team') && !teamTotal && words.includes('total')) return [];
   if (teamTotal && words.includes('match') && !words.includes('team')) return [];
+  if (teamTotal && input.lineQuery) {
+    // The question prefix names both teams. Only the suffix identifies
+    // whose total this line settles on.
+    const team = terms(market.groupItemTitle || market.question?.split(':').at(-1) || '');
+    const teams = terms([root.title, ...root.sports.teams.map(t => t.name)].join(' '));
+    if (words.some(w => !selectors.has(w) && teams.includes(w) && !team.includes(w))) return [];
+  }
   const context = [
     root.title, root.slug?.replace(/-/g, ' '), root.sports.sport?.sport, event.title, event.slug?.replace(/-/g, ' '), event.category, name,
     ...root.sports.teams.flatMap(team => [team.name, team.alias, team.abbreviation]),
     ...event.tags.map(tag => tag.label), fast && windowText(event),
     type.includes('totals') ? teamTotal ? 'team total' : 'match total' : '',
   ].filter(Boolean).join(' ');
-  const labels = sides.map(side => terms(market.outcomes[side].label));
+  const labels = searchLabels(market).map(terms);
   const available = new Set([...terms(context), ...labels.flat()]);
   if (!words.every((w, i) => available.has(w) || (i === words.length - 1 && /^[a-z]{3,}$/.test(w)
     && [...available].some(t => t.startsWith(w))))) return [];

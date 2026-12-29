@@ -26,6 +26,7 @@ export async function searchRoots(
   seen: ReadonlySet<string> | undefined,
   loadParents: (ids: number[]) => Promise<Match[]>,
   retainFixtureHits = false,
+  signal?: AbortSignal,
 ): Promise<Match[]> {
   const events = new Map(hits.map(hit => [hit.id, hit]));
   const matches = hits.filter(hit => visible(hit, closed) && !seen?.has(hit.id));
@@ -37,7 +38,13 @@ export async function searchRoots(
     if (Number.isSafeInteger(key) && key > 0) missing.add(key);
   }
   if (missing.size) {
-    for (const parent of await loadParents([...missing])) events.set(parent.id, parent);
+    try {
+      for (const parent of await loadParents([...missing])) events.set(parent.id, parent);
+    } catch (error) {
+      // A missing parent is recoverable only when the caller keeps the
+      // original child hits and can retry just that fixture.
+      if (!retainFixtureHits || signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+    }
   }
 
   const results = new Map<string, Match>();

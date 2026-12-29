@@ -292,7 +292,7 @@ function SearchResults({ criteria, onInspect, broaden, landing }: {
                         onInspect(target);
                       }} style={styles.chip}>
                       <Text style={target ? styles.label : styles.meta}>{label} {target
-                        ? probability != null && !stale ? Math.round(probability * 100) + '%' : '' : 'Unavailable'}</Text>
+                        ? probability != null && !stale && !item.failed ? Math.round(probability * 100) + '%' : '' : 'Unavailable'}</Text>
                     </Pressable>
                   ))}
                 </View>

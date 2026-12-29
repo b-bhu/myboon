@@ -106,6 +106,45 @@ test('football aliases preserve the match total, team total, signed spread, Draw
   assert.equal(searchTerms('L.F.C. under 2.5').sdkQuery, 'liverpool');
 });
 
+test('venue spreads name the giving team, and team totals use the specific team and half', async t => {
+  // SDK event 1604142 supplies team-only spread labels and the handicap in
+  // the question. Its totals repeat the entire match name before each team.
+  const title = 'Aston Villa FC vs. Liverpool FC';
+  const spread = (id: string, giving: string, other: string, half = false) =>
+    line(id, (half ? '1st Half ' : '') + 'Spread: ' + giving + ' (-1.5)', {
+      groupItemTitle: giving + (half ? ' 1st Half' : '') + ' (-1.5)',
+      sportsMarketType: half ? 'first_half_spreads' : 'spreads', line: -1.5, outcomes: [giving, other],
+    });
+  const total = (id: string, name: string, sportsMarketType: string) =>
+    line(id, title + ': ' + name, { sportsMarketType, groupItemTitle: name, line: 2.5, outcomes: ['Over', 'Under'] });
+  const event = {
+    ...fixture, title, id: '1604142', slug: 'epl-ast-liv', markets: [
+      spread('7992569', 'Aston Villa FC', 'Liverpool FC'), spread('7992570', 'Liverpool FC', 'Aston Villa FC'),
+      spread('7993821', 'Liverpool FC', 'Aston Villa FC', true),
+      total('7992591', 'O/U 2.5', 'totals'), total('7992618', '1st Half O/U 2.5', 'first_half_totals'),
+      total('7992643', 'Liverpool FC O/U 2.5', 'soccer_team_totals'),
+      total('7992653', 'Liverpool FC 1st Half O/U 2.5', 'soccer_first_half_team_totals'),
+      total('7992644', 'Aston Villa FC O/U 2.5', 'soccer_team_totals'),
+    ],
+  };
+  const sdk = createPublicClient({ fetch: async input => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.pathname === '/public-search') return Response.json({ events: [event] });
+    return Response.json(url.pathname === '/events/keyset' ? { events: [] } : event);
+  } });
+  for (const name of ['search', 'fetchEvent', 'listEvents'] as const) t.mock.method(client, name, sdk[name]);
+  for (const [query, expected] of [
+    ['Liverpool -1.50', '79925701'], ['Liverpool +1.5', '79925692'], ['Aston Villa +1.5', '79925702'],
+    ['LFC 1st half -1.5', '79938211'], ['Liverpool match total under 2.5', '79925912'],
+    ['Liverpool team total under 2.5', '79926432'], ['Liverpool 1st half team total over 2.5', '79926531'],
+    ['Aston Villa team total under 2.5', '79926442'],
+  ]) {
+    const { groups } = await page(criteria(query));
+    assert.deepEqual(groups.flatMap(g => g.lines.flatMap(l => l.choices.map(c => c.target?.assetId))), [expected], query);
+    if (query === 'Liverpool +1.5') assert.equal(groups[0].lines[0].choices[0].label, 'Liverpool FC +1.5');
+  }
+});
+
 test('another SDK page can add a closed child under an existing fixture without losing or duplicating either side', async t => {
   const { urls, sdk } = setup(t, [fixture], [fixture, closed, closed]);
   const query = criteria('Liverpool');
@@ -155,6 +194,37 @@ test('dated BTC rounds retain their exact window, labels, and asset without alia
   assert.equal((await page(criteria('BTC up or down'))).groups[0].lines[0].choices.length, 2);
 });
 
+test('a dated BTC query pages through past SDK windows even when public search omits the round', async t => {
+  const urls: URL[] = [];
+  const actual = {
+    ...past, slug: 'btc-updown-5m-1798372800', startTime: '2026-12-27T12:00:00Z', endDate: '2026-12-27T12:05:00Z',
+  };
+  const sdk = createPublicClient({ fetch: async input => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    urls.push(url);
+    if (url.pathname === '/public-search') return Response.json({ events: [round] });
+    if (url.pathname === '/events/85') return Response.json(actual);
+    return Response.json(url.searchParams.has('after_cursor') ? { events: [actual] }
+      : { events: [{ ...actual, id: '87', endDate: '2026-12-27T12:15:00Z' }], next_cursor: 'next-window' });
+  } });
+  for (const name of ['search', 'listEvents'] as const) t.mock.method(client, name, sdk[name]);
+  const query = criteria('BTC 5m down 2026-12-27 12:00 UTC');
+  const first = await page(query);
+  assert.equal(urls[0].pathname, '/events/keyset');
+  assert.equal(urls[0].searchParams.get('tag_slug'), 'bitcoin');
+  assert.equal(urls[0].searchParams.get('closed'), 'any');
+  assert.equal(urls[0].searchParams.get('start_time_min'), '2026-12-27T12:00:00.000Z');
+  assert.equal(urls[0].searchParams.get('start_time_max'), '2026-12-27T12:01:00.000Z');
+  assert.deepEqual(first.groups, []);
+  assert.ok(first.cursor);
+  const second = await page(query, first.cursor);
+  assert.equal(urls[1].searchParams.get('after_cursor'), 'next-window');
+  const target = second.groups[0].lines[0].choices[0].target!;
+  assert.equal(target.roundSlug, actual.slug);
+  assert.equal(target.assetId, '861');
+  assert.equal((await inspectMarket(target, undefined, sdk, now))?.outcome, 'Down');
+});
+
 test('a failed family read preserves source hits and allows a targeted retry', async t => {
   const { sdk } = setup(t, [fixture, totals]);
   t.mock.method(client, 'fetchEvent', async () => { throw Error('offline'); });
@@ -165,6 +235,43 @@ test('a failed family read preserves source hits and allows a targeted retry', a
   t.mock.method(client, 'fetchEvent', sdk.fetchEvent);
   const retry = await search.searchFamily(group.id, query, new AbortController().signal, now);
   assert.equal(search.mergeSearchGroups([group], [retry])[0].failed, false);
+});
+
+test('a failed parent batch retains the child and other results, retrying only the orphaned fixture', async t => {
+  const other = { ...prediction, title: 'Liverpool city elections' };
+  const { sdk, urls } = setup(t, [totals, other]);
+  const controller = new AbortController();
+  t.mock.method(client, 'listEvents', (...args: Parameters<typeof client.listEvents>) => {
+    if (args[0]?.ids) {
+      assert.deepEqual(args[0].ids, [10]);
+      assert.equal(args[1]?.signal, controller.signal);
+      throw Error('parent batch offline');
+    }
+    return sdk.listEvents(...args);
+  });
+  const query = criteria('Liverpool');
+  const first = await search.searchPage(query, undefined, controller.signal, now);
+  assert.deepEqual(first.groups.map(g => [g.id, g.failed]), [['10', true], ['81', false]]);
+  assert.equal(first.groups[0].lines[0].choices[1].target?.assetId, '222');
+  assert.deepEqual(urls.map(u => u.pathname), ['/public-search']);
+  const recovered = await search.searchFamily('10', query, controller.signal, now);
+  const merged = search.mergeSearchGroups(first.groups, [recovered]);
+  assert.deepEqual(merged.map(g => [g.id, g.failed]), [['10', false], ['81', false]]);
+  assert.equal(merged[0].title, fixture.title);
+  assert.equal(merged[0].lines.filter(l => l.id === '11:22').length, 1);
+  assert.deepEqual(urls.map(u => u.pathname), ['/public-search', '/events/10', '/events/keyset']);
+});
+
+test('aborting parent enrichment cannot return a partial page', async t => {
+  setup(t, [totals]);
+  const controller = new AbortController();
+  const cancelled = Error('cancelled during parent read');
+  t.mock.method(client, 'listEvents', () => {
+    controller.abort();
+    throw cancelled;
+  });
+  await assert.rejects(search.searchPage(criteria('Liverpool'), undefined, controller.signal, now),
+    error => error === cancelled);
 });
 
 type Page = { groups: search.SearchGroup[]; cursor?: string };
