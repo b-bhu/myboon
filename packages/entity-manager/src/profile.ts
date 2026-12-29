@@ -233,6 +233,15 @@ function merge(rows: Data[], id: string, cutoff: string, approved: Set<string>):
   return { availability: filtered ? 'partial' : 'available', profile, reason: filtered ? 'filtered' : 'ok' };
 }
 
+/** Normalize rows from the restricted read_approved_profiles function only. */
+export function approvedMachineProfile(rows: Data[], entityId: string, asOf: Date): EntityProfile | null {
+  const cutoff = utcCutoff(asOf);
+  if (!cutoff || !isEntityId(entityId)) return null;
+  const approved = new Set(rows.flatMap(row =>
+    typeof row.batch_id === 'string' && row.batch_id.startsWith('machine.') ? [row.batch_id] : []));
+  return merge(rows, entityId.toLowerCase(), cutoff, approved).profile;
+}
+
 type Reader = Pick<pg.Pool, 'query'> & Partial<Pick<pg.Pool, 'totalCount' | 'idleCount' | 'options'>>;
 
 export async function loadEntityProfile(

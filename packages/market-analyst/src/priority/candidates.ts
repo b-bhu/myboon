@@ -14,7 +14,13 @@ export type Evidence = {
 };
 export type Prior = { persistence:number; novel:boolean; unresolved:boolean };
 export type Watch = { id:string; dueAt:number; observation:Evidence; prior:Prior };
+// Retained for the investigation only. Jev receives its existing explicit projection.
+export type Benchmark = {
+  asOf:number; membershipId:string; usable:number; expected:number; moving:number;
+  available:boolean; meanTurnover:number; thresholdPct:number;
+};
 export type Candidate = {
+  benchmark?:Benchmark;
   key:string; hour:number; representative:Evidence; evidence:Evidence[]; watchIds:string[]; prior:Prior;
 };
 export const compare=(a:string,b:string)=>a<b?-1:a>b?1:0;
@@ -93,11 +99,17 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
   const extra=new Map<string,Set<string>>();
   const waves:Evidence[]=[];
   const individual:{b:Breadth;e:Evidence}[]=[];
+  const benchmarks=new Map<string,Benchmark>();
   for(const b of batches) {
     const byId=new Map(b.observations.map(r=>[r.observation.id,r]));
     for (const e of fromBreadth(b,entityFor)) {
       if(e.kind==='asset') {
-        const reason=byId.get(e.id)!.reason;
+        const {reason,observation}=byId.get(e.id)!;
+        const {meanTurnover,thresholdPct}=observation.metrics!;
+        if ((benchmarks.get(e.id)?.asOf ?? Infinity)>b.frame.asOf) benchmarks.set(e.id,{
+          asOf:b.frame.asOf,membershipId:b.membershipId,available:b.available,usable:b.usable,expected:b.expected,
+          moving:e.direction==='up'?b.up:b.down,meanTurnover,thresholdPct,
+        });
         if(reason==='outlier' || reason==='opposing' || strength(e)>=3) include(e,prior.get(e.id));
         else individual.push({b,e});
         continue;
@@ -131,6 +143,8 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
     c.evidence.sort((a,b)=>strength(b)-strength(a) || a.close-b.close || compare(a.id,b.id));
     c.watchIds.sort(compare);
     c.representative=c.evidence[0];
+    const benchmark=benchmarks.get(c.representative.id);
+    if (benchmark) c.benchmark=benchmark;
   }
   return [...groups.values()].sort((a,b)=>compare(a.key,b.key));
 }
