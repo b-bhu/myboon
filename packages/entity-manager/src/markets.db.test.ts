@@ -12,7 +12,9 @@ import pg from 'pg';
 import { applySqlFile, createThrowawayDatabase, MIGRATIONS_DIR, type ThrowawayDatabase } from '../../atlas-schema/src/index.js';
 import type { Jev, Llm } from './clients.js';
 import { runEntityManager } from './entry.js';
+import { captureItemMarketEvidence } from './market-evidence/capture.js';
 import { spot } from './market-evidence/fixtures.js';
+import { itemReactions, saveEvidence } from './market-evidence/store.js';
 import {
   loadMarketCandidates, runMarketsPass, writeMarkets, type MarketsPassSummary,
   readItemMarketHistory, readItemMarkets, runItemMarketsPass, type ItemMarketsDeps,
@@ -452,6 +454,54 @@ describe.skipIf(ADMIN_URL === '')('#1691 item assets (local Postgres)', () => {
     expect(await read()).toEqual(existing);
     expect((await admin.query('select * from atlas.item_asset_evidence')).rowCount).toBe(1);
   });
+
+  it.each(['provider_failed', 'timeout', 'no_mapping'] as const)(
+    'distinguishes original %s from an empty decision even if a later snapshot succeeds', async reason => {
+      await story(at(0));
+      await run([a], choose('technical'));
+      const existing = await read();
+      const itemId = await story(at(1));
+      const eventAt = Date.parse(at(1));
+      const registry = [{ ...spot, assetId: b }];
+      const capture = async (cutoff: number, original: boolean) => {
+        const adapter = async () => {
+          if (original && reason === 'provider_failed') throw new Error('provider-secret');
+          if (original && reason === 'timeout') return new Promise<never>(() => {});
+          return [
+            { at: eventAt, price: 100, retrievedAt: cutoff, reference: 'baseline' },
+            { at: cutoff, price: 125, retrievedAt: cutoff, reference: 'later' },
+          ];
+        };
+        const snapshots = await captureItemMarketEvidence({
+          item: { entityId, itemId, revision: '1', eventAt, ingestedAt: eventAt, cutoff, predecessorAt: null },
+          assetIds: [b], registry: original && reason === 'no_mapping' ? [] : registry,
+          clock: () => cutoff, timeoutMs: 5, adapters: { coingecko: adapter, hyperliquid: adapter },
+        });
+        await saveEvidence(worker, snapshots);
+        return snapshots[0].reaction;
+      };
+      expect(await capture(Date.parse(at(2)), true)).toMatchObject({ reason, value: null });
+      expect(await capture(Date.parse(at(3)), false)).toMatchObject({ reason: null, value: 25 });
+      const logs: Record<string, unknown>[] = [];
+      const jev = vi.fn(choose('none'));
+      const process = () => run([b], jev, {
+        observations: input => itemReactions(worker, input), log: entry => logs.push(entry),
+      });
+      if (reason === 'no_mapping') {
+        expect(await process()).toMatchObject({ completed: 1, retry: 0 });
+        expect(jev.mock.calls[0][2]).not.toContain('reaction');
+      } else {
+        expect(await process()).toMatchObject({ completed: 0, retry: 1 });
+        expect(await process()).toMatchObject({ completed: 0, retry: 1 });
+        expect(jev).not.toHaveBeenCalled();
+        expect(logs.at(-1)).toMatchObject({ itemId, diagnostic: 'provider' });
+        expect(JSON.stringify(logs)).not.toContain('provider-secret');
+        expect((await admin.query('select status,diagnostic from atlas.item_asset_runs where item_id=$1', [itemId])).rows)
+          .toEqual([{ status: 'retry', diagnostic: 'provider' }]);
+      }
+      expect(await read()).toEqual(existing);
+    },
+  );
 
   it('does not consume a live story until its candidate configuration is available, including an explicit empty list', async () => {
     const itemId = await story(at(0));
