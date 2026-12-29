@@ -106,7 +106,7 @@ export async function planHistory(
         const profile = context.knowledge.profile;
         const batches = [...Object.values(profile?.fields ?? {}),...(profile?.research ?? [])].map(f => f.batch_id);
         unit.evidence = { recent:recent.map(i => i.id), batches:[...new Set(batches)].sort(), revision:digest(context) };
-        const decision = await decide(context.entity,recent,handoff,deps,profile);
+        const decision = await decide(context.entity,recent,handoff,deps,profile,'replay');
         unit.reason = safe(decision.reason,2000);
         if (decision.decision === 'story' && decision.readerValue === false) {
           unit.reason = 'rejected: ' + unit.reason;

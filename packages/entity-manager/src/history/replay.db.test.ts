@@ -128,6 +128,43 @@ describe.skipIf(!url)('isolated historical replay',() => {
     expect(await visible()).toEqual(prior);
     vi.unstubAllEnvs();
   });
+  it.each([undefined,'','   '])('preserves an explicit rejection with readerReason %j',async readerReason => {
+    const {entityId,selection}=await seed();
+    const plan=await preview(service,selection,{llm:async()=>JSON.stringify({
+      decision:'story',title:'Hidden',summary:'Explicit rejection',reason:'not worth keeping',readerValue:false,readerReason,
+    })});
+    expect(plan.manifest.units[0]).toMatchObject({action:'unresolved',reason:'rejected: not worth keeping'});
+    const auth=await approve(service,plan,plan.digest,reviewer);
+    expect((await applyPlan(service,plan,auth,operator)).failures).toBe(0);
+    expect(await items(entityId)).toHaveLength(0);
+  });
+  it.each(['signal','decision','direct link','secondary link'])('rechecks the prior source after a %s change before applying a dependent duplicate',async change => {
+    const {selection,signals,entityId}=await seed();
+    const model=vi.fn().mockResolvedValueOnce(story('Opening'))
+      .mockResolvedValueOnce(JSON.stringify({decision:'duplicate',duplicate_of:'plan:'+selection[0].decisionId,reason:'same'}));
+    const plan=await preview(service,selection,{llm:model});
+    expect(plan.manifest.units.map(u=>u.action)).toEqual(['attach','duplicate']);
+    const auth=await approve(service,plan,plan.digest,reviewer);
+    expect(await applyUnit(service,auth,operator,0)).toBe('applied');
+    if(change==='signal') await admin.query("update atlas.signals set text='replaced the source' where signal_id=$1",[signals[0]]);
+    if(change==='decision') await admin.query("update atlas.decisions set reason='revised' where id=$1",[selection[0].decisionId]);
+    if(change==='direct link') await admin.query("insert into atlas.entity_items(main_entity_id,item_key,title,occurred_at,signal_id) values($1,'prior-direct','Live',now(),$2)",[(await seed()).entityId,signals[0]]);
+    if(change==='secondary link') await admin.query("with i as (insert into atlas.entity_items(main_entity_id,item_key,title,occurred_at) values($1,'prior-secondary','Live',now()) returning id) insert into atlas.item_signals(item_id,signal_id) select id,$2 from i",[entityId,signals[0]]);
+    const report=await applyPlan(service,plan,auth,operator);
+    expect(report.events[1]).toMatchObject({outcome:'failed',reason:'prior_revision_changed'});
+    expect((await admin.query('select signal_id from atlas.history_replay_sources where batch_id=$1',[auth.batchId])).rows).toEqual([{signal_id:signals[0]}]);
+    expect((await admin.query('select signal_id from atlas.item_signals where item_id=$1',[(await items(entityId))[0].id])).rows).toEqual([{signal_id:signals[0]}]);
+  });
+  it.each([false,true])('ignores only replay-owned links to existing items when resuming with a live origin added = %s',async liveOrigin => {
+    const {selection,signals,entityId}=await seed();
+    const existing=(await admin.query("insert into atlas.entity_items(main_entity_id,item_key,title,occurred_at,created_at,updated_at) values($1,$2,'Original','2019-01-01','2019-01-01','2019-01-01') returning id",[entityId,'live-'+signals[0]])).rows[0];
+    const plan=await preview(service,selection,{llm:async()=>JSON.stringify({decision:'duplicate',duplicate_of:existing.id,reason:'same'})});
+    const auth=await approve(service,plan,plan.digest,reviewer);
+    expect(await applyUnit(service,auth,operator,0)).toBe('applied');
+    if(liveOrigin) await admin.query('insert into atlas.item_signals(item_id,signal_id) values($1,$2)',[existing.id,signals[0]]);
+    const report=await applyPlan(service,plan,auth,operator);
+    expect(report.events[1]).toMatchObject(liveOrigin ? {outcome:'failed',reason:'prior_revision_changed'} : {outcome:'applied'});
+  });
   it('rejects missing input, forbidden writes and altered plans or approvals',async () => {
     const {selection,entityId}=await seed();
     await expect(preview(worker,selection,{llm})).rejects.toThrow('Forbidden');

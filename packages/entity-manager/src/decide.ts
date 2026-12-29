@@ -120,6 +120,7 @@ export function validateDecision(reply: Record<string, unknown>, items: RecentIt
 /** One signal: Jev judges story/park/duplicate (if configured); the chat model writes the JSON. */
 export async function decide(
   entity: EntityRow, items: RecentItem[], h: AnalystHandoff, deps: { llm: Llm; jev?: Jev }, profile?: EntityProfile | null,
+  mode: 'live' | 'replay' = 'live',
 ): Promise<DecideResult> {
   const user = userMessage(entity, items, h, profile);
   let jevAnswer: DecideResult['jev'];
@@ -139,7 +140,13 @@ export async function decide(
     { role: 'user', content: user + guide + "\n" + STORY_REVIEW },
   ]);
   const reply = parseJsonReply(raw);
-  return { ...validateDecision(reply, items, jevAnswer?.choice), jev: jevAnswer, llm_decision: s(reply.decision) };
+  const decision = validateDecision(reply, items, jevAnswer?.choice);
+  // Live review needs a reason to record a verdict. An explicit rejection
+  // alone is enough to prevent an import, even if the explanation is absent.
+  if (mode === 'replay' && decision.decision === 'story' && reply.readerValue === false) {
+    decision.readerValue = false;
+  }
+  return { ...decision, jev: jevAnswer, llm_decision: s(reply.decision) };
 }
 
 /** LLM "park" is stored as em_status 'parked'. */

@@ -43,12 +43,17 @@ alter table atlas.history_replay_events enable row level security;
 alter table atlas.history_replay_sources enable row level security;
 revoke all on atlas.history_replay_batches, atlas.history_replay_units, atlas.history_replay_events, atlas.history_replay_sources
   from public,anon,authenticated,atlas_analyst,analyst_worker,entity_worker,latest_update_worker,service_role;
+create function atlas.replay_audit_guard() returns trigger
+language plpgsql set search_path='' as $$
+begin
+  raise exception 'history replay audit is append-only (% blocked)', tg_op using errcode='42501';
+end $$;
 create trigger replay_batches_immutable before update or delete or truncate on atlas.history_replay_batches
-  for each statement execute function atlas.admin_actions_guard();
+  for each statement execute function atlas.replay_audit_guard();
 create trigger replay_units_immutable before update or delete or truncate on atlas.history_replay_units
-  for each statement execute function atlas.admin_actions_guard();
+  for each statement execute function atlas.replay_audit_guard();
 create trigger replay_events_immutable before update or delete or truncate on atlas.history_replay_events
-  for each statement execute function atlas.admin_actions_guard();
+  for each statement execute function atlas.replay_audit_guard();
 
 create view atlas.history_replay_audit as
   select b.id as batch_id,b.manifest->>'version' as version,b.digest,b.reviewer,b.approved_at,b.login as approval_login,
@@ -188,12 +193,12 @@ $$;
 
 -- Internal, shared eligibility and revision computation for preview and apply.
 -- A reviewed observation must be one of the IDs approved in that exact review.
-create function atlas.replay_input(p_decision uuid,p_entity uuid,p_cutoff timestamptz)
+create function atlas.replay_input(p_decision uuid,p_entity uuid,p_cutoff timestamptz,p_mutation uuid default null)
 returns jsonb language plpgsql stable set search_path='' set timezone='UTC' as $$
 declare
   d atlas.decisions; s atlas.signals; e atlas.entities;
   obs atlas.entity_proposal_evidence; p atlas.entity_proposals; g atlas.profile_identities;
-  r atlas.entity_proposal_reviews;
+  r atlas.entity_proposal_reviews; owned atlas.history_replay_sources;
   problem text; approval jsonb; links jsonb; earlier jsonb; knowledge jsonb;
 begin
   select * into strict d from atlas.decisions where id=p_decision;
@@ -204,11 +209,20 @@ begin
   select * into g from atlas.profile_identities where entity_id=p_entity and proposal_id=p.id and revoked_at is null;
   select * into r from atlas.entity_proposal_reviews where id=g.review_id and proposal_id=p.id;
 
+  -- Reconstruct a prior input without the precise links its recorded mutation
+  -- added. A duplicate of a live item owns only the replay source reference.
+  if p_mutation is not null then
+    select * into strict owned from atlas.history_replay_sources
+      where mutation_id=p_mutation and decision_id=d.id and signal_id=s.signal_id;
+  end if;
   select coalesce(jsonb_agg(jsonb_build_object('itemId',i.id,'entityId',i.main_entity_id,'revision',i.story_revision::text)
            order by i.id),'[]') into links
-    from atlas.entity_items i where i.signal_id=s.signal_id
-      or i.id in (select item_id from atlas.item_signals where signal_id=s.signal_id)
-      or i.id in (select item_id from atlas.history_replay_sources where signal_id=s.signal_id);
+    from atlas.entity_items i where (i.signal_id=s.signal_id
+      and (i.id is distinct from owned.item_id or not owned.primary_item or i.replay_batch_id is distinct from owned.batch_id))
+      or i.id in (select item_id from atlas.item_signals where signal_id=s.signal_id
+        and (item_id is distinct from owned.item_id or not owned.owns_origin))
+      or i.id in (select item_id from atlas.history_replay_sources where signal_id=s.signal_id
+        and mutation_id is distinct from owned.mutation_id);
   if d.decision is distinct from 'keep' or d.targets is distinct from '[]'::jsonb or d.decision_type <> 'file'
       or d.handoff->>'decision' is distinct from 'keep' or d.handoff->'entity' is distinct from 'null'::jsonb
       or d.handoff->>'signal_id' is distinct from s.signal_id or d.handoff#>>'{signal,signal_id}' is distinct from s.signal_id
@@ -343,6 +357,7 @@ returns text language plpgsql security definer set search_path='' set timezone='
 declare
   b atlas.history_replay_batches; u atlas.history_replay_units;
   plan jsonb; fresh jsonb; item uuid; mutation uuid; writes_origin boolean; previous text;
+  input_decisions uuid[]; input_signals text[];
   disposition text; result text := 'applied'; diagnostic text; after_ref text; moment timestamptz;
 begin
   perform atlas.admin_check_input(p_operator,null);
@@ -372,8 +387,18 @@ begin
       -- Match the live worker's per-slug lock. FK parent locks fence new
       -- direct and secondary links. Re-read after acquiring the locks.
       perform pg_advisory_xact_lock(hashtext('atlas.entity:'||slug)) from atlas.entities where id=u.entity_id;
-      perform 1 from atlas.decisions where id=u.decision_id for update;
-      perform 1 from atlas.signals where signal_id=u.signal_id for update;
+      -- A resumed unit also depends on earlier writes for this entity. Lock
+      -- their inputs in stable order and leave skipped decisions untouched.
+      select array_agg(x.decision_id),array_agg(x.signal_id) into input_decisions,input_signals
+        from atlas.history_replay_units x where x.batch_id=b.id and x.entity_id=u.entity_id
+          and (x.ordinal=p_index or (x.ordinal<p_index and exists (
+            select 1 from atlas.history_replay_events ev where ev.batch_id=x.batch_id and ev.ordinal=x.ordinal
+              and ev.outcome='applied' and ev.mutation_id is not null)));
+      perform 1 from atlas.decisions where id=any(input_decisions) order by id for update;
+      perform 1 from atlas.signals where signal_id=any(input_signals) order by signal_id for update;
+      perform 1 from atlas.item_signals where signal_id=any(input_signals) for share;
+      perform 1 from atlas.history_replay_sources where signal_id=any(input_signals) for share;
+      perform 1 from atlas.entity_proposal_evidence where decision_id=any(input_decisions) for share;
       perform 1 from atlas.entities where id=u.entity_id for update;
       lock table atlas.entity_aliases,atlas.entity_alias_conflicts in share mode;
       perform 1 from atlas.entity_proposals where id=(plan#>>'{approval,proposalId}')::uuid for share;
@@ -387,7 +412,10 @@ begin
       elsif exists(select 1 from atlas.history_replay_units prior join atlas.history_replay_events ev
           on ev.batch_id=prior.batch_id and ev.ordinal=prior.ordinal and ev.outcome='applied'
           where prior.batch_id=b.id and prior.entity_id=u.entity_id and prior.ordinal<p_index
-            and ev.mutation_id is not null and ev.after_revision is distinct from atlas.replay_mutation_revision(prior.signal_id)) then
+            and ev.mutation_id is not null and (
+              ev.after_revision is distinct from atlas.replay_mutation_revision(prior.signal_id)
+              or ev.before_revision is distinct from (atlas.replay_input(prior.decision_id,prior.entity_id,
+                (b.manifest->>'snapshot')::timestamptz,ev.mutation_id)->>'revision'))) then
         result := 'failed'; diagnostic := 'prior_revision_changed';
       else
         moment := clock_timestamp();
@@ -489,7 +517,7 @@ begin
 end $$;
 
 revoke all on function atlas.keep_replay_origin(),atlas.replay_hash(jsonb),atlas.replay_time(timestamptz),
-  atlas.replay_input(uuid,uuid,timestamptz),atlas.replay_receipt(atlas.history_replay_batches),
+  atlas.replay_audit_guard(),atlas.replay_input(uuid,uuid,timestamptz,uuid),atlas.replay_receipt(atlas.history_replay_batches),
   atlas.replay_mutation_revision(text),atlas.replay_snapshot(jsonb,timestamptz),atlas.approve_replay(text,text,text),
   atlas.apply_replay_unit(jsonb,text,bigint),atlas.rollback_replay_unit(uuid,text,text,bigint),atlas.replay_status(uuid)
   from public,anon,authenticated,atlas_analyst,analyst_worker,entity_worker,latest_update_worker,service_role;
