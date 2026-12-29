@@ -21,8 +21,9 @@ type Attempt = { data: Snapshot; kind: Read; anchor?: string; through: number; b
 
 // Keep the last complete list on screen until a replacement reaches the visible
 // group. A retry can resume the exact cursor that failed, even mid-refresh.
-export function useStoryDiscovery(active: boolean, { ranked = false, read = fetchStoriesPage }: {
+export function useStoryDiscovery(active: boolean, { ranked = false, read = fetchStoriesPage, needsMore }: {
   ranked?: boolean; read?: typeof fetchStoriesPage;
+  needsMore?: (replacement: Pick<Snapshot, 'rows' | 'pageEnds'>) => boolean;
 } = {}) {
   const [snapshot, publish] = useState(empty);
   const [busy, setBusy] = useState<Read | null>('focus');
@@ -93,7 +94,11 @@ export function useStoryDiscovery(active: boolean, { ranked = false, read = fetc
           pageEnds: advanced ? [...ends, rows.size] : ends,
           revision: previous.revision + (task.kind === 'more' ? 0 : 1) };
         if (rows.size >= task.through) {
-          if (!task.anchor || rows.has(task.anchor)) break;
+          if (!task.anchor || rows.has(task.anchor)) {
+            // The anchor can be the last tile on a page. Stage enough of
+            // the same edition to position it at the top of the viewport.
+            if (!ranked || task.kind === 'more' || !advanced || !task.data.next || !needsMore?.(task.data)) break;
+          }
           // An insertion may push the visible tile into the next page.
           if (!ranked) task.budget = Math.min(task.budget, 2);
         }
@@ -120,7 +125,7 @@ export function useStoryDiscovery(active: boolean, { ranked = false, read = fetc
     } finally {
       if (!controller.signal.aborted) { request.current = null; setBusy(null); }
     }
-  }, [active, read, ranked]);
+  }, [active, read, ranked, needsMore]);
 
   useEffect(() => {
     if (!active) { setBusy(null); return; }
@@ -130,6 +135,16 @@ export function useStoryDiscovery(active: boolean, { ranked = false, read = fetc
 
   return {
     ...snapshot, busy, failed, visible, opened,
+    cancelRestore: () => {
+      // A new drag takes ownership of the current edition. Do not swap in
+      // a replacement fetched for an anchor the reader has already left.
+      const pending = request.current;
+      if (!ranked || !current.current.rows.length || !pending || pending.kind === 'more') return;
+      pending.controller.abort();
+      request.current = null;
+      opened.current = undefined;
+      setBusy(null);
+    },
     more: () => snapshot === current.current && load('more'),
     refresh: () => load('refresh'),
     retry: () => load('refresh', true),

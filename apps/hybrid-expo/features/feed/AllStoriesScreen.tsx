@@ -1,5 +1,5 @@
 import { MarketCreditScope, MarketCreditSummary } from '@/components/MarketCredit';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, FlatList, Pressable, Text, useWindowDimensions, View, type ViewToken } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
@@ -17,8 +17,25 @@ const maintainPosition = { minIndexForVisible: 0, autoscrollToTopThreshold: 0 };
 const viewabilityConfig = { itemVisiblePercentThreshold: 1 };
 type Group = MosaicPage<StorySummary> | RankedBand;
 
+function mosaicHeight(bands: RankedBand[]) {
+  const end = bands.at(-1);
+  return end ? end.offset + end.length : 0;
+}
+
 export function StoryMosaicList({ active, ranked = false }: { active: boolean; ranked?: boolean }) {
-  const { rows, pageEnds, busy, failed, next, more, refresh, retry, visible, opened, revision } = useStoryDiscovery(active, { ranked });
+  const previous = useRef<{ bands: RankedBand[]; revision: number; width: number; fontScale: number } | null>(null);
+  const scrollY = useRef(0);
+  const heights = useRef({ viewport: 0, content: 0 });
+  const target = useRef<{ offset: number; required: number } | null>(null);
+  const needsMore = useCallback(({ rows, pageEnds }: { rows: StorySummary[]; pageEnds: number[] }) => {
+    const old = previous.current;
+    if (!old?.bands.length || !heights.current.viewport) return false;
+    const replacement = rankedMosaic(rows, old.width, old.fontScale, pageEnds);
+    const offset = restoreMosaicOffset(old.bands, replacement, scrollY.current);
+    return offset + heights.current.viewport > mosaicHeight(replacement);
+  }, []);
+  const { rows, pageEnds, busy, failed, next, more, refresh, retry, visible, opened, revision, cancelRestore } =
+    useStoryDiscovery(active, { ranked, needsMore });
   const list = useRef<FlatList<Group>>(null);
   const [now, tick] = useState(() => new Date());
   useFocusedAppStateInterval(() => tick(new Date()), 60_000, { enabled: active, runImmediately: true });
@@ -29,17 +46,27 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
   const stories = useMemo(() => dropStaleMarketPrices(rows, now.getTime()), [rows, now]);
   const bands = useMemo(() => ranked ? rankedMosaic(stories, width, fontScale, pageEnds) : null,
     [ranked, stories, width, fontScale, pageEnds]);
-  const previous = useRef<{ bands: RankedBand[]; revision: number; width: number; fontScale: number } | null>(null);
-  const scrollY = useRef(0);
+  // A data commit can precede the native content-size update. Scrolling
+  // before the target fits would clamp the offset to the old list's end.
+  const applyTarget = useCallback(() => {
+    const request = target.current;
+    const layout = previous.current;
+    if (!request || !layout || heights.current.content < request.required) return;
+    target.current = null;
+    scrollY.current = request.offset;
+    visible.current.first = firstVisibleBand(layout.bands, request.offset)?.start ?? 0;
+    list.current?.scrollToOffset({ offset: request.offset, animated: false });
+  }, [visible]);
   useLayoutEffect(() => {
     if (!bands) return;
     const old = previous.current;
     previous.current = { bands, revision, width, fontScale };
     if (!old?.bands.length || (revision === old.revision && width === old.width && fontScale === old.fontScale)) return;
-    scrollY.current = restoreMosaicOffset(old.bands, bands, scrollY.current);
-    visible.current.first = firstVisibleBand(bands, scrollY.current)?.start ?? 0;
-    list.current?.scrollToOffset({ offset: scrollY.current, animated: false });
-  }, [bands, revision, width, fontScale, visible]);
+    const offset = restoreMosaicOffset(old.bands, bands, target.current?.offset ?? scrollY.current);
+    const { viewport } = heights.current;
+    target.current = { offset, required: viewport ? Math.min(mosaicHeight(bands), offset + viewport) : 0 };
+    applyTarget();
+  }, [bands, revision, width, fontScale, applyTarget]);
   const [viewport, setViewport] = useState({ ...visible.current });
   const mayPage = useRef(true);
   const anchor = useRef<{ key: string; rank: number; revision: number } | null>(null);
@@ -70,8 +97,13 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
     <FlatList<Group> ref={list} data={bands ?? mosaicPages(stories, true)}
     contentContainerStyle={{ paddingHorizontal: ranked ? 16 : 14, paddingBottom: 36 }}
     onLayout={ranked ? event => {
-      const nextWidth = event.nativeEvent.layout.width;
+      const { width: nextWidth, height } = event.nativeEvent.layout;
+      if (height > 0) heights.current.viewport = height;
       if (nextWidth > 0) measure(nextWidth);
+    } : undefined}
+    onContentSizeChange={ranked ? (_, height) => {
+      heights.current.content = height;
+      applyTarget();
     } : undefined}
     getItemLayout={bands ? (_, index) => ({
       index, length: bands[index]!.length, offset: bands[index]!.offset,
@@ -102,7 +134,12 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
         if (!ranked) anchor.current = { key, revision, rank: rows.findIndex(row => storyKey(row) === key) };
       }} />}
     refreshing={busy === 'refresh' && rows.length > 0} onRefresh={() => void refresh()}
-    onScrollBeginDrag={() => { mayPage.current = true; anchor.current = null; }}
+    onScrollBeginDrag={() => {
+      mayPage.current = true;
+      anchor.current = null;
+      target.current = null;
+      if (ranked) cancelRestore();
+    }}
     onEndReachedThreshold={0.7} onEndReached={() => {
       if (active && mayPage.current && next && !loading && !failed) {
         mayPage.current = false;

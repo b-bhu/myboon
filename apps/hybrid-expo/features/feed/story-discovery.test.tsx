@@ -369,6 +369,65 @@ test('the ranked list follows the first visible entity across refresh, resize an
   await act(() => view.unmount());
 });
 
+test('a reranked tile waits for enough trailing stories and native content height before scrolling', async () => {
+  for (const [rank, total, offset, drag] of [
+    [10, 30, 342, false], [30, 60, 927, false], [57, 90, 1837, false], [30, 60, 927, true],
+  ] as const) {
+    const initial = Array.from({ length: total }, (_, i) => row('story-' + (i + 1)));
+    const updated = initial.slice();
+    [updated[2], updated[rank - 1]] = [updated[rank - 1]!, updated[2]!];
+    const calls: (string | null)[] = [];
+    const loaded = loadMosaic(async options => {
+      const cursor = options?.cursor ?? null;
+      calls.push(cursor);
+      if (calls.length === 1) return { stories: initial.slice(0, 30), nextCursor: null, editionId: 'old' };
+      const start = Number(cursor);
+      return { stories: updated.slice(start, start + 30), editionId: 'new',
+        nextCursor: start + 30 < total ? String(start + 30) : null };
+    });
+    const offsets: number[] = [];
+    let view!: ReactTestRenderer;
+    await act(async () => {
+      view = create(<loaded.StoryMosaicList active ranked />, {
+        createNodeMock: () => ({ scrollToOffset: ({ offset }: { offset: number }) => offsets.push(offset) }),
+      });
+    });
+    const list = () => view.root.findByType('List' as never).props;
+    await act(() => list().onLayout({ nativeEvent: { layout: { width: 390, height: 460 } } }));
+    list().onContentSizeChange(390, 1011);
+    list().onScroll({ nativeEvent: { contentOffset: { y: 147 } } });
+    list().renderItem({ item: list().data[2], index: 2 }).props.onOpen(initial[4]);
+    await act(async () => view.update(<loaded.StoryMosaicList active={false} ranked />));
+    await act(async () => view.update(<loaded.StoryMosaicList active ranked />));
+    assert.deepEqual(calls, [null, null, '30', '60'].slice(0, total / 30 + 1));
+    if (rank !== 10) {
+      assert.deepEqual(offsets, []);
+      list().onContentSizeChange(390, offset + 459);
+      assert.deepEqual(offsets, []);
+    }
+    if (drag) list().onScrollBeginDrag();
+    list().onContentSizeChange(390, 975 * (total / 30) + 36);
+    list().onContentSizeChange(390, 975 * (total / 30) + 72);
+    assert.deepEqual(offsets, drag ? [] : [offset]);
+    await act(() => view.unmount());
+  }
+});
+
+test('a new drag aborts a staged continuation and ignores its late result', async () => {
+  const f = fixture(true);
+  await f.visible(true);
+  await f.resolve([row('anchor')], null, 'old');
+  await act(() => { void f.state.refresh(); });
+  await f.resolve([row('fresh')], 'next', 'new');
+  assert.equal(f.requests[2]!.cursor, 'next');
+  await act(() => f.state.cancelRestore());
+  assert.equal(f.requests[2]!.signal.aborted, true);
+  await f.resolve([row('anchor')], null, 'new');
+  assert.equal(f.state.editionId, 'old');
+  assert.equal(f.state.busy, null);
+  await f.close();
+});
+
 test('a reopened, reranked tile restores its group and measured position once', async () => {
   const initial = Array.from({ length: 20 }, (_, i) => row(String(i)));
   const fresh = [...initial.slice(1), initial[0]!];
