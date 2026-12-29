@@ -31,6 +31,14 @@ export function navigationFixture() {
     react: React,
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
     './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
+    './MarketRules': {
+      useRuleEvidence: (rules: { final: boolean }) => ({
+        rules, status: rules.final ? 'Resolved' : 'Open', read: 'ready', allow: () => !rules.final,
+      }),
+      MarketRules: ({ evidence }: { evidence: { rules: { terms?: string } } }) =>
+        React.createElement('Text', null, evidence.rules.terms),
+      TicketRules: 'TicketRules',
+    },
     './FixedRoundDetail': { FixedRoundDetail: 'FixedRoundDetail' },
     '@/features/polymarket/AccessDraftSheet': { useAccessDraft: () => null },
     'react-native': {

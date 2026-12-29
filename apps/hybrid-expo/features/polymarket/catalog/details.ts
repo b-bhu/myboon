@@ -2,6 +2,7 @@ import type { EventContext, EventOutcomeMarket, GeopoliticsMarketDetail } from '
 import { parseInspectionTarget } from '../polymarket.navigation';
 import { client } from './client';
 import { listEventChildren } from './family';
+import { contractRules } from './marketRules';
 import { assetId, exclusiveSlate, kickoff, open, placeholder, type Market, type Match, type Side } from './model';
 import { isCurrentRound, isFastRound } from './rounds';
 
@@ -53,17 +54,16 @@ export function questionDetail(m: Market, event: Match | null, root: Match | nul
   });
   if (linked && !outcomes.some(o => o.side === linked && o.target)) return null;
   const volume = number(m.metrics.volumeNum ?? m.metrics.volume);
-  const deadlines = [kickoff(m.state.endDate), kickoff(event?.schedule.endDate), kickoff(root?.schedule.endDate)].filter(Number.isFinite);
+  const rules = contractRules(m, event, root);
   const { resolutionStatus, umaResolutionStatus } = m.resolution;
   return {
     question, outcomes, initial: linked ?? order[0], conditionId: m.conditionId,
     category: m.category || event?.category, image: m.image || m.icon || event?.image || event?.icon,
-    terms: m.description || event?.description || root?.description,
-    source: m.resolution.source || event?.resolution.source || root?.resolution.source,
+    rules, terms: rules.terms, source: rules.source?.text,
     observedEnd: [m.state.closedTime, event?.schedule.finishedAt, root?.schedule.finishedAt,
       event?.schedule.closedTime, root?.schedule.closedTime].map(kickoff).find(Number.isFinite),
     volume: volume !== null && volume >= 0 ? volume : null,
-    deadline: deadlines.length ? Math.min(...deadlines) : null,
+    deadline: rules.cutoff,
     resolved: resolutionStatus === 'resolved' || umaResolutionStatus === 'resolved' || umaResolutionStatus === 'settled',
     closed: !!(m.state.closed || m.state.closedTime || event?.state.closed || event?.state.ended ||
       root?.state.closed || root?.state.ended),
@@ -179,6 +179,9 @@ export async function fetchBinaryDetail(
     ...detail, outcomes: latest.outcomes, deadline, active: detail.active && latest.active, closed: detail.closed || latest.closed,
     observedEnd: detail.observedEnd ?? latest.observedEnd,
     resolved: detail.resolved || latest.resolved,
+    rules: { ...detail.rules, key: latest.rules.key, cutoff: deadline,
+      active: detail.active && latest.active, closed: detail.closed || latest.closed,
+      final: detail.resolved || latest.resolved, uma: detail.rules.uma || latest.rules.uma },
   };
   if (latest.grouped) {
     const grouped = latest.grouped;

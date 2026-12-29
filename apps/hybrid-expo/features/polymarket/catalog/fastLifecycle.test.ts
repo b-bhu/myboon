@@ -196,6 +196,14 @@ async function mount(t: TestContext, now: number, restricted = false) {
     },
   } as unknown as SecureClient;
   const screen = f.load('FixedRoundDetail.tsx', {
+    './MarketRules': {
+      useRuleEvidence: () => ({
+        status: state.resolved ? 'Resolved' : 'Open', read: 'ready', allow: () => !state.resolved,
+        winner: state.resolved ? 'Up' : undefined,
+      }),
+      MarketRules: () => React.createElement('Text', null, original.evidence.terms),
+      TicketRules: 'TicketRules',
+    },
     './useFixedRound': hook,
     './position/positionLink': positions,
     './accessReads': { readVenueAccess: async (secure: unknown, wallet: unknown) => {

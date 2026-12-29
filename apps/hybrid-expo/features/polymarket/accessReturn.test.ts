@@ -10,6 +10,7 @@ import * as access from './accessReturn';
 import * as math from './components/orderComposerMath';
 import * as quote from './orderbookQuote';
 import * as model from './catalog/model';
+import * as marketRules from './catalog/marketRules';
 import * as rounds from './catalog/rounds';
 import * as navigation from './polymarket.navigation';
 
@@ -64,6 +65,7 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
     id: '11', title: 'Election', slug: 'election', active: true, closed: false,
     markets: [{
       id: '17', slug: 'question', active: true, closed: false, acceptingOrders: true,
+      description: 'These rules apply to this question only.',
       version: 'v2', conditionId: target.conditionId, outcomes: '["Yes","No"]',
       positionIds: '["101","102"]', clobTokenIds: '["801","802"]', endDate: '2100-01-02T00:00:00Z',
     }], endDate: '2100-01-01T00:00:00Z',
@@ -83,6 +85,7 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
     '@/lib/api': { fetchWithTimeout: async () => Response.json({ blocked, country: 'US' }) },
     './accountOverview': { projectAccountOverview: () => ({ spendableCash: 2 }) },
     './catalog/client': { client: sdk }, './catalog/model': model, './catalog/rounds': rounds,
+    './catalog/marketRules': marketRules,
     './polymarket.navigation': navigation,
     './polymarket.api': {
       fetchPortfolio: async () => ({}), fetchOpenOrders: async () => [], fetchClobBalance: async () => ({ balance: 3 }),
@@ -100,6 +103,8 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
   const result = await readDraft(target, secure, '0xbb');
   assert.equal(result.access.availableCash, 2);
   assert.equal(result.target.assetId, '102');
+  assert.equal(result.rules.terms, 'These rules apply to this question only.');
+  assert.equal(result.rules.ids[1], '102');
   assert.equal(result.cutoff, Date.parse('2100-01-01T00:00:00Z'));
   assert.equal(feeReads, 1);
   assert.equal(await resolveDraftSelection({ ...target, side: 'yes' }), null);

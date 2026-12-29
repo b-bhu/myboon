@@ -101,17 +101,26 @@ function Choice({ choice, remember, line, stale }: {
   </Pressable>;
 }
 
-export function Questions({ item, remember, stale }: {
+export function Questions({ item, remember, stale, story }: {
   item: CivicEvent; remember: FeedProps['remember']; stale: boolean;
+  story?: { open: () => void; context: string };
 }) {
   const [count, setCount] = useState(3);
   const [broken, setBroken] = useState<string>();
   const { group } = item;
+  const header = <View style={s.row}>
+    {!!group.image && broken !== group.image && <Image source={group.image} style={s.image} onError={() => setBroken(group.image ?? '')} />}
+    <Text style={[s.title, s.flex]} accessibilityRole="header">{group.title}</Text>
+  </View>;
   return <View style={s.block}>
-    <View style={s.row}>
-      {!!group.image && broken !== group.image && <Image source={group.image} style={s.image} onError={() => setBroken(group.image ?? '')} />}
-      <Text style={[s.title, s.flex]} accessibilityRole="header">{group.title}</Text>
-    </View>
+    {story ? <Pressable accessibilityRole="button" accessibilityLabel={'Open story ' + group.title}
+      accessibilityHint={story.context || undefined} style={s.gap} onPress={story.open}>
+      {header}
+      <View style={s.row}>
+        <Text style={[s.meta, s.flex]}>{story.context}</Text>
+        <Text style={s.action}>View story</Text>
+      </View>
+    </Pressable> : header}
     {group.lines.slice(0, count).map(line => <View key={line.id} style={s.gap}>
       {line.label !== group.title && <Text style={s.label}>{line.label}</Text>}
       <Text style={s.meta}>{stale ? 'Last available details' : line.status}

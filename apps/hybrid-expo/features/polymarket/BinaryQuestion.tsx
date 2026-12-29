@@ -1,6 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import { useAccessDraft } from './AccessDraftSheet';
+import { MarketRules, TicketRules, useRuleEvidence } from './MarketRules';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -71,10 +72,13 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
       onReconnect?.();
     }
   }, [stream.status, onReconnect]);
-  const { status, verified, outcomes } = binarySelection(detail, stream, now);
+  const evidence = useRuleEvidence(detail.rules, expanded && (!row || row.selected));
+  const { status: bookStatus, verified, outcomes } = binarySelection(detail, stream, now);
+  const status = evidence.status === 'Open' ? bookStatus : evidence.status;
+  const rulesLabel = row ? 'Market rules' : 'How this settles';
   const inspected = outcomes.find(o => o.side === side)!;
   const expandedRow = !row || row.selected;
-  const picked = draft && read === 'ready' && outcomes.find(o => o.target?.assetId === draft.assetId &&
+  const picked = draft && read === 'ready' && evidence.allow(now) && outcomes.find(o => o.target?.assetId === draft.assetId &&
     o.target.conditionId === draft.conditionId && o.target.version === draft.version && o.side === draft.side && o.price != null);
   const quote = picked && buildExecutableBuyQuote(picked.book, Number(amount));
   const close = useCallback(() => {
@@ -184,9 +188,13 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
         </Pressable>
       )}
       </>}
+      {evidence.read === 'failed' && !expanded && <Pressable accessibilityRole="button" style={styles.link}
+        accessibilityLabel="Retry resolution" onPress={evidence.retry}>
+        <Text style={styles.status}>Couldn’t verify resolution. Retry</Text>
+      </Pressable>}
       {status === 'Open' && <View style={styles.row}>
         {outcomes.map((o, i) => {
-          const eligible = read === 'ready' && o.price != null && !!o.target;
+          const eligible = read === 'ready' && evidence.allow(now) && o.price != null && !!o.target;
           const price = eligible ? percent(o.price!) + '¢' : 'Unavailable';
           const label = 'Buy ' + o.label;
           return (
@@ -195,7 +203,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
               accessibilityState={{ disabled: !eligible }} disabled={!eligible}
               ref={node => { if (o.target) buttons.current[o.target.assetId] = node; }}
               onPress={() => {
-                if (!eligible || !o.target || (deadline != null && Date.now() >= deadline)) return;
+                if (!eligible || !o.target || !evidence.allow(Date.now()) || (deadline != null && Date.now() >= deadline)) return;
                 if (row?.onPreview) {
                   row.onPreview(o.target, o.price!);
                   return;
@@ -204,6 +212,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
                   const button = buttons.current[o.target.assetId];
                   openDraft({
                     target: o.target, side: i === 0 ? 'yes' : 'no', label: o.label,
+                    rules: detail.rules,
                     price: o.price, question: detail.question, cutoff: deadline,
                     onDismiss: () => requestAnimationFrame(() => {
                       const handle = findNodeHandle(button);
@@ -222,19 +231,15 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
           );
         })}
       </View>}
-      {expandedRow && <Pressable accessibilityRole="button" accessibilityLabel="How this settles"
+      {expandedRow && <Pressable accessibilityRole="button" accessibilityLabel={rulesLabel}
         accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={[styles.row, styles.link]}>
-        <Text style={[styles.label, styles.flex]}>How this settles</Text>
+        <Text style={[styles.label, styles.flex]}>{rulesLabel}</Text>
         <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={22} color={semantic.text.dim} />
       </Pressable>}
-      {expandedRow && expanded && (
-        <>
-          <Text selectable style={styles.terms}>{detail.terms || 'Rules unavailable.'}</Text>
-          <Text selectable style={styles.meta}>{detail.source ? 'Resolution source ' + detail.source : 'Resolution source unavailable.'}</Text>
-        </>
-      )}
+      {expandedRow && expanded && <MarketRules evidence={evidence} stale={read !== 'ready'} />}
       {picked && quote && (
         <OrderComposerSheet visible side={picked === outcomes[0] ? 'yes' : 'no'} pickLabel={picked.label}
+          rules={<TicketRules rules={detail.rules} />}
           selectedDepth={{ assetId: draft.assetId, conditionId: draft.conditionId, expectedPrice: draft.expectedPrice, book: picked.book }}
           question={detail.question} currentPrice={picked.price} amount={amount} onAmountChange={setAmount}
           executableAvgPrice={quote.executable ? quote.averagePrice : null} minimumOrderSize={picked.book?.minOrderSize}
@@ -265,7 +270,6 @@ const styles = StyleSheet.create({
   selected: { backgroundColor: semantic.background.lift },
   active: { backgroundColor: tokens.colors.primary },
   link: { minHeight: 44, justifyContent: 'center' },
-  terms: { color: semantic.text.primary, fontSize: tokens.fontSize.md, lineHeight: tokens.lineHeight.body },
   buy: { backgroundColor: semantic.background.surface, minHeight: 56 },
   yes: { backgroundColor: semantic.sentiment.positive },
   no: { backgroundColor: semantic.sentiment.negative },
