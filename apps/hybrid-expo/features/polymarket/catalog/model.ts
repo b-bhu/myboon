@@ -145,6 +145,21 @@ export function groupName(m: Market, event: Match, root: Match) {
     : event.title?.replace(root.title ?? '', '').replace(/^\s*-\s*/, '') || 'Other';
 }
 
+export function placeholder(m: Market) {
+  return !m.sports.sportsMarketType && m.state.negRisk === true
+    && m.state.active === false && !m.state.closed && !m.state.closedTime &&
+    m.resolution?.resolutionStatus !== 'resolved' && !m.resolution?.umaResolutionStatus;
+}
+
+/** Calendar cutoffs and thresholds may overlap. Only a verified negative-risk
+ * slate can be presented as exclusive, and only within its own event. */
+export function exclusiveSlate(event: Match, markets: Market[]) {
+  return event.trading.negRisk === true && !event.trading.cumulativeMarkets &&
+    markets.length > 1 && markets.every(m => m.state.negRisk === true &&
+      !!m.groupItemTitle?.trim() && !!m.conditionId && !!(m.description || event.description) &&
+      !!assetId(m, 'yes') && !!assetId(m, 'no') && assetId(m, 'yes') !== assetId(m, 'no'));
+}
+
 export function groupMarkets(root: Match, children: Match[]) {
   const groups = new Map<string, Market[]>();
   const ids = new Set<string>();
@@ -153,9 +168,7 @@ export function groupMarkets(root: Match, children: Match[]) {
     for (const m of event.markets) {
       // Inactive negative-risk candidates can still accept orders. Keep them
       // in raw SDK data, and retain paused sports lines and closed results here.
-      const placeholder = !m.sports.sportsMarketType && m.state.negRisk
-        && m.state.active === false && !m.state.closed;
-      if (ids.has(m.id) || placeholder) continue;
+      if (ids.has(m.id) || placeholder(m)) continue;
       ids.add(m.id);
       const group = groupName(m, event, root);
       if (!groups.has(group)) groups.set(group, []);

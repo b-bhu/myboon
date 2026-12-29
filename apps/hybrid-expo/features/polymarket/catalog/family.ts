@@ -20,6 +20,17 @@ export async function matchDetails(
   const root = requested.parentEventId
     ? await sdk.fetchEvent({ id: requested.parentEventId })
     : requested;
+  const children = await listEventChildren(root, sdk);
+  // A newly listed child may be available by ID before the list catches up.
+  if (requested.parentEventId === root.id && !children.has(requested.id)) {
+    children.set(requested.id, requested);
+  }
+  const siblings = Array.from(children.values());
+  return { root, children: siblings, requestedEventId: requested.id, groups: groupMarkets(root, siblings) };
+}
+
+/** Reuse an already verified parent instead of refetching it for a question. */
+export async function listEventChildren(root: Match, sdk: Pick<typeof client, 'listEvents'>) {
   const parentEventId = Number(root.id);
   if (!Number.isSafeInteger(parentEventId) || parentEventId <= 0) throw new Error('Invalid event ID');
 
@@ -30,10 +41,5 @@ export async function matchDetails(
       if (event.parentEventId === root.id && event.id !== root.id) children.set(event.id, event);
     }
   }
-  // A newly listed child may be available by ID before the list catches up.
-  if (requested.parentEventId === root.id && !children.has(requested.id)) {
-    children.set(requested.id, requested);
-  }
-  const siblings = Array.from(children.values());
-  return { root, children: siblings, requestedEventId: requested.id, groups: groupMarkets(root, siblings) };
+  return children;
 }

@@ -1,5 +1,5 @@
 import { client } from './catalog/client';
-import { binaryDetail, type BinaryDetail } from './catalog/details';
+import { binaryDetail, groupedDetail, groupedQuestion, type BinaryDetail, type QuestionReader } from './catalog/details';
 import { assetId, kickoff, label, open } from './catalog/model';
 import { isFastRound } from './catalog/rounds';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
@@ -19,7 +19,7 @@ export type InspectedMarket = {
 export async function inspectMarket(
   target: PolymarketInspectionTarget,
   slug?: string,
-  sdk: Pick<typeof client, 'fetchEvent'> = client,
+  sdk: QuestionReader = client,
   now?: Date,
 ): Promise<InspectedMarket | null> {
   const event = await sdk.fetchEvent({ id: target.eventId });
@@ -50,7 +50,10 @@ export async function inspectMarket(
   const expired = [end, kickoff(root.schedule.endDate), kickoff(market.state.endDate)]
     .some(date => date <= at);
   if (event.version && event.version !== target.version) return null;
-  const binary = binaryDetail(market, event, target.side);
+  const grouped = groupedQuestion(event, market);
+  const binary = grouped ? await groupedDetail(event, market, sdk, target.side, root)
+    : binaryDetail(market, event, target.side);
+  if (grouped && !binary) return null;
   return {
     ...(binary && { binary }),
     eventTitle: event.title || root.title || event.slug || 'Polymarket',
