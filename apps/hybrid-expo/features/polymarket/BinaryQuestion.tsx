@@ -20,6 +20,7 @@ import { OrderComposerSheet } from './components/OrderComposerSheet';
 import { buildExecutableBuyQuote } from './orderbookQuote';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
+import { OwnedPicks } from './position/OwnedPicks';
 
 type Props = {
   detail: BinaryDetail;
@@ -238,6 +239,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
           );
         })}
       </View>}
+      {expandedRow && verified && <OwnedPicks targets={outcomes.flatMap(o => o.target ? [o.target] : [])} />}
       {expandedRow && <Pressable accessibilityRole="button" accessibilityLabel={rulesLabel}
         accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)} style={[styles.row, styles.link]}>
         <Text style={[styles.label, styles.flex]}>{rulesLabel}</Text>

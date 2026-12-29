@@ -1,5 +1,7 @@
 import type { Activity, Position } from '@polymarket/client';
-import { assetId, exclusiveSlate, kickoff, open, placeholder, type Market, type Match, type Side } from '../catalog/model';
+import { assetId, exclusiveSlate, open, placeholder, type Market, type Match, type Side } from '../catalog/model';
+import { confirmedFinish } from '../catalog/discoverHome';
+import { contractRules } from '../catalog/marketRules';
 import { isCurrentRound, isFastRound } from '../catalog/rounds';
 import { parseInspectionTarget } from '../polymarket.navigation';
 import type { PositionLink } from './positionLink';
@@ -13,7 +15,7 @@ export function decimal(value?: string | null) {
   return Number.isFinite(Number(value)) ? Number(value) : null;
 }
 
-export function positionMarket(event: Match, target: PositionLink) {
+export function positionMarket(event: Match, target: PositionLink, root = event, direct?: Market) {
   const matches = event.markets.filter(m => same(m.conditionId, target.conditionId));
   const line = matches[0];
   if (matches.length !== 1 || !line.version || (event.version && event.version !== line.version)
@@ -28,8 +30,13 @@ export function positionMarket(event: Match, target: PositionLink) {
     conditionId: line.conditionId, version: line.version, assetId: assetId(line, side), side,
     ...(isFastRound(event) ? { roundSlug: event.slug } : {}),
   });
-  const ends = [event.schedule.endDate, line.state.endDate].map(kickoff).filter(Number.isFinite);
-  return link ? { event, line, side, link, label: line.outcomes[side].label, cutoff: ends.length ? Math.min(...ends) : null } : null;
+  // For a live match Gamma can repeat kickoff in each endDate. Apply the
+  // same rules as the ticket before merging the stricter independent read.
+  const rules = contractRules(line, event, root);
+  const other = direct && contractRules(direct, event, root);
+  const cutoff = other?.cutoff == null ? rules.cutoff : Math.min(rules.cutoff ?? Infinity, other.cutoff);
+  return link ? { event, root, line, side, link, label: line.outcomes[side].label, cutoff,
+    sports: rules.sports || !!other?.sports } : null;
 }
 
 export type Selection = NonNullable<ReturnType<typeof positionMarket>>;
@@ -48,12 +55,15 @@ export function positionStatus(selected: Selection, row: Position, now: number) 
   if (row.status === 'REDEEMABLE' && row.redeemable) {
     return (decimal(row.currentValue) ?? 0) >= .01 ? 'Ready to collect' : 'Settled';
   }
-  const { event, line } = selected;
+  const { event, root, line } = selected;
   if (row.status !== 'OPEN' || row.redeemable || row.archived) return 'Unavailable';
-  if (event.state.ended || event.state.closed || line.state.closed || line.state.closedTime ||
+  if (event.state.ended || event.state.closed || root.state.ended || root.state.closed ||
+    (selected.sports && (confirmedFinish(event, now) || confirmedFinish(root, now))) ||
+    line.state.closed || line.state.closedTime ||
     line.resolution.umaResolutionStatus || line.resolution.resolutionStatus === 'resolved' ||
     (selected.cutoff != null && selected.cutoff <= now)) return 'Awaiting settlement';
-  if (event.state.active !== true || event.state.closed !== false || event.state.archived || !open(line)
+  if (event.state.active !== true || event.state.closed !== false || event.state.archived ||
+    root.state.active !== true || root.state.closed !== false || root.state.archived || !open(line)
     || (isFastRound(event) && !isCurrentRound(event, new Date(now)))) return 'Trading unavailable';
   return 'Open';
 }

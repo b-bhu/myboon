@@ -29,11 +29,14 @@ export function navigationFixture() {
   };
   const modules: Record<string, unknown> = {
     react: React,
+    './SellReviewSheet': { SellReviewSheet: 'SellReviewSheet' },
+    './position/OwnedPicks': { OwnedPicks: () => null },
     '@/components/ui/AmountInput': { AmountInput: 'AmountInput' },
     './usePolymarketUserStream': { usePolymarketUserStream() {} },
     './fundingReturn': { beginFunding: () => ({ cancel() {}, credited: () => true }) },
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
     './OrderManager': { OrderManager: 'OrderManager', OrderLink: 'OrderLink', MarketOrders: () => null },
+    '../OrderManager': { OrderManager: 'OrderManager', OrderLink: 'OrderLink' },
     './WatchSave': { WatchSaveScope: ({ children }: { children: React.ReactNode }) => children, SaveButton: () => null },
     './Watchlist': { Watchlist: () => null },
     './AccessDraftSheet': {
@@ -62,6 +65,7 @@ export function navigationFixture() {
       TextInput: 'TextInput',
       RefreshControl: 'RefreshControl', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
       Platform: { OS: 'android' },
+      KeyboardAvoidingView: 'KeyboardAvoidingView', Modal: 'Modal',
       StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1 },
       useWindowDimensions: () => ({ width: 320, height: 640, fontScale: 1.3 }),
       AccessibilityInfo: { setAccessibilityFocus: (label: string) => focused.push(label) },

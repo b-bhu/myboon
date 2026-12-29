@@ -137,6 +137,7 @@ function PositionDetail({ target }: PositionDetailScreenProps) {
   }, [loadData]);
 
   async function handleSell(shares: number, price: number, mode: 'limit' | 'market') {
+    if (isPolymarketPreviewEnabled()) return;
     if (!active.current || !position || !poly.polygonAddress || submitting) return;
 
     const tokenID = position.asset;

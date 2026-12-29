@@ -68,6 +68,14 @@ async function missing(wallet: string, grants: readonly ReturnType<typeof permis
   return grants.filter((_, i) => !approved[i]);
 }
 
+// Selling transfers outcome tokens. Neither a pUSD allowance nor an
+// approval for an exchange on another protocol can authorize that transfer.
+export async function missingSalePermissions(wallet: string, scope: PermissionScope, read = fetchWithTimeout) {
+  const grants = required[scope].filter(grant => grant.standard === 'erc1155');
+  if (!grants.length) throw Error('Missing outcome operator');
+  return missing(wallet, grants, read);
+}
+
 export function missingPermissions(wallet: string, scope: PermissionScope, read = fetchWithTimeout) {
   return missing(wallet, required[scope], read);
 }

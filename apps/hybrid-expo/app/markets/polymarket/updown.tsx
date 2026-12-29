@@ -3,6 +3,7 @@ import { useDetailBack } from '@/features/polymarket/useDetailBack';
 import { DetailSession } from '@/features/polymarket/DetailSession';
 import { FastRoundsScreen } from '@/features/polymarket/FastRoundsScreen';
 import { isPolymarketPreviewEnabled } from '@/features/polymarket/navigationSession';
+import { ownedPositionHref } from '@/features/polymarket/position/positionLink';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { PolymarketInspectionScreen } from '@/features/polymarket/PolymarketInspectionScreen';
 import { hasInspectionParams } from '@/features/polymarket/polymarket.navigation';
@@ -712,7 +713,13 @@ function PolymarketUpDownScreen() {
                   >
                     <Text style={styles.secondaryButtonText}>Add to pick</Text>
                   </Pressable>
-                  {!isPolymarketPreviewEnabled() && <Pressable
+                  {isPolymarketPreviewEnabled() ? <Pressable
+                    style={styles.primaryButton}
+                    accessibilityRole="button"
+                    onPress={() => router.push(ownedPositionHref(activePosition))}
+                  >
+                    <Text style={styles.primaryButtonText}>Manage shares</Text>
+                  </Pressable> : <Pressable
                     style={styles.primaryButton}
                     accessibilityRole="button"
                     onPress={() => setCashOutPosition(activePosition)}

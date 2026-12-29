@@ -301,7 +301,7 @@ export function PolymarketAppView({
     return () => { actionScope.current = null; };
   }, [account, canWithdraw]);
   const sellable = useMemo(() => preview
-    ? positions.filter(position => account.freeShares.get(position.asset) === position.size)
+    ? positions.filter(position => (account.freeShares.get(position.asset) ?? 0) > 0)
     : positions, [preview, account, positions]);
 
   const [review, selectOrder] = useState<{ client: typeof poly.client; key: string; id: string }>();
@@ -319,6 +319,9 @@ export function PolymarketAppView({
     loadPortfolio,
     actionsDisabled: !legacyActions || locked,
     positions: sellable,
+    reviewSale: legacyActions ? undefined : position => {
+      if (actionScope.current === account && !locked) router.push(ownedPositionHref(position));
+    },
     redeemablePositions,
     sellQuotes,
     setOpenOrders,
@@ -357,7 +360,10 @@ export function PolymarketAppView({
     onCollect: legacyActions ? cashOut.collect : async () => {},
     onCashOut: legacyActions ? cashOut.handleCashOut : () => {},
     onOpenMarket: handleOpenMarket,
-    onOpenPosition: preview ? position => router.push(ownedPositionHref(position)) : undefined,
+    onOpenPosition: preview ? position => {
+      if (sellable.includes(position) && !locked) cashOut.handleCashOut(position);
+      else if (!suspended && actionScope.current === account) router.push(ownedPositionHref(position));
+    } : undefined,
     lockedShares: preview ? account.lockedShares : undefined,
   });
 
@@ -480,6 +486,7 @@ export function PolymarketAppView({
             cash={cashBalance} ready={portfolio.summary.totalsPartial ? null : readyToCollect} showingLabel={showingLabel}
             positions={positions} redeemablePositions={redeemablePositions}
             sellQuotes={sellQuotes} onCashOut={cashOut.handleCashOut}
+            onOpenPosition={legacyActions || locked ? undefined : cashOut.handleCashOut}
             redeemingId={cashOut.redeemingId} redeemError={cashOut.redeemError}
             onCollect={cashOut.collect} polyClient={poly.client}
             move={handleOpenMoveWithdraw} cashButtonRef={cashButtonRef} retry={onRefresh}
