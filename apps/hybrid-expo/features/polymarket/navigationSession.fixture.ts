@@ -31,6 +31,7 @@ export function navigationFixture() {
     react: React,
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
     './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
+    './FixedRoundDetail': { FixedRoundDetail: 'FixedRoundDetail' },
     '@/features/polymarket/AccessDraftSheet': { useAccessDraft: () => null },
     'react-native': {
       FlatList: ({ data, renderItem, ListHeaderComponent, ListFooterComponent }: {

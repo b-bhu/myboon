@@ -1,6 +1,6 @@
 import { client } from './catalog/client';
 import { binaryDetail, groupedDetail, groupedQuestion, type BinaryDetail, type QuestionReader } from './catalog/details';
-import { assetId, kickoff, label, open } from './catalog/model';
+import { assetId, kickoff, label, open, type Match } from './catalog/model';
 import { isFastRound } from './catalog/rounds';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
 
@@ -12,6 +12,7 @@ export type InspectedMarket = {
   outcome: string;
   status: 'Open' | 'Closed' | 'Ended' | 'Upcoming' | 'Trading unavailable';
   round?: { start: number; end: number };
+  fixedEvent?: Match;
   binary?: BinaryDetail;
   fixture?: boolean;
 };
@@ -65,7 +66,7 @@ export async function inspectMarket(
     outcome,
     status: closed ? 'Closed' : expired ? 'Ended' : fast && at < start ? 'Upcoming'
       : active && open(market) ? 'Open' : 'Trading unavailable',
-    ...(fast ? { round: { start, end } } : {}),
+    ...(fast ? { round: { start, end }, fixedEvent: event } : {}),
   };
 }
 
@@ -107,6 +108,6 @@ export async function inspectRound(
     outcome: [market.outcomes[up].label, market.outcomes[down].label].join(' / '),
     status: closed ? 'Closed' : now.getTime() >= end ? 'Ended' : now.getTime() < start ? 'Upcoming'
       : event.state.active && event.state.closed === false && open(market) ? 'Open' : 'Trading unavailable',
-    round: { start, end },
+    round: { start, end }, fixedEvent: event,
   };
 }

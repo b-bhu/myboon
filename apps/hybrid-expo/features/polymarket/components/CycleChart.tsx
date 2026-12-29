@@ -26,8 +26,8 @@ export interface CycleChartProps {
   previous: CyclePoint[];
   /** Current round price points (oldest → newest). */
   current: CyclePoint[];
-  /** Round open price — the Up/Down boundary. */
-  targetPrice: number;
+  /** Omit the marker if the feed and resolution source are not comparable. */
+  targetPrice: number | null;
   /** Round start epoch ms. */
   roundStart: number;
   /** Round deadline epoch ms. */
@@ -65,7 +65,8 @@ export function CycleChart({
 }: CycleChartProps) {
   const all = useMemo(() => [...previous, ...current], [previous, current]);
   const range = useMemo(() => {
-    const prices = all.map((pt) => pt.p).concat(targetPrice);
+    const prices = all.map((pt) => pt.p);
+    if (targetPrice != null) prices.push(targetPrice);
     let lo = Infinity;
     let hi = -Infinity;
     for (const p of prices) {
@@ -77,7 +78,7 @@ export function CycleChart({
 
   // X axis spans [roundStart - previousWindow, roundEnd]. Previous tail occupies
   // the left margin before the boundary; the current round fills the rest.
-  const prevSpanMs = 30 * 60 * 1000; // show up to 30 min of the previous round
+  const prevSpanMs = previous.length ? 30 * 60 * 1000 : 0;
   const x0 = roundStart - prevSpanMs;
   const x1 = roundEnd;
   const spanX = Math.max(x1 - x0, 1);
@@ -86,7 +87,7 @@ export function CycleChart({
   const plotW = width - PAD_L - PAD_R;
   const plotH = height - PAD_T - PAD_B;
   const boundaryX = PAD_L + ((roundStart - x0) / spanX) * plotW;
-  const targetY = PAD_T + (1 - (targetPrice - range.lo) / spanY) * plotH;
+  const targetY = targetPrice == null ? PAD_T : PAD_T + (1 - (targetPrice - range.lo) / spanY) * plotH;
 
   const toXY = (pt: CyclePoint): [number, number] => [
     PAD_L + ((pt.t - x0) / spanX) * plotW,
@@ -109,7 +110,7 @@ export function CycleChart({
   const [lastX, lastY] = last ? toXY(last) : [PAD_L, targetY];
   const dirColor =
     direction === 'up' ? tokens.colors.viridian : direction === 'down' ? tokens.colors.vermillion : tokens.colors.primary;
-  const targetLabel = `Target ${formatPrice(targetPrice)}`;
+  const targetLabel = targetPrice == null ? '' : `Target ${formatPrice(targetPrice)}`;
   const targetLabelWidth = Math.min(154, Math.max(104, targetLabel.length * 6.1));
   const targetLabelX = width - PAD_R - targetLabelWidth;
   const targetLabelY = Math.min(height - PAD_B - 25, Math.max(PAD_T + 3, targetY - 12));
@@ -132,9 +133,9 @@ export function CycleChart({
           />
         ))}
 
-        <SvgText x={PAD_L + 10} y={17} fill={semantic.text.faint} fontFamily="monospace" fontSize={9} fontWeight="700">
+        {prevSpanMs > 0 && <SvgText x={PAD_L + 10} y={17} fill={semantic.text.faint} fontFamily="monospace" fontSize={9} fontWeight="700">
           PREVIOUS
-        </SvgText>
+        </SvgText>}
         <SvgText x={boundaryX + 8} y={13} fill={semantic.text.faint} fontFamily="monospace" fontSize={8} fontWeight="700">
           CURRENT
         </SvgText>
@@ -142,9 +143,10 @@ export function CycleChart({
           ROUND
         </SvgText>
         <SvgText x={width - PAD_R - 48} y={17} fill={semantic.text.faint} fontFamily="monospace" fontSize={9} fontWeight="700">
-          SETTLES
+          ENDS
         </SvgText>
 
+        {targetPrice != null && <>
         <Line
           x1={PAD_L}
           y1={targetY}
@@ -176,6 +178,7 @@ export function CycleChart({
         >
           {targetLabel}
         </SvgText>
+        </>}
 
         <Line
           x1={boundaryX}

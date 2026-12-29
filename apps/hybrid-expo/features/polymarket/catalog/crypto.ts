@@ -129,9 +129,9 @@ function mapRound(event: Match, asset: Asset, duration: Duration): ActiveRound |
 
 // The SDK's asset price history is for prediction shares. Keep the existing
 // indicative Binance spot chart separate from Polymarket's resolution data.
-async function binance(path: string, params: Record<string, string>) {
+export async function binance(path: string, params: Record<string, string>, signal?: AbortSignal) {
   const response = await fetchWithTimeout('https://api.binance.com/api/v3/' + path + '?' + new URLSearchParams(params),
-    { timeoutMs: 5000 });
+    { timeoutMs: 5000, signal });
   if (!response.ok) throw new Error('Spot price unavailable');
   const data: unknown = await response.json();
   if (!Array.isArray(data)) throw new Error('Invalid spot price response');
