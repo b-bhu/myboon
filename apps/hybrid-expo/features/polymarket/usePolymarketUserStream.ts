@@ -101,6 +101,28 @@ function eventNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function terminalOrder(payload: Record<string, unknown>, current?: OpenOrder) {
+  const status = typeof payload.status === 'string' ? payload.status.toUpperCase() : '';
+  if (payload.orderEventType === 'CANCELLATION' || /^(?:CANCEL(?:L)?ED(?:_|$)|INVALID$|EXPIRED$)/.test(status)) return true;
+  // A GTD can match partially and rest. Require a complete cumulative size.
+  const size = Number(current?.original_size ?? payload.originalSize);
+  if (size > 0 && size === Number(payload.sizeMatched)) return true;
+  return status === 'MATCHED' && (current?.order_type ?? payload.orderType) !== 'GTD' && !!current;
+}
+
+/** Remember terminal evidence before dropping rows from the two detail lists. */
+export function terminalOrderIds(rawEvent: unknown, known: OpenOrder[]) {
+  if (!rawEvent || typeof rawEvent !== 'object') return [];
+  const { type, payload } = rawEvent as UserStreamEvent;
+  if (type === 'order' && payload && typeof payload.id === 'string') {
+    const current = known.find(row => row.id === payload.id);
+    return terminalOrder(payload, current) ? [payload.id] : [];
+  }
+  if (type !== 'trade' || !known.length) return [];
+  const remaining = new Set(applyPolymarketUserEvent(known, rawEvent).map(row => row.id));
+  return known.filter(row => !remaining.has(row.id)).map(row => row.id);
+}
+
 /** Apply user-stream order/trade events immediately; REST remains the resync authority. */
 export function applyPolymarketUserEvent(openOrders: OpenOrder[], rawEvent: unknown): OpenOrder[] {
   if (!rawEvent || typeof rawEvent !== 'object') return openOrders;
@@ -112,29 +134,32 @@ export function applyPolymarketUserEvent(openOrders: OpenOrder[], rawEvent: unkn
     const id = typeof payload.id === 'string' ? payload.id : null;
     if (!id) return openOrders;
     const status = typeof payload.status === 'string' ? payload.status : 'live';
-    if (payload.orderEventType === 'CANCELLATION' || status === 'INVALID' || status === 'MATCHED'
-      || status === 'CANCELED' || status.startsWith('CANCELED_')) {
+    const current = openOrders.find((order) => order.id === id);
+    if (terminalOrder(payload, current)) {
       return openOrders.filter((order) => order.id !== id);
     }
-    const current = openOrders.find((order) => order.id === id);
+    if (!current && status === 'MATCHED' && payload.orderType !== 'GTD') return openOrders;
     // Delayed updates must not recreate a completed order. Placement events
     // and the authoritative REST refresh introduce new open rows.
     if (!current && payload.orderEventType === 'UPDATE') return openOrders;
+    const deadline = typeof payload.expiresAt === 'string' ? Date.parse(payload.expiresAt) : NaN;
     const next: OpenOrder = {
       id,
       status,
       market: typeof payload.conditionId === 'string' ? payload.conditionId : current?.market ?? '',
       asset_id: typeof payload.assetId === 'string' ? payload.assetId : current?.asset_id ?? '',
-      side: typeof payload.side === 'string' ? payload.side : '',
-      original_size: String(payload.originalSize ?? '0'),
+      side: typeof payload.side === 'string' ? payload.side : current?.side ?? '',
+      original_size: String(payload.originalSize ?? current?.original_size ?? '0'),
       size_matched: current && eventNumber(current.size_matched) > eventNumber(payload.sizeMatched)
         ? current.size_matched : String(payload.sizeMatched ?? '0'),
-      price: String(payload.price ?? '0'),
-      outcome: typeof payload.outcome === 'string' ? payload.outcome : '',
+      price: String(payload.price ?? current?.price ?? '0'),
+      outcome: typeof payload.outcome === 'string' ? payload.outcome : current?.outcome ?? '',
       created_at: typeof payload.createdAt === 'string'
         ? Date.parse(payload.createdAt)
         : eventNumber(payload.timestamp),
-      order_type: typeof payload.orderType === 'string' ? payload.orderType : 'GTC',
+      order_type: typeof payload.orderType === 'string' ? payload.orderType : current?.order_type ?? 'GTC',
+      ...(Number.isFinite(deadline) ? { expiration: Math.floor(deadline / 1000) }
+        : current?.expiration ? { expiration: current.expiration } : {}),
       streamFills: current?.streamFills,
     };
     const remaining = eventNumber(next.original_size) - eventNumber(next.size_matched);

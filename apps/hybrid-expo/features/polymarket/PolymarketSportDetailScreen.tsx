@@ -20,7 +20,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppTopBar, AppTopBarCashPill, AppTopBarIconButton, AppTopBarTitle } from '@/components/AppTopBar';
-import { cancelOrder, fetchClobBalance, fetchMarketPositions, fetchOpenOrders, fetchOrderbook, fetchPortfolio, fetchSportMarketDetail, placeBet } from '@/features/polymarket/polymarket.api';
+import { cancelOrder, fetchClobBalance, fetchMarketPositions, fetchOpenOrder, fetchOpenOrders, fetchOrderbook, fetchPortfolio, fetchSportMarketDetail, placeBet } from '@/features/polymarket/polymarket.api';
 import type { ActivityItem, ClosedPortfolioPosition, OpenOrder, PortfolioPosition } from '@/features/polymarket/polymarket.api';
 import { outcomeIndex } from './catalog/selection';
 import type { FeedTeam, SportMarketDetail, SportOutcomeDetail } from '@/features/polymarket/polymarket.types';
@@ -47,10 +47,12 @@ import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { buildExecutableBuyQuote, getBestAsk } from '@/features/polymarket/orderbookQuote';
 import { getMinimumOrderGuardrail, limitBuyShares } from '@/features/polymarket/minimumOrderSize';
 import { usePositionSellQuotes } from '@/features/polymarket/positionSellQuotes';
-import { makePendingOpenOrder, mergeOpenOrders, prunePendingOpenOrders } from '@/features/polymarket/pendingOpenOrders';
+import { createOrderPoll, makePendingOpenOrder, mergeOpenOrders, pendingLimit, prunePendingOpenOrders } from '@/features/polymarket/pendingOpenOrders';
+import { legacyDeadline, validGtd } from '@/features/polymarket/datedOrder';
 import {
   applyPolymarketUserEvent,
   isPolymarketTradeEvent,
+  terminalOrderIds,
   usePolymarketUserStream,
 } from '@/features/polymarket/usePolymarketUserStream';
 import { getPolymarketOrderGuardrail, type PolymarketDataFreshness } from '@/features/polymarket/polymarketActivityState';
@@ -173,6 +175,9 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
   const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
   const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
   const [pendingOpenOrders, setPendingOpenOrders] = useState<OpenOrder[]>([]);
+  const [orderPoll] = useState(createOrderPoll);
+  const pendingRef = useRef(pendingOpenOrders);
+  pendingRef.current = pendingOpenOrders;
   const [picksLoading, setPicksLoading] = useState(false);
   const [picksFreshness, setPicksFreshness] = useState<PolymarketDataFreshness>({
     lastUpdatedAt: null,
@@ -293,7 +298,9 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
 
   async function loadPicks() {
     const requestKey = walletScopedKeyRef.current;
-    if (!poly.client) {
+    const read = orderPoll.begin();
+    const client = poly.client;
+    if (!client) {
       setMarketPositions([]);
       setAllPositions([]);
       setRedeemablePositions([]);
@@ -308,9 +315,9 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
     setPicksFreshness((prev) => ({ ...prev, loading: true, error: null }));
     try {
       const [marketResult, portfolioResult, ordersResult] = await Promise.allSettled([
-        fetchMarketPositions(poly.client, slug),
-        fetchPortfolio(poly.client),
-        fetchOpenOrders(poly.client),
+        fetchMarketPositions(client, slug),
+        fetchPortfolio(client),
+        fetchOpenOrders(client),
       ]);
       if (walletScopedKeyRef.current !== requestKey) return;
       const now = Date.now();
@@ -325,14 +332,16 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
         setClosedPositions(portfolio.closedPositions ?? []);
         setActivityItems(portfolio.activity ?? []);
       }
-      if (orders) setOpenOrders(orders);
-      setPendingOpenOrders((pending) =>
-        prunePendingOpenOrders(pending, orders ?? [], [
+      const poll = orders && await read(pendingRef.current, orders, id => fetchOpenOrder(client, id));
+      if (walletScopedKeyRef.current !== requestKey) return;
+      if (poll?.current()) {
+        setOpenOrders(poll.snapshot);
+        setPendingOpenOrders(pending => prunePendingOpenOrders(poll.pending(pending), orders ?? [], [
           ...(market ?? marketPositions),
           ...(portfolio?.positions ?? allPositions),
           ...(portfolio?.redeemablePositions ?? redeemablePositions),
-        ], portfolio?.recentTrades ?? [])
-      );
+        ], portfolio?.recentTrades ?? []));
+      }
       const failed = marketResult.status === 'rejected' || portfolioResult.status === 'rejected' || ordersResult.status === 'rejected';
       setPicksFreshness({
         lastUpdatedAt: now,
@@ -350,7 +359,10 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
   const realtimeStatus = usePolymarketUserStream(
     poly.client,
     (event) => {
-      setOpenOrders((orders) => applyPolymarketUserEvent(orders, event));
+      orderPoll.invalidate(terminalOrderIds(event, [...pendingRef.current, ...openOrders]));
+      setOpenOrders(orders => applyPolymarketUserEvent(orders, event).filter(orderPoll.visible));
+      setPendingOpenOrders(rows => rows.filter(orderPoll.visible).flatMap(row => row.order_type !== 'GTD' ? [row] :
+        applyPolymarketUserEvent([row], event).filter(next => next.id === row.id)));
       if (isPolymarketTradeEvent(event)) void loadPicks();
     },
     loadPicks,
@@ -367,10 +379,11 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
     setCancellingOrderId(orderId);
     try {
       const result = await cancelOrder(poly.client, orderId);
+      if (walletScopedKeyRef.current !== walletScopedKey) return;
       if (result.ok) {
-        setOpenOrders((prev) => prev.map((order) =>
-          order.id === orderId ? { ...order, status: 'cancel_requested' } : order
-        ));
+        orderPoll.cancelled(orderId);
+        setOpenOrders(prev => prev.filter(order => order.id !== orderId));
+        setPendingOpenOrders(prev => prev.filter(order => order.id !== orderId));
         void loadPicks();
       } else {
         Alert.alert('Cancel failed', result.error ?? 'Try again in a moment.');
@@ -435,6 +448,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
       setComposerParams(null);
     }
     walletScopedKeyRef.current = walletScopedKey;
+    orderPoll.reset();
     reconcileTimeouts.current.forEach(clearTimeout);
     reconcileTimeouts.current = [];
     setMarketPositions([]);
@@ -447,7 +461,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
     setCashBalance(null);
     setCashOutPosition(null);
     setPicksFreshness({ lastUpdatedAt: null, loading: false, stale: false, error: null });
-  }, [walletScopedKey]);
+  }, [walletScopedKey, orderPoll]);
 
   useEffect(() => {
     void loadPicks();
@@ -589,12 +603,9 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
       if (activeSelection.current !== tokenID || walletScopedKey !== walletScopedKeyRef.current) return;
       if (!freshBook) throw new Error('Could not verify the order book. Refresh the market and try again.');
       const quote = buildExecutableBuyQuote(freshBook, amount);
-      // Limit mode: rest a GTC order at the user's chosen price instead of
-      // executing at the book average. Size = spend / chosen price. Client-side
-      // GTD (auto-cancel at kickoff) is a flagged follow-up in the PRD.
       const resolvedComposerParams = paramsOverride ?? composerParams;
       const effectiveLimitCents =
-        resolvedComposerParams?.mode === 'limit' && resolvedComposerParams.limitPriceCents > 0
+        resolvedComposerParams?.mode === 'limit'
           ? resolvedComposerParams.limitPriceCents
           : null;
       if (effectiveLimitCents === null && (!quote.executable || quote.limitPrice === null || quote.shares <= 0)) {
@@ -619,9 +630,9 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
       if (effectiveLimitCents !== null) {
         const limitPrice = effectiveLimitCents / 100;
         const limitShares = effectiveShares;
-        const expirationMs = Date.parse(detail.gameStartTime ?? detail.endDate ?? '');
-        if (!Number.isFinite(expirationMs) || expirationMs <= Date.now() + 60_000) {
-          throw new Error('Limit orders are unavailable after kickoff. Use a market order instead.');
+        const expiration = legacyDeadline(detail.gameStartTime, detail.endDate);
+        if (!validGtd(expiration, Date.now())) {
+          throw new Error('Limit orders need a verified expiry at least 3 minutes ahead.');
         }
         const resultLimit = await placeBet(poly.client, {
           tokenID,
@@ -629,25 +640,29 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
           size: limitShares,
           side: 'BUY',
           orderType: 'GTD',
-          expiration: Math.floor(expirationMs / 1_000),
+          expiration,
         });
+        if (walletScopedKeyRef.current !== walletScopedKey) return;
         if (!resultLimit.success) throw new Error(resultLimit.error || 'Order failed');
-        const pendingLimit = makePendingOpenOrder({
-          id: resultLimit.orderID ?? resultLimit.operationId,
+        orderPoll.placed(resultLimit);
+        const pending = pendingLimit(resultLimit, {
+          expiration,
           slug,
           tokenID,
           price: limitPrice,
           size: limitShares,
           outcome: sportOutcomeLabel(outcome),
         });
-        setPendingOpenOrders((prev) => [pendingLimit, ...prev.filter((o) => o.id !== pendingLimit.id)]);
+        if (pending && orderPoll.visible(pending)) setPendingOpenOrders(prev => [pending, ...prev.filter(o => o.id !== pending.id)]);
         setCashBalance((prev) => (prev === null ? prev : Math.max(prev - amount, 0)));
         collapseNumpad();
         setActiveView('picks');
         setPickScope('market');
         await Promise.allSettled([
           loadPicks(),
-          fetchClobBalance(poly.client).then((b) => setCashBalance(b?.balance ?? null)),
+          fetchClobBalance(poly.client).then(b => {
+            if (walletScopedKeyRef.current === walletScopedKey) setCashBalance(b?.balance ?? null);
+          }),
         ]);
         scheduleFollowUpReconcile();
         return;
@@ -668,6 +683,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
 
       setSubmitStatus('syncing');
       const pendingOrder = makePendingOpenOrder({
+        orderType: 'FOK',
         id: result.orderID ?? result.operationId,
         slug,
         tokenID,
@@ -1008,7 +1024,8 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
           submitting={submitting}
           submittingLabel={submitLabel}
           disabled={marketClosed}
-          limitOrderNote="Cancels automatically at kickoff."
+          legacyExpiration={legacyDeadline(detail.gameStartTime, detail.endDate)}
+          limitOrderNote="Any unfilled shares can stay open. Check Open orders for updates."
           onClose={collapseNumpad}
           onConfirm={confirmComposer}
         />

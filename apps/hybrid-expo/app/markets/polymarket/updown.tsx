@@ -33,16 +33,19 @@ import { OrderComposerSheet, type ComposerMode } from '@/features/polymarket/com
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { buildExecutableBuyQuote, getBestAsk } from '@/features/polymarket/orderbookQuote';
 import { getMinimumOrderGuardrail, limitBuyShares } from '@/features/polymarket/minimumOrderSize';
-import { makePendingOpenOrder } from '@/features/polymarket/pendingOpenOrders';
+import { datedUpdate, isOutstanding, pendingLimit, verifiesDatedOrder } from '@/features/polymarket/pendingOpenOrders';
+import { legacyDeadline, validGtd } from '@/features/polymarket/datedOrder';
 import { usePositionSellQuotes } from '@/features/polymarket/positionSellQuotes';
 import {
   fetchClobBalance,
   fetchMarketPositions,
+  fetchOpenOrder,
   fetchOrderbook,
   fetchUpDownHistory,
   fetchUpDownRounds,
   placeBet,
   type PortfolioPosition,
+  type OpenOrder,
   type UpDownHistory,
   type UpDownRound,
 } from '@/features/polymarket/polymarket.api';
@@ -234,6 +237,7 @@ function PolymarketUpDownScreen() {
   const [rounds, setRounds] = useState<Awaited<ReturnType<typeof fetchUpDownRounds>> | null>(null);
   const [chart, setHistory] = useState<UpDownHistory | null>(null);
   const [positions, setPositions] = useState<PortfolioPosition[]>([]);
+  const [dated, setDated] = useState<{ owner: string; round: string; order: OpenOrder }>();
   const [cashBalance, setCashBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -265,6 +269,7 @@ function PolymarketUpDownScreen() {
       setCashOutPosition(null);
       setCashBalance(null);
       setPositions([]);
+      setDated(undefined);
     }
     owner.current = wallet;
   }, [wallet]);
@@ -289,6 +294,18 @@ function PolymarketUpDownScreen() {
     phase === 'open' ? (selectedSide === 'down' ? downTokenId : upTokenId) : null,
   );
   const activeRound = useRef<string | null>(null);
+  const pending = dated?.owner === wallet && dated.round === roundKey ? dated.order : undefined;
+  const pendingId = pending?.id;
+  useFocusedAppStateInterval(async current => {
+    if (!pendingId || !poly.client) return;
+    const row = await fetchOpenOrder(poly.client, pendingId).catch(() => null);
+    if (!current() || owner.current !== wallet || !row || row.id !== pendingId) return;
+    setDated(old => {
+      if (!old || !verifiesDatedOrder(old.order, row)) return old;
+      if (!isOutstanding(row)) return undefined;
+      return { ...old, order: datedUpdate(row, old.order) };
+    });
+  }, 5000, { enabled: !!pendingId && !!poly.client, resetKey: pendingId });
   const displayedRound = useRef(roundKey);
   displayedRound.current = roundKey;
   activeRound.current = phase === 'open' ? roundKey : null;
@@ -532,9 +549,9 @@ function PolymarketUpDownScreen() {
         return;
       }
 
-      const expiration = Math.floor(Date.parse(round.endDate ?? '') / 1_000);
-      if (isLimit && (!Number.isFinite(expiration) || expiration <= Math.floor(Date.now() / 1_000))) {
-        throw new Error('This round is no longer accepting limit orders.');
+      const expiration = legacyDeadline(round.endDate);
+      if (isLimit && !validGtd(expiration, Date.now())) {
+        throw new Error('This round needs at least 3 minutes left for a limit order.');
       }
 
       const result = await placeBet(poly.client, {
@@ -548,14 +565,14 @@ function PolymarketUpDownScreen() {
       });
       if (!result.success) throw new Error(result.error || 'Order failed');
 
-      makePendingOpenOrder({
-        id: result.orderID ?? result.operationId,
-        slug: round.slug,
-        tokenID: tokenId,
-        price,
-        size,
-        outcome: selectedSide === 'up' ? 'Higher' : 'Lower',
-      });
+      if (owner.current !== wallet || activeRound.current !== roundKey) return;
+      if (wallet && isLimit && expiration) {
+        const order = pendingLimit(result, {
+          slug: round.slug, tokenID: tokenId, price, size, expiration,
+          outcome: selectedSide === 'up' ? 'Higher' : 'Lower',
+        });
+        if (order) setDated({ owner: wallet, round: roundKey, order });
+      }
       setComposerOpen(false);
       await loadWalletData();
     } catch (error) {
@@ -709,6 +726,10 @@ function PolymarketUpDownScreen() {
               </View>
             ) : (
               <>
+                {pending && <Text style={styles.positionQuestion}>
+                  {pending.outcome} limit   {Number((Number(pending.original_size) - Number(pending.size_matched)).toFixed(6))}
+                  {' '}shares pending verification. Check Open orders.
+                </Text>}
                 <View style={styles.heroSection}>
                   <View style={styles.questionCopy}>
                     <Text style={styles.marketEyebrow}>{assetName(asset)} fast market</Text>
@@ -917,7 +938,8 @@ function PolymarketUpDownScreen() {
         minimumOrderSize={selectedBook?.minOrderSize ?? null}
         availableCash={cashBalance}
         quickAmounts={quickAmounts}
-        limitOrderNote="Rests until it matches. Any unmatched amount cancels at this round's deadline."
+        legacyExpiration={legacyDeadline(round?.endDate)}
+        limitOrderNote="Any unfilled shares can stay open. Check Open orders for updates."
         submitting={submitting}
         disabled={!poly.isReady || phase !== 'open'}
         onClose={() => setComposerOpen(false)}

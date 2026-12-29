@@ -8,7 +8,7 @@ import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
 import { OrderComposerSheet } from './components/OrderComposerSheet';
-import { clampLimitPrice } from './components/orderComposerMath';
+import { initialLimitInput } from './components/orderComposerMath';
 import { accessCopy, accessState, resumeDraft, type AccessDraft, type DraftAccount } from './accessReturn';
 import { readDraft, type RequestedSelection } from './accessReads';
 import { TicketRules } from './MarketRules';
@@ -85,8 +85,9 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   const suspended = !!binding.current.wallet && !wallet && user === binding.current.user
     && !!signer && signer === binding.current.signer;
   const restoring = suspended || poly.isLoading || poly.signerStatus === 'preparing' || user === undefined;
-  const [input, setInput] = useState<Pick<AccessDraft, 'amount' | 'mode' | 'limitPriceCents'>>({
-    amount: '0', mode: 'market', limitPriceCents: clampLimitPrice((request.price ?? .5) * 100),
+  const [input, setInput] = useState<Pick<AccessDraft, 'amount' | 'mode' | 'limitPriceCents'> & { limitInput: string }>({
+    amount: '0', mode: request.price == null ? 'limit' : 'market',
+    limitPriceCents: Number(initialLimitInput(request.price)), limitInput: initialLimitInput(request.price),
   });
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -234,7 +235,8 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   useEffect(() => {
     if (unavailable && target.roundSlug) close();
   }, [unavailable, target.roundSlug, close]);
-  const missingFees = state === 'review' && result?.fees === null;
+  const missingFees = state === 'review' && (result?.fees === null ||
+    (input.mode === 'limit' && result?.fees != null && result.fees.maker == null));
   const display = unavailable ? 'unavailable' : missingFees ? 'failed' :
     state === 'review' && depthLevels(verifiedBook).issue ? 'stale' : state;
   const [label, message] = accessCopy[display];
@@ -283,6 +285,7 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   const buy: BuyContext | null = result && checked && draft ? {
     target: result.target, event: result.title, question: rules?.question ?? request.question,
     termsKey: JSON.stringify(rules ?? request.question), reference: rules?.target ?? null,
+    schedule: rules && { sports: rules.sports, start: rules.start, windowEnd: rules.windowEnd },
     accountKey: user && signer && wallet ? JSON.stringify([user, signer, wallet]) : null,
     eligible: display === 'review' && !pending && !busy && visible && !restoring && !sheet.visible,
     cash: result.access.availableCash, cutoff, checked: checked.at, fees: result.fees, exposure: result.exposure,

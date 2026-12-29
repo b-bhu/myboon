@@ -1,17 +1,26 @@
 import { numberOf, UNIT, units } from '../orderUnits';
 import { marketBuy, type BuyContext } from '../marketBuy';
+import { limitBuy } from '../limitBuy';
 import type { DepthSelection } from '../catalog/selectedDepth';
+export { limitExpiration } from '../limitBuy';
+export { expiryText, gtdTimes, validGtd } from '../datedOrder';
 export { maxCash } from '../marketBuy';
 
 // The preview composer owns one review at a time. The legacy order path
 // cannot take this as executable input, and changing mode discards it.
 export function reviewComposerBuy(buy: BuyContext | null, selection: DepthSelection | undefined,
-  amount: string, mode: 'market' | 'limit', now: number) {
-  if (mode !== 'market' || !buy || !selection || !amount || amount === '0') return null;
+  amount: string, mode: 'market' | 'limit', now: number, limitInput?: string) {
+  if (!buy || !selection || !amount || amount === '0') return null;
   if (!/^\d*\.?\d{0,2}$/.test(amount) || !Number(amount)) {
     return { ok: false as const, message: 'Enter a positive amount with at most two decimals.' };
   }
-  return marketBuy(buy, selection, Number(amount), now);
+  return mode === 'limit' ? (limitInput == null ? null : limitBuy(buy, selection, Number(amount), limitInput, now))
+    : marketBuy(buy, selection, Number(amount), now);
+}
+
+export function initialLimitInput(ask: number | null) {
+  const scaled = units(ask);
+  return scaled && scaled < UNIT && scaled % 100n === 0n ? String(Number(scaled) / 10_000) : '';
 }
 
 /**

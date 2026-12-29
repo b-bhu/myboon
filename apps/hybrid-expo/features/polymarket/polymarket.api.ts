@@ -4,6 +4,7 @@ import type { Activity, Position, SecureClient, TransactionHandle } from '@polym
 import { resolveApiBaseUrl, fetchWithTimeout } from '@/lib/api';
 import { normalizePolymarketError } from './polymarket.errors';
 import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
+import { validGtd } from './datedOrder';
 import { withdrawalImpactError } from './withdraw-impact';
 import {
   mapSdkPosition,
@@ -135,6 +136,8 @@ export interface PlaceBetParams {
 }
 
 export interface PlaceBetResult extends PolymarketOperationMeta {
+  /** Exact dated row, when already available. Original size is not a fill. */
+  datedOrder?: OpenOrder;
   orderID?: string;
   success: boolean;
   error?: string;
@@ -148,6 +151,10 @@ export interface PlaceBetResult extends PolymarketOperationMeta {
 
 export async function placeBet(client: SecureClient, params: PlaceBetParams): Promise<PlaceBetResult> {
   try {
+    if (params.orderType === 'GTD' && !validGtd(params.expiration, Date.now())) {
+      return { success: false, status: 'not_filled', code: 'INVALID_EXPIRATION',
+        error: 'Dated orders require a verified expiry at least 3 minutes ahead.' };
+    }
     const isMarket = params.orderType === 'FOK' || params.orderType === 'FAK';
     let estimatedPrice: number | undefined;
     if (isMarket) {
@@ -202,7 +209,7 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
           size: params.size ?? 0,
           price: params.price,
           builderCode: POLYMARKET_BUILDER_CODE,
-          ...(params.orderType === 'GTD' && params.expiration ? { expiration: params.expiration } : {}),
+          ...(params.orderType === 'GTD' ? { expiration: params.expiration } : {}),
         });
 
     if (!response.ok) {
@@ -231,16 +238,22 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
     let actualShares = params.side === 'BUY' ? takingAmount : makingAmount;
     let actualAmount = params.side === 'BUY' ? makingAmount : takingAmount;
     let executionPrice = actualShares > 0 ? actualAmount / actualShares : undefined;
+    let datedOrder: OpenOrder | undefined;
 
-    // Resting/delayed orders have zero immediate fill amounts. Read back the
-    // authoritative SDK order rather than presenting the local preview as the
-    // accepted order size/price.
-    if (response.status !== 'matched') {
+    // For a GTD the SDK's placement status "matched" includes partial fills.
+    // Keep the immediate amounts separate from the authoritative total size.
+    if (params.orderType === 'GTD' || response.status !== 'matched') {
       try {
         const order = await client.fetchOrder({ orderId: response.orderId });
-        actualShares = toNumber(order.originalSize) ?? 0;
-        executionPrice = toNumber(order.price) ?? undefined;
-        actualAmount = actualShares * (executionPrice ?? 0);
+        if (params.orderType === 'GTD') {
+          if (order.id === response.orderId && order.assetId === params.tokenID && order.side === params.side) {
+            datedOrder = mapOpenOrder(order);
+          }
+        } else {
+          actualShares = toNumber(order.originalSize) ?? 0;
+          executionPrice = toNumber(order.price) ?? undefined;
+          actualAmount = actualShares * (executionPrice ?? 0);
+        }
       } catch {
         // The placement result remains authoritative; reconciliation will
         // fetch the order again after the upstream index catches up.
@@ -248,6 +261,7 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
     }
 
     const resultMeta = {
+      ...(datedOrder ? { datedOrder } : {}),
       orderID: response.orderId,
       estimatedPrice,
       ...(executionPrice !== undefined ? { executionPrice } : {}),
@@ -271,7 +285,11 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
         throw error;
       }
     }
-    const status: PolymarketOperationStatus = response.status === 'matched' ? 'filled' : 'waiting_to_match';
+    const filled = params.orderType === 'GTD'
+      ? datedOrder && Number(datedOrder.original_size) > 0 &&
+        Number(datedOrder.size_matched) === Number(datedOrder.original_size)
+      : response.status === 'matched';
+    const status: PolymarketOperationStatus = filled ? 'filled' : 'waiting_to_match';
     return { success: true, ...resultMeta, status };
   } catch (error) {
     const normalized = normalizePolymarketError(error, 'Order failed.');
@@ -293,6 +311,8 @@ export interface OpenOrder {
   outcome: string;
   created_at: number;
   order_type: string;
+  /** Venue GTD timestamp in Unix seconds. Never a guessed cancellation. */
+  expiration?: number;
   /** Distinct fills observed on this stream since the last REST snapshot. */
   streamFills?: ReadonlyMap<string, number>;
 }
@@ -312,6 +332,8 @@ function mapOpenOrder(order: SdkOpenOrder): OpenOrder {
     outcome: order.outcome,
     created_at: Date.parse(order.createdAt),
     order_type: order.orderType,
+    ...('expiresAt' in order && order.expiresAt && Number.isFinite(Date.parse(order.expiresAt))
+      ? { expiration: Math.floor(Date.parse(order.expiresAt) / 1000) } : {}),
   };
 }
 

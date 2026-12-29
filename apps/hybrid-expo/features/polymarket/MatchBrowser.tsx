@@ -25,7 +25,7 @@ function Action({ label, active, onPress }: { label: string; active?: boolean; o
   </Pressable>;
 }
 
-type Picked = Target & { expectedPrice: number };
+type Picked = Target & { expectedPrice: number | null };
 
 function Ticket({ line, pick, close }: { line: FixtureLine; pick: Picked; close: () => void }) {
   const stream = usePolymarketMarketStream([pick.assetId], { conditionId: pick.conditionId });
@@ -35,10 +35,10 @@ function Ticket({ line, pick, close }: { line: FixtureLine; pick: Picked; close:
   const waiting = (evidence.read === 'loading' || stream.status === 'connecting' || stream.status === 'idle') && !stream.closed.length;
   const ready = useRef(false);
   useEffect(() => {
-    if (outcome?.price != null) ready.current = true;
+    if (outcome?.price != null || outcome?.resting) ready.current = true;
     else if (!waiting || ready.current) close();
-  }, [outcome?.price, waiting, close]);
-  if (outcome?.price == null) {
+  }, [outcome?.price, outcome?.resting, waiting, close]);
+  if (outcome?.price == null && !outcome?.resting) {
     return <Action label="Cancel price check" onPress={close} />;
   }
   return <AccessDraftSheet close={close} request={{

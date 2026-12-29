@@ -108,6 +108,10 @@ test('book, probability, target and spot remain separate through drift, expiry a
   const market = stream();
   const current = roundQuote(original, market, '301', start, start, trade);
   assert.equal(current.price, .46);
+  const empty = { ...market, books: { '301': { ...market.books['301'], tickSize: .01, asks: [] } } };
+  assert.equal(roundQuote(original, empty, '301', start, start, trade).resting, true);
+  assert.equal(roundQuote(original, { ...empty, status: 'degraded' }, '301', start, start, trade).resting, false);
+  assert.equal(roundQuote(original, empty, '301', start, start, null).resting, false);
   assert.equal(current.probability, .45);
   assert.equal(current.current?.p, 80023);
   assert.equal(current.difference, null);
