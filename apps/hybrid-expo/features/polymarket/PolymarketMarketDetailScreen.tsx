@@ -1,4 +1,6 @@
 import { useDetailBack } from '@/features/polymarket/useDetailBack';
+import { isPolymarketPreviewEnabled } from './navigationSession';
+import { PolymarketInspectionScreen } from './PolymarketInspectionScreen';
 /**
  * Polymarket market detail — composed onto the shared MarketScreen (#651).
  *
@@ -162,6 +164,12 @@ function formatCents(price: number | null): string {
 }
 
 export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
+  return isPolymarketPreviewEnabled()
+    ? <PolymarketInspectionScreen params={{}} marketSlug={slug} />
+    : <LegacyMarketDetailScreen slug={slug} />;
+}
+
+function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
   // Composer v2 can be force-disabled for QA via ?composer=legacy on web.
   const urlParams = useLocalSearchParams<{ composer?: string }>();
   const COMPOSER_V2 = COMPOSER_V2_DEFAULT && urlParams.composer !== 'legacy';

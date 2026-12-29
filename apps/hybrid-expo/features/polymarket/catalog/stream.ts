@@ -58,7 +58,7 @@ const STALE_MS = 25_000;
 export function watchMarket(
   assetIds: readonly string[],
   onState: (state: MarketState) => void,
-  { books = true }: { books?: boolean } = {},
+  { books = true, conditionId: expected }: { books?: boolean; conditionId?: string } = {},
 ) {
   const active = new Set(assetIds.filter(Boolean));
   const state = emptyMarketState();
@@ -104,7 +104,7 @@ export function watchMarket(
     if (!ids.length) return;
     ids.forEach(id => pending.add(id));
     try {
-      const depth = books ? await fetchOrderbooks(ids) : {};
+      const depth = books ? await fetchOrderbooks(ids, expected) : {};
       const prices = books ? {} : await fetchLivePrices(ids);
       if (stopped || generation !== version) return;
       for (const id of ids) {
@@ -114,8 +114,11 @@ export function watchMarket(
         // WS snapshots sometimes omit the minimum, which REST can still fill.
         if ((updated.get(id) ?? -1) >= now) {
           const current = state.books[id];
-          if (current && !current.minOrderSize && book?.minOrderSize) {
-            state.books[id] = { ...current, minOrderSize: book.minOrderSize };
+          if (current && book && current.conditionId === book.conditionId) {
+            state.books[id] = {
+              ...current, minOrderSize: current.minOrderSize ?? book.minOrderSize,
+              ...(!current.tickSize && book.tickSize && { tickSize: book.tickSize }),
+            };
           }
           continue;
         }
@@ -153,8 +156,9 @@ export function watchMarket(
     const now = Date.now();
     if (event.type === 'market_resolved') {
       const { conditionId, assetIds: resolved, winningAssetId } = event.payload;
+      if (expected && conditionId?.toLowerCase() !== expected.toLowerCase()) return;
       for (const id of active) {
-        if (!resolved?.some(asset => asset === id) && winningAssetId !== id && conditions.get(id) !== conditionId) continue;
+        if (!expected && !resolved?.some(asset => asset === id) && winningAssetId !== id && conditions.get(id) !== conditionId) continue;
         active.delete(id);
         state.closed.push(id);
         forget(id);
@@ -169,6 +173,11 @@ export function watchMarket(
     if (event.type === 'book') {
       const { assetId: id, conditionId, sequence } = event.payload;
       if (!active.has(id)) return;
+      if (expected && conditionId?.toLowerCase() !== expected.toLowerCase()) {
+        forget(id);
+        schedule();
+        return;
+      }
       const previous = sequences.get(id);
       if (sequence && previous?.epoch === sequence.epoch && sequence.value < previous.value) return;
       if (sequence) sequences.set(id, sequence);
@@ -177,6 +186,7 @@ export function watchMarket(
       const book = mapOrderbook(event.payload);
       if (books) {
         book.minOrderSize ??= state.books[id]?.minOrderSize ?? null;
+        if (!book.tickSize && state.books[id]?.tickSize) book.tickSize = state.books[id].tickSize;
         if (event.payload.timestamp != null) lastTrade.set(id, event.payload.timestamp);
         state.books[id] = book;
       }
@@ -195,6 +205,15 @@ export function watchMarket(
       if (timestamp != null && timestamp < (lastTrade.get(id) ?? 0)) return;
       if (timestamp != null) lastTrade.set(id, timestamp);
       state.books[id] = { ...state.books[id], lastPrice: Number(price) };
+      schedule();
+      return;
+    }
+    if (event.type === 'tick_size_change' && books) {
+      const { assetId: id, conditionId, newTickSize } = event.payload;
+      const tickSize = Number(newTickSize);
+      const current = state.books[id];
+      if (!current || current.conditionId !== conditionId || !(tickSize > 0 && tickSize < 1)) return;
+      state.books[id] = { ...current, tickSize };
       schedule();
       return;
     }

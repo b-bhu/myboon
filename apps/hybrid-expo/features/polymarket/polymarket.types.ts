@@ -180,6 +180,10 @@ export interface OrderbookLevel {
 }
 
 export interface Orderbook {
+  /** SDK snapshot metadata, absent when the source omitted it. */
+  assetId?: string;
+  conditionId?: string;
+  tickSize?: number;
   bids: OrderbookLevel[];
   asks: OrderbookLevel[];
   /** Polymarket's minimum outcome-share quantity for this market. */

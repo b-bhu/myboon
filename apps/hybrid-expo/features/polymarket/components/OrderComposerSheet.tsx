@@ -172,7 +172,7 @@ export function OrderComposerSheet({
               ) : null}
             </View>
             <Text style={styles.currentPrice}>
-              {currentPrice !== null ? `${Math.round(currentPrice * 100)}¢` : '--'}
+              {currentPrice !== null ? `${Number((currentPrice * 100).toFixed(2))}¢` : '--'}
             </Text>
           </View>
 
@@ -284,7 +284,7 @@ export function OrderComposerSheet({
               </Text>
             </View>
             <View style={styles.reviewRow}>
-              <Text style={styles.reviewLabel}>If you're right</Text>
+              <Text style={styles.reviewLabel}>If you&apos;re right</Text>
               <Text style={[styles.reviewValue, styles.positiveText]}>
                 {review.payoutIfRight !== null ? formatUsd(review.payoutIfRight) : '--'}
               </Text>
@@ -295,7 +295,7 @@ export function OrderComposerSheet({
                 {review.maximumLoss !== null ? formatUsd(review.maximumLoss) : '--'}
               </Text>
             </View>
-            <Text style={styles.explainer}>Each share pays $1.00 if you're right.</Text>
+            <Text style={styles.explainer}>Each share pays $1.00 if you&apos;re right.</Text>
           </View>
 
           {/* Feedback line */}

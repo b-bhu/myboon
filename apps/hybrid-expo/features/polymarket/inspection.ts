@@ -1,4 +1,5 @@
 import { client } from './catalog/client';
+import { binaryDetail, type BinaryDetail } from './catalog/details';
 import { assetId, kickoff, label, open } from './catalog/model';
 import { isFastRound } from './catalog/rounds';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
@@ -9,6 +10,7 @@ export type InspectedMarket = {
   outcome: string;
   status: 'Open' | 'Closed' | 'Ended' | 'Upcoming' | 'Trading unavailable';
   round?: { start: number; end: number };
+  binary?: BinaryDetail;
 };
 
 /** Inspect just the linked event and its parent, never the latest round or a sibling line. */
@@ -45,7 +47,10 @@ export async function inspectMarket(
   const at = now?.getTime() ?? Date.now();
   const expired = [end, kickoff(root.schedule.endDate), kickoff(market.state.endDate)]
     .some(date => date <= at);
+  if (event.version && event.version !== target.version) return null;
+  const binary = binaryDetail(market, event, target.side);
   return {
+    ...(binary && { binary }),
     eventTitle: event.title || root.title || event.slug || 'Polymarket',
     marketTitle: market.question || label(market),
     outcome,

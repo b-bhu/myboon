@@ -1,4 +1,31 @@
 import type { EventContext, PricePoint } from '../polymarket.types';
+import { getBestAsk, getBestBid } from '../orderbookQuote';
+import type { BinaryDetail } from './details';
+import type { MarketState } from './stream';
+
+export function binarySelection(detail: BinaryDetail, stream: MarketState, now: number) {
+  const resolved = detail.resolved || detail.outcomes.some(o => o.target && stream.closed.includes(o.target.assetId));
+  const closed = detail.closed || (detail.deadline != null && detail.deadline <= now);
+  const status = resolved ? 'Resolved' : closed ? 'Closed, awaiting resolution'
+    : !detail.active ? 'Suspended' : 'Open';
+  const verified = detail.outcomes.every(o => o.target);
+  const outcomes = detail.outcomes.map(outcome => {
+    const id = outcome.target?.assetId;
+    const candidate = id && stream.books[id];
+    const book = candidate && candidate.assetId === id &&
+      candidate.conditionId?.toLowerCase() === detail.conditionId?.toLowerCase() ? candidate : null;
+    const live = !!book && stream.status === 'live' && status === 'Open';
+    const ask = getBestAsk(book);
+    const bid = getBestBid(book);
+    const price = verified && live && ask && ask < 1 && (bid == null || bid < ask) ? ask : null;
+    const mid = live && id ? stream.prices[id] : null;
+    return {
+      ...outcome, book: live ? book : null, price,
+      probability: mid != null && mid >= 0 && mid <= 1 ? mid : outcome.probability,
+    };
+  });
+  return { outcomes, status, verified };
+}
 
 // The book can be browsed independently of the composer. A changed server
 // ordering must not change the asset associated with an existing selection.
