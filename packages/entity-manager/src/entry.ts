@@ -1,5 +1,9 @@
 /** Shared body of the entity-manager entrypoints (run.ts main run, run-retry.ts daily retry). Secrets are read from env, never logged. */
 import os from 'node:os';
+import { setTimeout as wait } from 'node:timers/promises';
+import { rankedConfig } from './config.js';
+import { pruneEditions, refreshEditions } from './discovery/editions.js';
+import { BOUNDED_PUBLICATION_ENABLED } from './discovery/ranking.js';
 
 import type pg from 'pg';
 
@@ -15,6 +19,37 @@ const need = (k: string) => {
   if (!v) throw new Error(`${k} is required`);
   return v;
 };
+
+/** Independent worker entry point. The V4 cron runs only twice an hour and
+ * its entity_worker connection cannot read the public review state. */
+export async function runRankedDiscovery(signal: AbortSignal) {
+  const settings = rankedConfig();
+  if (!settings || !BOUNDED_PUBLICATION_ENABLED) return;
+  const jev = createJev({ apiToken: need('JEV_API_TOKEN') });
+  const pool = createPool(need('STORY_RANKED_DATABASE_URL'));
+  pool.on('error', () => console.error('Ranked discovery connection failed'));
+  try {
+    while (!signal.aborted) {
+      const started = Date.now();
+      try {
+        const status = await refreshEditions(pool, { jev, ...settings });
+        console.log(JSON.stringify({ event: 'story_ranked_refresh', status }));
+        if (status !== 'busy') await pruneEditions(pool, settings.maxAgeMinutes);
+      } catch {
+        console.error('Ranked discovery storage unavailable');
+      }
+      const interval = settings.refreshMinutes * 60_000;
+      const target = started + (1 + Math.floor((Date.now() - started) / interval)) * interval;
+      while (!signal.aborted && Date.now() < target) {
+        await wait(Math.min(target - Date.now(), 2_147_483_647), undefined, { signal }).catch(error => {
+          if (!signal.aborted) throw error;
+        });
+      }
+    }
+  } finally {
+    await pool.end();
+  }
+}
 
 /** Test seams; every default is the production path. */
 export type EntityManagerDeps = {
