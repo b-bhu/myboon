@@ -108,7 +108,9 @@ function usePolymarketWalletController(): PolymarketWallet {
     && (privyOwner === undefined || !!privyOwner && (signerStatus === 'preparing' || !!signer));
   const enable = useCallback(async () => {
     if (!binding.session.current) throw new Error('Connect your wallet first');
-    await binding.session.current.enable();
+    // In the preview, establishing a session cannot approve allowances.
+    // Exact grants have their own explicit, guarded confirmation.
+    await binding.session.current.enable(process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW === '1');
   }, [binding]);
   const disable = useCallback(async () => {
     if (!binding.session.current) throw new Error('Polymarket is not active, so its API key could not be revoked.');

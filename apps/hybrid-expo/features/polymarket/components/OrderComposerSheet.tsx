@@ -61,6 +61,8 @@ export interface OrderComposerSheetProps {
   onClose: () => void;
   /** A setup action can only change access. It never calls onConfirm. */
   access?: {
+    setup?: ReactNode;
+    confirm?: (quote: Extract<NonNullable<ReturnType<typeof reviewComposerBuy>>, { ok: true }>) => ReactNode;
     label: string;
     message: string;
     onPress?: () => void;
@@ -510,6 +512,7 @@ export function OrderComposerSheet({
             </Text>
           )}
 
+          {access?.setup}
           </Body>
           {/* Actions */}
           <View style={styles.actionsRow}>
@@ -521,6 +524,8 @@ export function OrderComposerSheet({
               onPress={onClose}>
               <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
+            {access?.setup ? null : access?.confirm && quote?.ok && !changed && visible && !inputDisabled ?
+              <View style={{ flex: 2 }}>{access.confirm(quote)}</View> :
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={confirmText}
@@ -537,7 +542,7 @@ export function OrderComposerSheet({
                 else onConfirm({ mode, limitPriceCents: limitCents });
               }}>
               <Text style={styles.confirmText}>{confirmText}</Text>
-            </Pressable>
+            </Pressable>}
           </View>
 
           {!preview && mode === 'limit' ? (

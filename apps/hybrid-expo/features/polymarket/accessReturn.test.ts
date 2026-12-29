@@ -5,6 +5,7 @@ import { URL } from 'node:url';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createPublicClient } from '@polymarket/client';
+import { fetchMarketInfo, fetchNegRisk } from '@polymarket/client/actions';
 import { navigationFixture } from './navigationSession.fixture';
 import * as access from './accessReturn';
 import * as math from './components/orderComposerMath';
@@ -79,8 +80,9 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
     fetchTradingApprovalsState: async () => ({ isFullyApproved: approval }),
   };
   const { readDraft, resolveDraftSelection, readVenueAccess } = navigationFixture().load('accessReads.ts', {
+    './tradePermissions': { missingPermissions: async () => approval ? [] : ['test'] },
     '@polymarket/client/actions': {
-      fetchMarketInfo: async () => { feeReads++; return { tokens: [{ assetId: '102' }], tickSize: .01,
+      fetchMarketInfo: async () => { feeReads++; return { negRisk: true, tokens: [{ assetId: '102' }], tickSize: .01,
         feeInfo: { rate: .05, exponent: 1 } }; },
       fetchBuilderFeeRates: async (_: unknown, params: { builderCode: string }) => {
         assert.equal(params.builderCode, 'test-builder');
@@ -108,6 +110,7 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
   assert.equal((await readVenueAccess(secure, '0xBB')).approved, false);
   approval = true;
   const result = await readDraft(target, secure, '0xbb');
+  assert.equal(result.permissionScope, 'v2', 'V2 needs neither a Gamma risk flag nor a CTF token lookup');
   assert.equal(result.access.availableCash, 2);
   assert.equal(result.target.assetId, '102');
   assert.equal(result.rules.terms, 'These rules apply to this question only.');
@@ -132,6 +135,55 @@ test('SDK reads use the exact outcome and venue flags without inferring access f
   assert.equal(await resolveDraftSelection({ ...target, roundSlug: 'wrong' }), null);
 });
 
+test('V1 grants require matching Gamma, CLOB market and token risk before reading any permissions', async () => {
+  const ctf = { ...target, version: 'v1', assetId: '802' };
+  let gamma: boolean | undefined;
+  let market: boolean | undefined;
+  let token: boolean | undefined;
+  const scopes: string[] = [];
+  const sdk = createPublicClient({ fetch: async url => {
+    const request = new URL(url instanceof Request ? url.url : String(url));
+    if (request.pathname.includes('/clob-markets/')) {
+      assert.ok(request.pathname.endsWith('/' + ctf.conditionId));
+      return Response.json({ c: ctf.conditionId, t: [{ t: '801', o: 'Yes' }, { t: '802', o: 'No' }],
+        nr: market, mts: .01, mos: 1 });
+    }
+    if (request.pathname.endsWith('/neg-risk')) {
+      assert.equal(request.searchParams.get('token_id'), ctf.assetId);
+      return Response.json({ neg_risk: token });
+    }
+    return Response.json({ id: ctf.eventId, title: 'Election', slug: 'election', active: true, closed: false,
+      markets: [{ id: ctf.marketId, active: true, closed: false, acceptingOrders: true, version: 'v1',
+        negRisk: gamma, conditionId: ctf.conditionId, outcomes: '["Yes","No"]',
+        clobTokenIds: '["801","802"]', endDate: '2100-01-02T00:00:00Z' }] });
+  } });
+  const { readDraft } = navigationFixture().load('accessReads.ts', {
+    '@polymarket/client/actions': { fetchMarketInfo, fetchNegRisk, fetchBuilderFeeRates: async () => null },
+    './tradePermissions': { missingPermissions: async (_: string, scope: string) => { scopes.push(scope); return ['grant']; } },
+    '@/lib/api': { fetchWithTimeout: async () => Response.json({ blocked: false }) },
+    './accountOverview': {}, './polymarket.api': {}, './polymarket.signing': {}, './position/buyExposure': {},
+    './catalog/client': { client: sdk }, './catalog/model': model, './catalog/rounds': rounds,
+    './catalog/marketRules': { ...marketRules, readResolution: async () => null },
+    './polymarket.navigation': navigation,
+  });
+  const secure = { account: { wallet: '0xbb' }, fetchClosedOnlyMode: async () => false };
+  const read = () => readDraft(ctf, secure, '0xbb');
+  for (const flags of [[true, false, true], [false, true, false], [undefined, false, false],
+    [true, true, false], [false, undefined, true]]) {
+    [gamma, market, token] = flags;
+    assert.equal(await read(), null);
+  }
+  gamma = market = false;
+  token = undefined;
+  await assert.rejects(read(), /incompatible API response/);
+  assert.deepEqual(scopes, []);
+  token = false;
+  assert.equal((await read()).permissionScope, 'v1');
+  gamma = market = token = true;
+  assert.equal((await read()).permissionScope, 'v1-neg-risk');
+  assert.deepEqual(scopes, ['v1', 'v1-neg-risk']);
+});
+
 type Account = { user: string | null; signer: string | null; wallet: string | null };
 
 async function mount(t: TestContext, identity: Account = guest) {
@@ -149,6 +201,7 @@ async function mount(t: TestContext, identity: Account = guest) {
   };
   f.router.push = () => { calls.funding++; };
   const { AccessDraftSheet } = f.load('AccessDraftSheet.tsx', {
+    './TradingConfirmation': { operationsEnabled: () => true, SetupConfirmation: 'Setup', BuyConfirmation: 'Buy' },
     '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({
       ...wallet, signer: state.signer && { descriptor: { address: state.signer } }, tradingAddress: state.wallet,
       isReady: state.ready, client: state.ready ? secure : null, canSignLocally: !!state.signer,
@@ -294,13 +347,14 @@ test('a venue restriction invalidates previously rendered setup actions and clos
   const h = await mount(t, signedIn);
   h.state.approved = false;
   await h.focus(true);
-  const previous = h.composer().access.onPress;
+  const previous = h.composer().access.setup;
   assert.ok(previous);
+  assert.equal(h.composer().access.onPress, undefined);
   h.state.venue = 'restricted';
   await h.focus(true);
   assert.equal(h.composer().access.label, 'View only');
   assert.equal(h.composer().access.onPress, undefined);
-  await act(async () => { await previous(); });
+  assert.equal(h.composer().access.setup, undefined);
   h.state.venue = 'close-only';
   await h.focus(true);
   assert.equal(h.composer().access.label, 'View account');

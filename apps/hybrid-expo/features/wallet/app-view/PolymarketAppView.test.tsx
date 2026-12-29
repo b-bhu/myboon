@@ -110,8 +110,8 @@ function snapshot(live = [open], settled = [winner], partial = false): Portfolio
   };
 }
 
-async function outcomes(compact: boolean) {
-  const h = polymarketView(true);
+async function outcomes(compact: boolean, preview = false) {
+  const h = polymarketView(true, false, preview);
   h.data.readPositions = async () => snapshot();
   let tree!: ReactTestRenderer;
   const render = async (suspended = false) => act(async () => {
@@ -133,6 +133,18 @@ async function outcomes(compact: boolean) {
 
 for (const compact of [true, false]) {
   const name = compact ? 'compact' : 'full';
+  test(name + ' preview keeps holdings visible without any legacy claim or cash-out capability', async () => {
+    const h = await outcomes(compact, true);
+    assert.match(h.text(), /Live/);
+    assert.match(h.text(), /Won/);
+    const collect = h.button(/(Collect|Redeem).*Won/);
+    assert.equal(collect.disabled, true);
+    await act(async () => { collect.onPress?.(); });
+    assert.equal(h.tree.root.findAllByType(h.CashOutConfirmModal).length, 0);
+    assert.deepEqual(h.operations, []);
+    h.close();
+  });
+
   test(name + ' uses only live quotes and rejects stale actions after settlement or a failed read', async () => {
     const h = await outcomes(compact);
     assert.deepEqual(h.data.quoted, ['101']);

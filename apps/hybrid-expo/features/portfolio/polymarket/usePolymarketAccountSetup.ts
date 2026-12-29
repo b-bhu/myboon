@@ -22,6 +22,8 @@ import { planPolymarketEntry, POLYMARKET_PROVISION_ERROR } from '@/features/poly
 
 interface UsePolymarketAccountSetupOptions {
   poly: PolymarketWallet;
+  /** Omitted only for legacy callers. Never resume an approval after sign-in. */
+  previewOperations?: boolean;
   /** EVM signing address from the Privy/chain signer — the "connected" signal. */
   walletAddress: string | null;
   isEnabled: boolean;
@@ -39,6 +41,7 @@ interface UsePolymarketAccountSetupOptions {
 
 export function usePolymarketAccountSetup({
   poly,
+  previewOperations,
   walletAddress,
   isEnabled,
   busy,
@@ -80,6 +83,7 @@ export function usePolymarketAccountSetup({
   const setupCopy = getPolymarketProfileSetupCopy(accountState);
 
   const connectPolymarketAccount = useCallback(async () => {
+    if (previewOperations === false) return Alert.alert('Preview only', 'Account setup is disabled in preview.');
     setBusy(true);
     try {
       await poly.enable();
@@ -90,7 +94,7 @@ export function usePolymarketAccountSetup({
     } finally {
       setBusy(false);
     }
-  }, [poly, setBusy, setPolymarketUnavailable]);
+  }, [poly, setBusy, setPolymarketUnavailable, previewOperations]);
 
   const connectEvmForPolymarket = useCallback(async () => {
     // Signed-in Polymarket entry (#1073): provision EVM on the existing
@@ -113,17 +117,18 @@ export function usePolymarketAccountSetup({
     if (!poly.signer) {
       if (planPolymarketEntry({ hasSigner: false, isPrivyUser }).kind === 'open_sheet') {
         setConnectionIntent('polymarket');
-        setSetupAfterConnect(true);
+        setSetupAfterConnect(previewOperations === undefined);
         connectSheet.open('evm');
         return;
       }
-      setSetupAfterConnect(true);
+      if (previewOperations === false) return Alert.alert('Preview only', 'Account setup is disabled in preview.');
+      setSetupAfterConnect(previewOperations === undefined);
       void connectEvmForPolymarket();
       return;
     }
 
     void connectPolymarketAccount();
-  }, [connectEvmForPolymarket, connectPolymarketAccount, connectSheet, isPrivyUser, poly.signer]);
+  }, [connectEvmForPolymarket, connectPolymarketAccount, connectSheet, isPrivyUser, poly.signer, previewOperations]);
 
   const handleWithdrawPress = useCallback(() => {
     if (accountState !== 'ready') return;
@@ -151,7 +156,7 @@ export function usePolymarketAccountSetup({
   // per connection rather than on every render while setup is in flight.
   const setupResumeRef = useRef(false);
   useEffect(() => {
-    if (!setupAfterConnect || !poly.signer || poly.isReady) return;
+    if (previewOperations !== undefined || !setupAfterConnect || !poly.signer || poly.isReady) return;
     if (setupResumeRef.current) return;
     setupResumeRef.current = true;
     setSetupAfterConnect(false);
@@ -159,9 +164,10 @@ export function usePolymarketAccountSetup({
       setupResumeRef.current = false;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setupAfterConnect, poly.signer, poly.isReady]);
+  }, [setupAfterConnect, poly.signer, poly.isReady, previewOperations]);
 
   const handleReconnect = useCallback(async () => {
+    if (previewOperations === false) return Alert.alert('Preview only', 'Account setup is disabled in preview.');
     setBusy(true);
     try {
       await poly.enable();
@@ -173,7 +179,7 @@ export function usePolymarketAccountSetup({
     } finally {
       setBusy(false);
     }
-  }, [loadPortfolio, poly, setBusy]);
+  }, [loadPortfolio, poly, setBusy, previewOperations]);
 
   const handleSheetConnected = useCallback(() => {
     connectedViaSheetRef.current = true;
