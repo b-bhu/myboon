@@ -1,4 +1,12 @@
 export type {
+  DiscoveryCandidate,
+  DiscoveryDiagnostics,
+  DiscoveryEvidence,
+  DiscoveryGroup,
+  DiscoveryObservation,
+  DiscoveryPair,
+  DiscoverySelection,
+  DiscoveryVote,
   HyperliquidCandlesResponse,
   MarketCandle,
   StoryMarket,

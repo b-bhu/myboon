@@ -52,3 +52,78 @@ export interface HyperliquidCandlesResponse {
   interval: string
   candles: MarketCandle[]
 }
+
+/** Internal discovery inputs and results. Never serialized on the public Stories routes. */
+export interface DiscoveryObservation {
+  itemId: string
+  symbol: string
+  asOf: string
+  price: number | null
+  change24hPct: number | null
+}
+
+export interface DiscoveryEvidence {
+  itemId: string
+  mainEntityId: string
+  entityName: string
+  entitySlug: string
+  storyRevision: string
+  signalId: string | null
+  headline: string
+  summary: string | null
+  occurredAt: string
+  createdAt: string
+  market: { observation: DiscoveryObservation } | { missing: 'no_observation_at_cutoff' }
+}
+
+export interface DiscoveryCandidate extends DiscoveryEvidence {
+  /** Resolve against the selection's evidence table. Excludes the candidate itself. */
+  contextItemIds: string[]
+  /** Source location of the new consequence when an older incident was renewed. */
+  newFact?: { field: 'headline' | 'summary', start: number, end: number }
+}
+
+export interface DiscoveryGroup {
+  groupId: string
+  members: DiscoveryCandidate[]
+}
+
+export type DiscoveryVote =
+  | { choice: 'same' | 'distinct' | 'uncertain', sameProbability: number }
+  | { error: 'unavailable' | 'malformed' }
+
+export interface DiscoveryPair {
+  itemIds: [string, string]
+  forward: DiscoveryVote
+  reverse: DiscoveryVote
+}
+
+export interface DiscoveryDiagnostics {
+  model: string
+  promptVersion: string
+  calls: number
+  pairs: DiscoveryPair[]
+  untestedPairs: number
+  missingComparisons: number
+  orientationDisagreements: number
+  renewals: {
+    itemId: string
+    decision: 'independent' | 'renewed' | 'recap' | 'uncertain' | 'unavailable' | 'malformed'
+  }[]
+  exclusions: {
+    itemId: string | null
+    reason: 'invalid_row' | 'invalid_time' | 'outside_window' | 'late_arrival' | 'inactive_entity'
+      | 'invalid_entity' | 'inactive_item' | 'merged' | 'missing_text' | 'hidden'
+      | 'recap' | 'unresolved_renewal'
+  }[]
+}
+
+export interface DiscoverySelection {
+  version: 1
+  cutoff: string
+  status: 'ok' | 'degraded'
+  groups: DiscoveryGroup[]
+  /** Public seven-day evidence, keyed by itemId. Only the group members compete. */
+  evidence: DiscoveryEvidence[]
+  diagnostics: DiscoveryDiagnostics
+}
