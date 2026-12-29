@@ -1,5 +1,9 @@
+import { useDetailBack } from '@/features/polymarket/useDetailBack';
+import { DetailSession } from '@/features/polymarket/DetailSession';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useRouter } from 'expo-router';
+import { PolymarketInspectionScreen } from '@/features/polymarket/PolymarketInspectionScreen';
+import { hasInspectionParams } from '@/features/polymarket/polymarket.navigation';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -87,7 +91,7 @@ function formatAssetPrice(value: number | null): string {
 }
 
 function formatProbability(value: number | null): string {
-  return value === null || !Number.isFinite(value) ? '--' : `${Math.round(value * 100)}¢`;
+  return value === null || !Number.isFinite(value) ? '--' : `${Math.round(value * 100)}Â¢`;
 }
 
 function formatSignedUsd(value: number): string {
@@ -183,7 +187,7 @@ function CompactBook({ books, loading }: { books: BooksState; loading: boolean }
               const available = price * Number(level.size);
               return (
                 <View key={`${level.price}:${index}`} style={styles.bookLevelRow}>
-                  <Text style={[styles.bookPrice, { color: column.color }]}>{Math.round(price * 100)}¢</Text>
+                  <Text style={[styles.bookPrice, { color: column.color }]}>{Math.round(price * 100)}Â¢</Text>
                   <Text style={styles.bookAvailable}>${available.toFixed(0)}</Text>
                 </View>
               );
@@ -197,7 +201,13 @@ function CompactBook({ books, loading }: { books: BooksState; loading: boolean }
   );
 }
 
-export default function PolymarketUpDownScreen() {
+export default function PolymarketUpDownRoute() {
+  const params = useLocalSearchParams();
+  if (hasInspectionParams(params)) return <PolymarketInspectionScreen params={params} />;
+  return <DetailSession><PolymarketUpDownScreen /></DetailSession>;
+}
+
+function PolymarketUpDownScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width: viewportWidth } = useWindowDimensions();
@@ -231,6 +241,14 @@ export default function PolymarketUpDownScreen() {
   const [cashOutPosition, setCashOutPosition] = useState<PortfolioPosition | null>(null);
   const submitInFlightRef = useRef(false);
   const snapshotInFlightRef = useRef(false);
+
+  const goBack = useDetailBack(() => {
+    setPendingComposerSide(null);
+    setComposerOpen(false);
+    setCashOutPosition(null);
+    setDurationPickerOpen(false);
+    connectSheet.close();
+  });
 
   const round = rounds?.[asset]?.[duration] ?? null;
   const history = chart?.slug === round?.slug ? chart : null;
@@ -344,7 +362,7 @@ export default function PolymarketUpDownScreen() {
 
   useEffect(() => {
     // Sheet resume: the wallet/Google/email sheet resolved into a signer, so
-    // finish the enable() the tapped pick started — it gates isReady, and the
+    // finish the enable() the tapped pick started â€” it gates isReady, and the
     // ready effect above then opens the composer with no second tap.
     if (!pendingComposerSide || poly.isReady || !poly.signer || setupSubmitting) return;
     setSetupSubmitting(true);
@@ -421,8 +439,8 @@ export default function PolymarketUpDownScreen() {
         connectSheet.open('evm');
         return;
       }
-      // Signed in (#1073): provision EVM on this same Privy account — the
-      // sheet is never the entry — then fall through to the setup path.
+      // Signed in (#1073): provision EVM on this same Privy account â€” the
+      // sheet is never the entry â€” then fall through to the setup path.
       setPendingComposerSide(side);
       setSetupSubmitting(true);
       try {
@@ -553,7 +571,7 @@ export default function PolymarketUpDownScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <AppTopBar
-        left={<AppTopBarIconButton icon="arrow-back" onPress={() => router.back()} accessibilityLabel="Go back" />}
+        left={<AppTopBarIconButton icon="arrow-back" onPress={goBack} accessibilityLabel="Go back" />}
         right={(
           <View style={styles.topActions}>
             <AppTopBarCashPill value={truncateUsd(cashBalance)} />

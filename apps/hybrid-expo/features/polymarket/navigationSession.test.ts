@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict';
+import test, { type TestContext } from 'node:test';
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { navigationFixture } from './navigationSession.fixture';
+import * as session from './navigationSession';
+import * as navigation from './polymarket.navigation';
+import type { FeedItemMatch, FeedResponse } from './polymarket.types';
+
+function match(sport: string, home: string, away: string): FeedItemMatch {
+  return {
+    type: 'match', sport, slug: sport + '-' + home.toLowerCase(), title: home + ' vs ' + away,
+    category: 'Sports', status: 'upcoming', active: true, tags: [], volume: 100,
+    image: null, gameStartTime: null, startDate: null, endDate: null, teams: [],
+    outcomes: [home, away].map(label => ({ label, price: .5 })),
+  };
+}
+
+const search = 'Search markets, teams, and leagues';
+
+async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<FeedResponse>, hourly?: object) {
+  session.resetNavigationSession();
+  const f = navigationFixture();
+  const routes: unknown[] = [];
+  f.router.back = () => { routes.push('caller'); };
+  f.router.push = f.router.navigate = (href) => { routes.push(href); };
+  const items = [match('epl', 'Liverpool', 'Everton'), match('nba', 'Lakers', 'Celtics')];
+  const profile = f.load('../../components/AppProfileButton.tsx');
+  const Screen = f.load('PolymarketDiscoverScreen.tsx', {
+    './navigationSession': session,
+    './PolymarketBrowseShell': f.load('PolymarketBrowseShell.tsx', {
+      './navigationSession': session,
+      '@/components/AppProfileButton': profile,
+    }),
+    '@/features/polymarket/polymarket.navigation': navigation,
+    '@/components/AppProfileButton': profile,
+    '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
+    '@/features/discovery/DiscoveryBottomSheet': {
+      DiscoveryBottomSheet: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
+        visible ? children : null,
+      DiscoverySheetCloseButton: 'CloseButton',
+    },
+    '@/features/discovery/DiscoverySearchField': { DiscoverySearchField: 'SearchField' },
+    '@/features/discovery/DiscoveryStateCard': { DiscoveryStateCard: 'StateCard' },
+    '@/features/polymarket/polymarket.api': {
+      fetchFeaturedMarkets: fetchFeed ?? (async () => ({ items, categories: ['Sports'] })),
+      fetchUpDownRounds: async () => ({ btc: { hourly: hourly ?? null } }),
+      fetchUpDownHistory: async () => null,
+    },
+    './usePolymarketMarketStream': { usePolymarketMarketStream: () => ({ prices: {}, closed: [] }) },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval() {} },
+    '@/lib/format': { formatUsdCompact: String },
+  }).default;
+
+  let tree!: ReactTestRenderer;
+  const render = () => React.createElement(Screen, { preview });
+  await act(async () => {
+    tree = create(render(), {
+      createNodeMock: ({ props }) => ({
+        label: (props as { accessibilityLabel?: string }).accessibilityLabel,
+        scrollTo() {},
+      }),
+    });
+  });
+  t.after(async () => {
+    await act(async () => tree.unmount());
+    session.resetNavigationSession();
+    assert.equal(f.hardwareBack(), false, 'Back listener leaked beyond the route');
+  });
+
+  function buttons(label: string | RegExp) {
+    return tree.root.findAll(node => typeof node.type === 'string' && node.props.onPress
+      && (typeof label === 'string' ? node.props.accessibilityLabel === label
+        : label.test(node.props.accessibilityLabel ?? '')));
+  }
+
+  return {
+    routes,
+    buttons,
+    focused: f.focused,
+    async press(label: string | RegExp) {
+      const button = buttons(label)[0];
+      assert.ok(button, 'Expected control: ' + label);
+      await act(async () => button.props.onPress({ currentTarget: button.instance }));
+    },
+    async setFocused(active: boolean) {
+      f.screenFocused = active;
+      await act(async () => tree.update(render()));
+    },
+    async refresh() {
+      const list = tree.root.find(node => Boolean(node.props.refreshControl));
+      await act(async () => list.props.refreshControl.props.onRefresh());
+    },
+    async switchWallet(wallet: string | null) {
+      f.wallet = wallet;
+      await act(async () => tree.update(render()));
+    },
+    async androidBack() {
+      await act(async () => { assert.equal(f.hardwareBack(), true); });
+    },
+    activeTab() {
+      return tree.root.find(node => typeof node.type === 'string'
+        && node.props.accessibilityRole === 'tab' && node.props.accessibilityState?.selected)
+        .props.accessibilityLabel;
+    },
+    searchFields: () => tree.root.findAll(node => typeof node.type === 'string' && node.props.onChangeText),
+  };
+}
+
+test('visitor returns to the same league, then dismisses sheet, league, Sports and caller in order', async t => {
+  const ui = await mount(t);
+  assert.equal(ui.activeTab(), 'Discover');
+  for (const name of ['Discover', 'Sports', 'Crypto', 'Politics', 'World', 'More']) {
+    assert.equal(ui.buttons(name).length, 1);
+  }
+  await ui.press('Sports');
+  await ui.press('All leagues Browse by league');
+  await ui.press(/^Premier League\./);
+  await ui.press('World');
+  await ui.press('Sports');
+  await ui.press('Sports');
+  assert.equal(ui.activeTab(), 'Sports');
+  assert.ok(ui.buttons(/^Liverpool versus Everton/).length);
+  assert.equal(ui.buttons(/^Lakers versus Celtics/).length, 0);
+  await ui.press(search);
+  assert.equal(ui.searchFields().length, 1);
+  await ui.androidBack();
+  assert.equal(ui.searchFields().length, 0);
+  assert.equal(ui.focused.at(-1), search);
+  assert.equal(ui.buttons(/^Lakers versus Celtics/).length, 0);
+  await ui.press('Back');
+  assert.equal(ui.activeTab(), 'Sports');
+  assert.ok(ui.buttons(/^Lakers versus Celtics/).length);
+  await ui.androidBack();
+  assert.equal(ui.activeTab(), 'Discover');
+  assert.deepEqual(ui.routes, []);
+  await ui.press('Back');
+  assert.deepEqual(ui.routes, ['caller']);
+});
+
+test('a late response cannot displace the refreshed list or change the active destination', async t => {
+  let finish!: (feed: FeedResponse) => void;
+  const first = new Promise<FeedResponse>(resolve => { finish = resolve; });
+  let calls = 0;
+  const ui = await mount(t, true, async () => ++calls === 1 ? first : {
+    items: [match('epl', 'Liverpool', 'Everton')], categories: ['Sports'],
+  });
+  await ui.press('Sports');
+  await ui.refresh();
+  assert.ok(ui.buttons(/^Liverpool versus Everton/).length);
+  await act(async () => finish({ items: [match('nba', 'Lakers', 'Celtics')], categories: ['Sports'] }));
+  assert.equal(ui.activeTab(), 'Sports');
+  assert.ok(ui.buttons(/^Liverpool versus Everton/).length);
+  assert.equal(ui.buttons(/^Lakers versus Celtics/).length, 0);
+  assert.deepEqual(ui.routes, []);
+});
+
+test('switching account and signing out dismiss private sheets, profile opens the wallet view', async t => {
+  const ui = await mount(t);
+  await ui.switchWallet('owner-a');
+  for (const next of ['owner-b', null]) {
+    await ui.press(search);
+    assert.equal(ui.searchFields().length, 1);
+    await ui.switchWallet(next);
+    assert.equal(ui.searchFields().length, 0);
+  }
+  assert.deepEqual(ui.routes, []);
+  await ui.press('Open Polymarket profile');
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.routes)), [{ pathname: '/', params: { openApp: 'polymarket' } }]);
+});
+
+test('returning from a fixture route restores Sports and the invoking match', async t => {
+  const ui = await mount(t);
+  await ui.press('Sports');
+  await ui.press(/^Liverpool versus Everton/);
+  assert.deepEqual(ui.routes, [navigation.getPolymarketMarketHref('epl-liverpool')]);
+  await ui.setFocused(false);
+  await ui.setFocused(true);
+  assert.equal(ui.activeTab(), 'Sports');
+  assert.match(ui.focused.at(-1) ?? '', /^Liverpool versus Everton/);
+});
+
+test('preview off preserves legacy search and slug routing', async t => {
+  const ui = await mount(t, false);
+  assert.equal(ui.buttons('More').length, 0);
+  await ui.press(/^Liverpool versus Everton/);
+  assert.deepEqual(ui.routes, [navigation.getPolymarketMarketHref('epl-liverpool')]);
+  await ui.press(search);
+  assert.equal(ui.searchFields().length, 1);
+});
+
+test('a remounted destination keeps its own date, filters and anchor, ignoring stale owner updates', async () => {
+  session.resetNavigationSession();
+  let nav!: ReturnType<typeof session.useNavigationSession>;
+  function Route({ wallet }: { wallet: string }) {
+    nav = session.useNavigationSession(wallet);
+    return null;
+  }
+  let tree!: ReactTestRenderer;
+  const mountRoute = (wallet: string) => React.createElement(Route, { wallet });
+  await act(async () => { tree = create(mountRoute('a')); });
+  try {
+    await act(async () => nav.select('Sports'));
+    const fields = {
+      localDate: '2027-01-10', segment: 'upcoming', filters: ['soccer'], league: 'epl',
+      anchorId: 'liv', anchorIndex: 2, anchorOffset: 30, scrollY: 130, carouselId: 'btc',
+    };
+    await act(async () => nav.update(fields));
+    await act(async () => nav.update({ league: null }));
+    await act(async () => nav.enterLeague('nba'));
+    await act(async () => { nav.back(); });
+    assert.equal(nav.state.scrollY, fields.scrollY);
+    assert.equal(nav.state.anchorId, fields.anchorId);
+    await act(async () => nav.update({ league: 'epl' }));
+    const oldUpdate = nav.update;
+    await act(async () => nav.select('Crypto'));
+    assert.deepEqual(nav.state.filters, []);
+    await act(async () => tree.unmount());
+    await act(async () => { tree = create(mountRoute('a')); });
+    assert.equal(nav.destination, 'Crypto');
+    await act(async () => nav.select('Sports'));
+    assert.deepEqual(nav.state, { ...nav.state, ...fields });
+    assert.equal(session.nearestAnchor(['liv', 'ars', 'eve'], nav.state.anchorId, nav.state.anchorIndex), 0);
+    assert.equal(session.nearestAnchor(['ars', 'eve'], nav.state.anchorId, nav.state.anchorIndex), 1);
+    await act(async () => tree.update(mountRoute('b')));
+    await act(async () => oldUpdate({ league: 'epl' }));
+    assert.equal(nav.destination, 'Discover');
+    await act(async () => nav.select('Sports'));
+    assert.equal(nav.state.league, null);
+  } finally {
+    await act(async () => tree.unmount());
+    session.resetNavigationSession();
+  }
+});
+
+test('a league entered directly from Discover returns to its original card', async t => {
+  const ui = await mount(t);
+  await ui.press(/^Premier League,/);
+  assert.equal(ui.activeTab(), 'Sports');
+  await ui.androidBack();
+  assert.equal(ui.activeTab(), 'Discover');
+  assert.match(ui.focused.at(-1) ?? '', /^Premier League,/);
+});
+
+test('the BTC card forwards the displayed round and both assets without selecting a side', async t => {
+  const hourly = {
+    slug: 'btc-updown-12345', conditionId: '0x' + '1'.repeat(64), clobTokenIds: ['20', '21'],
+    endDate: new Date(Date.now() + 3600000).toISOString(), closed: false,
+    currentPrice: 100, priceToBeat: 99, upPrice: .4, downPrice: .6,
+  };
+  const ui = await mount(t, true, undefined, hourly);
+  await ui.press(/^Bitcoin one tap/);
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.routes)), [{
+    pathname: '/markets/polymarket/inspect',
+    params: { roundSlug: hourly.slug, conditionId: hourly.conditionId, upId: '20', downId: '21' },
+  }]);
+});

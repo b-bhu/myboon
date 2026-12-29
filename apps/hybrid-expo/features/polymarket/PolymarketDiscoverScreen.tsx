@@ -1,7 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -14,6 +14,9 @@ import {
 } from 'react-native';
 import Svg, { Line, Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ActionTray } from '@/components/ui/ActionTray';
+import { destinations, useNavigationSession, type Destination } from './navigationSession';
+import { BrowseHeader, BrowseCarousel, BrowseRows, useBrowseBack, type BrowseRow } from './PolymarketBrowseShell';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { AppTopBar, AppTopBarLogo } from '@/components/AppTopBar';
 import { POLYMARKET_REQUIREMENT } from '@/features/chain/chain.contract';
@@ -159,7 +162,7 @@ function teamForOutcome(teams: FeedTeam[], label: string, index: number): FeedTe
   return exact ?? teams[index] ?? null;
 }
 
-function categoryMatches(item: FeedItem, category: CategoryTab): boolean {
+function categoryMatches(item: FeedItem, category: Destination): boolean {
   if (category === 'Discover' || category === 'Sports') return category === 'Discover' || item.category.toLowerCase() === 'sports';
   const normalized = item.category.toLowerCase();
   if (category === 'World') return ['world', 'geopolitics', 'macro'].includes(normalized);
@@ -171,11 +174,13 @@ function SectionHeading({
   action,
   live = false,
   onAction,
+  actionRef,
 }: {
   title: string;
   action?: string;
   live?: boolean;
   onAction?: () => void;
+  actionRef?: RefObject<View | null>;
 }) {
   return (
     <View style={styles.sectionHeading}>
@@ -186,6 +191,7 @@ function SectionHeading({
       {action && onAction ? (
         <Pressable
           accessibilityRole="button"
+          ref={actionRef}
           accessibilityLabel={`${action} ${title}`}
           onPress={onAction}
           hitSlop={8}
@@ -263,14 +269,16 @@ function OneTapCard({
   history: UpDownHistory | null;
   now: number;
   width: number;
-  onPress: () => void;
+  onPress: (trigger: RefObject<View | null>) => void;
 }) {
+  const trigger = useRef<View>(null);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Bitcoin one tap market. Current price ${formatCurrency(round.currentPrice)}. Price to beat ${formatCurrency(round.priceToBeat)}. ${formatCountdown(round.endDate, now)} left.`}
       accessibilityHint="Open fast markets"
-      onPress={onPress}
+      ref={trigger}
+      onPress={() => onPress(trigger)}
       style={({ pressed }) => [styles.oneTapCard, { width }, pressed && styles.cardPressed]}
     >
       <View style={styles.oneTapTop}>
@@ -346,8 +354,9 @@ function MatchCard({
   item: FeedItemMatch;
   livePrices: LivePriceMap;
   width: number;
-  onPress: () => void;
+  onPress: (trigger: RefObject<View | null>) => void;
 }) {
+  const trigger = useRef<View>(null);
   const sides = teamSides(item, livePrices);
   const isLive = item.status === 'live';
   const league = LEAGUE_LABELS[item.sport] ?? item.sport.toUpperCase();
@@ -358,7 +367,8 @@ function MatchCard({
       accessibilityRole="button"
       accessibilityLabel={`${sides.home?.label ?? item.title} versus ${sides.away?.label ?? ''}. ${isLive ? 'Market open' : time}`}
       accessibilityHint="Open match market"
-      onPress={onPress}
+      ref={trigger}
+      onPress={() => onPress(trigger)}
       style={({ pressed }) => [styles.matchCard, { width, height: width > 300 ? 218 : 166 }, pressed && styles.cardPressed]}
     >
       <View style={styles.matchMeta}>
@@ -400,8 +410,9 @@ function FeaturedMarketCard({
   item: FeedItem;
   livePrices: LivePriceMap;
   width: number;
-  onPress: () => void;
+  onPress: (trigger: RefObject<View | null>) => void;
 }) {
+  const trigger = useRef<View>(null);
   if (item.type === 'match') {
     return <MatchCard item={item} livePrices={livePrices} width={width} onPress={onPress} />;
   }
@@ -411,7 +422,8 @@ function FeaturedMarketCard({
       accessibilityRole="button"
       accessibilityLabel={`${item.title}. ${formatProbability(price)} probability.`}
       accessibilityHint="Open market"
-      onPress={onPress}
+      ref={trigger}
+      onPress={() => onPress(trigger)}
       style={({ pressed }) => [styles.featureBinary, { width }, pressed && styles.cardPressed]}
     >
       <View style={styles.featureBinaryTop}>
@@ -434,9 +446,13 @@ function FeaturedMarketCard({
   );
 }
 
-function LeagueCard({ sport, label, count, onPress }: { sport: string; label: string; count: number; onPress: () => void }) {
+function LeagueCard({ sport, label, count, onPress, triggerRef }: {
+  sport: string; label: string; count: number; onPress: () => void;
+  triggerRef?: (node: View | null) => void;
+}) {
   return (
     <Pressable
+      ref={triggerRef}
       accessibilityRole="button"
       accessibilityLabel={`${label}, ${count} markets`}
       onPress={onPress}
@@ -451,7 +467,8 @@ function LeagueCard({ sport, label, count, onPress }: { sport: string; label: st
   );
 }
 
-function MoverCard({ item, livePrices, onPress }: { item: FeedItem; livePrices: LivePriceMap; onPress: () => void }) {
+function MoverCard({ item, livePrices, onPress }: { item: FeedItem; livePrices: LivePriceMap; onPress: (trigger: RefObject<View | null>) => void }) {
+  const trigger = useRef<View>(null);
   const priced = item.type === 'binary' ? null : outcomePrices(item, livePrices).sort((a, b) => b.price - a.price)[0] ?? null;
   const probability = item.type === 'binary' ? binaryPrice(item, livePrices) : priced?.price ?? null;
   const label = item.type === 'binary' ? 'market estimate' : priced?.label ?? 'leading outcome';
@@ -459,7 +476,8 @@ function MoverCard({ item, livePrices, onPress }: { item: FeedItem; livePrices: 
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${item.title}. ${formatProbability(probability)} ${label}. ${formatUsdCompact(item.volume)} traded.`}
-      onPress={onPress}
+      ref={trigger}
+      onPress={() => onPress(trigger)}
       style={({ pressed }) => [styles.moverCard, pressed && styles.cardPressed]}
     >
       <View style={styles.moverCopy}>
@@ -512,7 +530,9 @@ function SearchSheet({
   visible,
   onClose,
   onOpenEvent,
+  restoreFocusRef,
 }: {
+  restoreFocusRef?: RefObject<View | null>;
   visible: boolean;
   onClose: () => void;
   onOpenEvent: (event: PolymarketSearchEvent) => void;
@@ -532,7 +552,7 @@ function SearchSheet({
 
   useEffect(() => {
     const normalized = query.trim();
-    if (normalized.length < 2) {
+    if (!visible || normalized.length < 2) {
       setResults(null);
       setLoading(false);
       setError(null);
@@ -543,9 +563,9 @@ function SearchSheet({
       setLoading(true);
       setError(null);
       void fetchPolymarketSearch(normalized, controller.signal)
-        .then((response) => setResults(response))
+        .then((response) => { if (!controller.signal.aborted) setResults(response); })
         .catch((caught: unknown) => {
-          if (caught instanceof Error && caught.name === 'AbortError') return;
+          if (controller.signal.aborted || (caught instanceof Error && caught.name === 'AbortError')) return;
           setError('Search is unavailable right now.');
           setResults(null);
         })
@@ -557,28 +577,12 @@ function SearchSheet({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query]);
+  }, [query, visible]);
 
   const hasResults = Boolean(results && (results.events.length || results.teams.length || results.tags.length));
 
-  return (
-    <DiscoveryBottomSheet
-      visible={visible}
-      title="Search Polymarket"
-      onClose={onClose}
-      statusBarTranslucent
-      keyboardAvoiding
-      rootStyle={styles.modalRoot}
-      backdropStyle={styles.modalBackdrop}
-      sheetStyle={styles.sheet}
-      padBottomToSafeArea
-      grabberStyle={styles.grabber}
-      titleRowStyle={styles.sheetTitleRow}
-      titleStyle={styles.sheetTitle}
-      closeButton={
-        <DiscoverySheetCloseButton onPress={onClose} style={styles.sheetClose} iconSize={20} iconColor={semantic.text.dim} />
-      }
-    >
+  const content = (
+    <>
       <View style={styles.searchField}>
         <DiscoverySearchField
           autoFocus
@@ -646,15 +650,58 @@ function SearchSheet({
           />
         ))}
       </ScrollView>
+    </>
+  );
+  if (restoreFocusRef) {
+    return (
+      <ActionTray
+        visible={visible}
+        title="Search Polymarket"
+        onDismiss={onClose}
+        restoreFocusRef={restoreFocusRef}
+        scrollable={false}
+        backHandledByParent
+      >
+        <View style={styles.trayBody}>{content}</View>
+      </ActionTray>
+    );
+  }
+  return (
+    <DiscoveryBottomSheet
+      visible={visible}
+      title="Search Polymarket"
+      onClose={onClose}
+      statusBarTranslucent
+      keyboardAvoiding
+      rootStyle={styles.modalRoot}
+      backdropStyle={styles.modalBackdrop}
+      sheetStyle={styles.sheet}
+      padBottomToSafeArea
+      grabberStyle={styles.grabber}
+      titleRowStyle={styles.sheetTitleRow}
+      titleStyle={styles.sheetTitle}
+      closeButton={
+        <DiscoverySheetCloseButton onPress={onClose} style={styles.sheetClose} iconSize={20} iconColor={semantic.text.dim} />
+      }
+    >
+      {content}
     </DiscoveryBottomSheet>
   );
 }
 
-export default function PolymarketDiscoverScreen() {
+export default function PolymarketDiscoverScreen({ preview = false }: { preview?: boolean } = {}) {
+  const { signer } = useChainSigner(POLYMARKET_REQUIREMENT);
+  const walletKey = signer?.descriptor.address ?? null;
+  // Sheet state and in-flight searches must never follow a different account.
+  return <Discovery key={preview ? walletKey ?? 'guest' : 'legacy'} preview={preview} walletKey={walletKey} />;
+}
+
+function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string | null }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { signer } = useChainSigner(POLYMARKET_REQUIREMENT);
+  const session = useNavigationSession(preview ? walletKey : undefined);
+  const { state, destination, select, enterLeague } = session;
   const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [hourly, setRound] = useState<UpDownRound | null>(null);
   const [chart, setHistory] = useState<UpDownHistory | null>(null);
@@ -662,8 +709,10 @@ export default function PolymarketDiscoverScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [upDownError, setUpDownError] = useState<string | null>(null);
-  const [activeCategory, setActiveCategory] = useState<CategoryTab>('Discover');
-  const [selectedLeague, setSelectedLeague] = useState<string | null>(null);
+  const [legacyCategory, setActiveCategory] = useState<CategoryTab>('Discover');
+  const [legacyLeague, setSelectedLeague] = useState<string | null>(null);
+  const activeCategory = preview ? destination : legacyCategory;
+  const selectedLeague = preview ? state.league : legacyLeague;
   const [featuredIndex, setFeaturedIndex] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
   const [leagueOpen, setLeagueOpen] = useState(false);
@@ -673,35 +722,63 @@ export default function PolymarketDiscoverScreen() {
   const [showAllMovers, setShowAllMovers] = useState(false);
   const [now, setNow] = useState(Date.now());
   const pollInFlight = useRef(false);
+  const generation = useRef<symbol | null>(null);
+  const searchRef = useRef<View>(null);
+  const dismissSheet = useCallback(() => {
+    if (searchOpen) setSearchOpen(false);
+    else if (leagueOpen) {
+      setLeagueOpen(false);
+      setLeagueQuery('');
+    } else return false;
+    return true;
+  }, [searchOpen, leagueOpen]);
+  const { remember, tabs, onBack, leaguesRef, leagueCards, leagueInvoker } = useBrowseBack(preview, session, dismissSheet);
+  useFocusEffect(useCallback(() => {
+    if (!preview) return;
+    return () => {
+      setSearchOpen(false);
+      setLeagueOpen(false);
+      setLeagueQuery('');
+    };
+  }, [preview]));
 
   const featuredWidth = Math.min(342, Math.max(272, width - 48));
   const railWidth = Math.min(264, Math.max(236, width - 72));
 
   const loadDiscover = useCallback(async (showLoading: boolean) => {
+    const request = Symbol();
+    generation.current = request;
+    const active = () => generation.current === request;
     if (showLoading) setLoading(true);
     const feedTask = fetchFeaturedMarkets()
       .then((response) => {
+        if (!active()) return;
         setFeed(response);
         setFeedError(null);
       })
-      .catch(() => setFeedError('Markets could not be loaded.'));
+      .catch(() => { if (active()) setFeedError('Markets could not be loaded.'); });
     const roundTask = fetchUpDownRounds()
       .then((response) => {
+        if (!active()) return;
         setRound(response.btc.hourly);
         setUpDownError(response.btc.hourly ? null : 'The next Bitcoin round is not available yet.');
       })
-      .catch(() => setUpDownError('The Bitcoin fast market could not be loaded.'));
+      .catch(() => { if (active()) setUpDownError('The Bitcoin fast market could not be loaded.'); });
     void fetchUpDownHistory('btc', 'hourly')
-      .then(setHistory)
+      .then(result => { if (active()) setHistory(result); })
       .catch(() => {
         // The card remains usable with prices and a clearly labelled chart state.
       });
     await Promise.allSettled([feedTask, roundTask]);
-    if (showLoading) setLoading(false);
+    if (active()) {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, []);
 
   useEffect(() => {
     void loadDiscover(true);
+    return () => { generation.current = null; };
   }, [loadDiscover]);
 
   useEffect(() => {
@@ -710,14 +787,15 @@ export default function PolymarketDiscoverScreen() {
   }, []);
 
   useFocusedAppStateInterval(async (isCurrent) => {
-    if (pollInFlight.current) return;
+    if (pollInFlight.current || loading || refreshing) return;
+    const request = generation.current;
     pollInFlight.current = true;
     try {
       const [roundResult, historyResult] = await Promise.allSettled([
         fetchUpDownRounds(),
         fetchUpDownHistory('btc', 'hourly'),
       ]);
-      if (!isCurrent()) return;
+      if (!isCurrent() || request !== generation.current) return;
       if (roundResult.status === 'fulfilled') setRound(roundResult.value.btc.hourly);
       if (historyResult.status === 'fulfilled') setHistory(historyResult.value);
     } finally {
@@ -725,7 +803,7 @@ export default function PolymarketDiscoverScreen() {
     }
   }, 10_000, { enabled: true, runImmediately: false });
 
-  const allItems = feed?.items ?? [];
+  const allItems = useMemo(() => feed?.items ?? [], [feed]);
   const visibleItems = useMemo(() => allItems.filter((item) => (
     categoryMatches(item, activeCategory) && (!selectedLeague || (item.type === 'match' && item.sport === selectedLeague))
   )), [activeCategory, allItems, selectedLeague]);
@@ -733,17 +811,21 @@ export default function PolymarketDiscoverScreen() {
   const upcomingMatches = useMemo(() => visibleItems.filter((item): item is FeedItemMatch => item.type === 'match' && item.status === 'upcoming'), [visibleItems]);
   const rankedMovers = useMemo(() => [...visibleItems].filter((item) => item.volume > 0).sort((a, b) => b.volume - a.volume), [visibleItems]);
   const movers = showAllMovers ? rankedMovers : rankedMovers.slice(0, 3);
-  const featuredItems = useMemo(() => [...allItems].sort((a, b) => {
+  const featuredItems = useMemo(() => preview && destination !== 'Discover' ? [] : [...allItems].sort((a, b) => {
     if (a.status === 'live' && b.status !== 'live') return -1;
     if (a.status !== 'live' && b.status === 'live') return 1;
     return b.volume - a.volume;
-  }).slice(0, 3), [allItems]);
+  }).slice(0, 3), [allItems, preview, destination]);
   // Subscribe to the cards mounted in each rail, not the entire catalog.
-  const current = hourly?.endDate && !hourly.closed && Date.parse(hourly.endDate) > now ? hourly : null;
+  const showRound = !preview || destination === 'Discover' || destination === 'Crypto';
+  const current = showRound && hourly?.endDate && !hourly.closed && Date.parse(hourly.endDate) > now ? hourly : null;
   const tokenIds = collectTokenIds([
-    ...featuredItems, ...movers,
-    ...(showAllLive ? liveMatches : liveMatches.slice(0, 6)),
-    ...(showAllUpcoming ? upcomingMatches : upcomingMatches.slice(0, 8)),
+    ...featuredItems,
+    ...(preview ? visibleItems : [
+      ...movers,
+      ...(showAllLive ? liveMatches : liveMatches.slice(0, 6)),
+      ...(showAllUpcoming ? upcomingMatches : upcomingMatches.slice(0, 8)),
+    ]),
   ]);
   const { prices: livePrices, closed } = usePolymarketMarketStream(
     [...tokenIds, ...(current?.clobTokenIds ?? [])], { books: false },
@@ -780,11 +862,16 @@ export default function PolymarketDiscoverScreen() {
   }, [router]);
 
   const selectLeague = useCallback((sport: string) => {
-    setSelectedLeague(sport);
-    setActiveCategory('Sports');
+    if (preview) {
+      leagueInvoker.current = leagueOpen ? null : sport;
+      enterLeague(sport);
+    } else {
+      setSelectedLeague(sport);
+      setActiveCategory('Sports');
+    }
     setLeagueOpen(false);
     setLeagueQuery('');
-  }, []);
+  }, [preview, enterLeague, leagueInvoker, leagueOpen]);
 
   const selectCategory = useCallback((category: CategoryTab) => {
     setActiveCategory(category);
@@ -794,16 +881,192 @@ export default function PolymarketDiscoverScreen() {
   const refresh = useCallback(async () => {
     setRefreshing(true);
     await loadDiscover(false);
-    setRefreshing(false);
   }, [loadDiscover]);
 
   const openSearchEvent = useCallback((event: PolymarketSearchEvent) => {
+    if (preview) remember(searchRef);
     setSearchOpen(false);
     const slug = event.kind === 'sports' ? event.slug : event.detailSlug;
     router.push(getPolymarketMarketHref(slug));
-  }, [router]);
+  }, [preview, remember, router]);
 
   const featuredCount = (round ? 1 : 0) + featuredItems.length;
+
+  const leagueChoices = (
+    <>
+        <View style={styles.searchField}>
+          <DiscoverySearchField
+            value={leagueQuery}
+            onChangeText={setLeagueQuery}
+            placeholder="Search football, cricket, F1"
+            placeholderTextColor={semantic.text.faint}
+            autoCorrect={false}
+            accessibilityLabel="Search leagues"
+            style={styles.searchInput}
+            icon={{ size: 20, color: semantic.text.faint }}
+          />
+        </View>
+        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={styles.sheetResults}>
+          <Text style={styles.sheetLabel}>{preview ? 'LEAGUES' : 'PUBLISHED LEAGUES'}</Text>
+          {shownLeagues.map((league) => (
+            <SearchRow
+              key={league.sport}
+              mark={LEAGUE_MARKS[league.sport] ?? league.sport.slice(0, 3).toUpperCase()}
+              title={league.label}
+              subtitle={`${league.count} live and upcoming ${league.count === 1 ? 'market' : 'markets'}`}
+              onPress={() => selectLeague(league.sport)}
+            />
+          ))}
+          {shownLeagues.length === 0 ? <Text style={styles.searchEmpty}>No leagues found.</Text> : null}
+        </ScrollView>
+    </>
+  );
+
+  if (preview) {
+    const rows: BrowseRow[] = [];
+    const open = (item: FeedItem) => (trigger: RefObject<View | null>) => {
+      remember(trigger);
+      openItem(item);
+    };
+    const leagueTitle = selectedLeague ? LEAGUE_LABELS[selectedLeague] ?? selectedLeague.toUpperCase() : undefined;
+    const browsingMore = destination === 'More';
+    if (browsingMore) {
+      // Keep every wired destination reachable even when this feed returned no cards.
+      rows.push({ id: 'directory', content: (
+        <View style={styles.previewList}>
+          {destinations.filter(name => name !== 'More').map(name => (
+            <SearchRow key={name} title={name} mark={name[0]} subtitle={`Browse ${name.toLowerCase()}`} onPress={() => select(name)} />
+          ))}
+        </View>
+      ) });
+    }
+    if (loading) {
+      rows.push({ id: 'loading', content: <ActivityIndicator color={tokens.colors.accent} /> });
+    } else if (featuredCount) {
+      const ids = [...(round ? [round.slug] : []), ...featuredItems.map(item => item.slug)];
+      rows.push({ id: 'featured', content: (
+        <View style={styles.featuredSection}>
+          <BrowseCarousel ids={ids} session={session} stride={featuredWidth + 10}>
+            {round && (
+              <OneTapCard
+                round={round}
+                history={history}
+                now={now}
+                width={featuredWidth}
+                onPress={trigger => {
+                  remember(trigger);
+                  router.push({
+                    pathname: '/markets/polymarket/inspect',
+                    params: {
+                      roundSlug: round.slug, conditionId: round.conditionId ?? '',
+                      upId: round.clobTokenIds[0], downId: round.clobTokenIds[1],
+                    },
+                  });
+                }}
+              />
+            )}
+            {featuredItems.map(item => (
+              <FeaturedMarketCard key={item.slug} item={item} livePrices={livePrices} width={featuredWidth} onPress={open(item)} />
+            ))}
+          </BrowseCarousel>
+        </View>
+      ) });
+    }
+
+    if (leagues.length && (destination === 'Sports' || destination === 'Discover')) {
+      rows.push({ id: 'leagues', content: (
+        <View style={styles.shelf}>
+          <SectionHeading
+            title="Browse by league"
+            action="All leagues"
+            actionRef={leaguesRef}
+            onAction={() => setLeagueOpen(true)}
+          />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRail}>
+            {leagues.map(league => (
+              <LeagueCard
+                key={league.sport}
+                {...league}
+                triggerRef={node => {
+                  if (node) leagueCards.current.set(league.sport, node);
+                  else leagueCards.current.delete(league.sport);
+                }}
+                onPress={() => selectLeague(league.sport)}
+              />
+            ))}
+          </ScrollView>
+        </View>
+      ) });
+    }
+
+    const failure = feedError ?? (destination === 'Crypto' && !round ? upDownError : null);
+    if (!loading && !browsingMore && (failure || (!visibleItems.length && !round))) {
+      rows.push({ id: 'status', content: (
+        <DiscoveryStateCard
+          {...stateCardChrome}
+          title={failure ? 'Markets unavailable' : `No ${leagueTitle ?? destination.toLowerCase()} markets`}
+          message={failure ?? 'There are no active markets here right now.'}
+          retry={{ onPress: () => void loadDiscover(true), label: 'TRY AGAIN' }}
+        />
+      ) });
+    }
+
+    for (const item of visibleItems) {
+      rows.push({ id: item.slug, content: (
+        <View style={styles.previewRow}>
+          {item.type === 'match' ? (
+            <MatchCard item={item} livePrices={livePrices} width={width - 32} onPress={open(item)} />
+          ) : (
+            <MoverCard item={item} livePrices={livePrices} onPress={open(item)} />
+          )}
+        </View>
+      ) });
+    }
+
+    return (
+      <View style={[styles.screen, { paddingTop: insets.top }]}>
+        <View
+          style={styles.scroll}
+          accessibilityElementsHidden={searchOpen || leagueOpen}
+          importantForAccessibility={searchOpen || leagueOpen ? 'no-hide-descendants' : 'auto'}
+        >
+          <BrowseHeader
+            session={session}
+            onBack={onBack}
+            tabs={tabs}
+            title={leagueTitle}
+            searchRef={searchRef}
+            onSearch={() => setSearchOpen(true)}
+            connected={Boolean(walletKey)}
+          />
+          <BrowseRows
+            key={`${destination}:${selectedLeague ?? ''}`}
+            rows={rows}
+            session={session}
+            bottom={insets.bottom}
+            onRefresh={refresh}
+            refreshing={refreshing}
+          />
+        </View>
+        <SearchSheet
+          visible={searchOpen}
+          onClose={dismissSheet}
+          onOpenEvent={openSearchEvent}
+          restoreFocusRef={searchRef}
+        />
+        <ActionTray
+          visible={leagueOpen}
+          title="Find a league"
+          onDismiss={dismissSheet}
+          restoreFocusRef={leaguesRef}
+          backHandledByParent
+          scrollable={false}
+        >
+          <View style={styles.trayBody}>{leagueChoices}</View>
+        </ActionTray>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
@@ -818,7 +1081,7 @@ export default function PolymarketDiscoverScreen() {
         right={(
           <AppProfileButton
             onPress={() => router.navigate({ pathname: '/', params: { openApp: 'polymarket' } })}
-            connected={Boolean(signer)}
+            connected={Boolean(walletKey)}
             label="Open Polymarket profile"
             hint="View your Polymarket account, picks, and winnings"
             backgroundColor={tokens.colors.accent}
@@ -946,7 +1209,7 @@ export default function PolymarketDiscoverScreen() {
 
           {feed ? (
             <Text style={styles.educationCopy}>
-              Prices are the crowd's live estimate, not a guarantee. Choose only when the question is clear to you.{`\n\n`}Prices run from 1¢ to 99¢. A price is also the chance of that outcome, and each share pays $1.00 if you're right.
+              Prices are the crowd&apos;s live estimate, not a guarantee. Choose only when the question is clear to you.{`\n\n`}Prices run from 1¢ to 99¢. A price is also the chance of that outcome, and each share pays $1.00 if you&apos;re right.
             </Text>
           ) : null}
         </View>
@@ -987,31 +1250,7 @@ export default function PolymarketDiscoverScreen() {
           <DiscoverySheetCloseButton onPress={() => setLeagueOpen(false)} style={styles.sheetClose} iconSize={20} iconColor={semantic.text.dim} />
         }
       >
-        <View style={styles.searchField}>
-          <DiscoverySearchField
-            value={leagueQuery}
-            onChangeText={setLeagueQuery}
-            placeholder="Search football, cricket, F1"
-            placeholderTextColor={semantic.text.faint}
-            autoCorrect={false}
-            accessibilityLabel="Search leagues"
-            style={styles.searchInput}
-            icon={{ size: 20, color: semantic.text.faint }}
-          />
-        </View>
-        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} style={styles.sheetResults}>
-          <Text style={styles.sheetLabel}>PUBLISHED LEAGUES</Text>
-          {shownLeagues.map((league) => (
-            <SearchRow
-              key={league.sport}
-              mark={LEAGUE_MARKS[league.sport] ?? league.sport.slice(0, 3).toUpperCase()}
-              title={league.label}
-              subtitle={`${league.count} live and upcoming ${league.count === 1 ? 'market' : 'markets'}`}
-              onPress={() => selectLeague(league.sport)}
-            />
-          ))}
-          {shownLeagues.length === 0 ? <Text style={styles.searchEmpty}>No published leagues found.</Text> : null}
-        </ScrollView>
+        {leagueChoices}
       </DiscoveryBottomSheet>
     </View>
   );
@@ -1020,6 +1259,9 @@ export default function PolymarketDiscoverScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: tokens.colors.backgroundDark },
   scroll: { flex: 1 },
+  trayBody: { flexShrink: 1, paddingHorizontal: 16 },
+  previewRow: { paddingHorizontal: 16, paddingTop: 10 },
+  previewList: { paddingHorizontal: 16, paddingTop: 10, gap: 8 },
   scrollContent: { paddingBottom: 104 },
   headerBrand: { flexDirection: 'row', alignItems: 'center' },
   headerDivider: { width: 1, height: 30, marginLeft: 4, marginRight: 14, backgroundColor: tokens.colors.borderMuted },

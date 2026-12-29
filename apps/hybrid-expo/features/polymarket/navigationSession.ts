@@ -1,0 +1,115 @@
+import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react';
+
+export function isPolymarketPreviewEnabled(): boolean {
+  return process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW === '1';
+}
+
+export const destinations = ['Discover', 'Sports', 'Crypto', 'Politics', 'World', 'More'] as const;
+export type Destination = typeof destinations[number];
+
+export interface BrowseState {
+  league: string | null;
+  localDate: string | null;
+  segment: string | null;
+  filters: readonly string[];
+  carouselId: string | null;
+  carouselIndex: number;
+  anchorId: string | null;
+  anchorIndex: number;
+  anchorOffset: number;
+  scrollY: number;
+  showAllLive: boolean;
+  showAllUpcoming: boolean;
+  showAllMovers: boolean;
+}
+
+const empty: BrowseState = {
+  league: null, localDate: null, segment: null, filters: [],
+  carouselId: null, carouselIndex: 0, anchorId: null, anchorIndex: 0,
+  anchorOffset: 0, scrollY: 0,
+  showAllLive: false, showAllUpcoming: false, showAllMovers: false,
+};
+
+// Keep only browsing state across unmounts. Never serialize tickets, credentials
+// or modal state. The router owns the actual detail and caller stack.
+type Session = {
+  wallet: string | null | undefined;
+  destination: Destination;
+  leagueReturn?: { origin: Destination; sports: BrowseState };
+  pages: Partial<Record<Destination, BrowseState>>;
+};
+
+const initial: Session = { wallet: undefined, destination: 'Discover', pages: {} };
+let session = initial;
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+function publish(next: Session) {
+  session = next;
+  listeners.forEach(listener => listener());
+}
+
+export function resetNavigationSession() {
+  publish({ ...initial, wallet: session.wallet });
+}
+
+export function nearestAnchor(ids: readonly string[], id: string | null, previous: number): number {
+  const found = id === null ? -1 : ids.indexOf(id);
+  return found >= 0 ? found : Math.max(0, Math.min(previous, ids.length - 1));
+}
+
+export function useNavigationSession(walletKey: string | null | undefined) {
+  const snapshot = useCallback(
+    () => walletKey !== undefined && session.wallet === walletKey ? session : initial,
+    [walletKey],
+  );
+  const { destination, pages, leagueReturn } = useSyncExternalStore(subscribe, snapshot, snapshot);
+  useLayoutEffect(() => {
+    if (walletKey !== undefined && walletKey !== session.wallet) {
+      publish({ ...initial, wallet: walletKey });
+    }
+  }, [walletKey]);
+
+  const select = useCallback((next: Destination) => {
+    if (walletKey !== undefined && walletKey === session.wallet && session.destination !== next) {
+      publish({ ...session, destination: next });
+    }
+  }, [walletKey]);
+
+  const update = useCallback((patch: Partial<BrowseState>, page: Destination = destination) => {
+    if (walletKey === undefined || walletKey !== session.wallet) return;
+    const old = session.pages[page] ?? empty;
+    if ((Object.keys(patch) as (keyof BrowseState)[]).every(key => Object.is(old[key], patch[key]))) return;
+    publish({ ...session, pages: { ...session.pages, [page]: { ...old, ...patch } } });
+  }, [destination, walletKey]);
+
+  const enterLeague = useCallback((league: string) => {
+    if (walletKey === undefined || walletKey !== session.wallet) return;
+    const sports = session.pages.Sports ?? empty;
+    const leagueReturn = session.destination === 'Sports' && session.leagueReturn
+      ? session.leagueReturn
+      : { origin: session.destination, sports };
+    publish({
+      ...session, destination: 'Sports', leagueReturn,
+      pages: { ...session.pages, Sports: { ...empty, league } },
+    });
+  }, [walletKey]);
+
+  const back = useCallback(() => {
+    if (walletKey === undefined || walletKey !== session.wallet) return false;
+    if (session.destination === 'Sports' && session.leagueReturn) {
+      const { origin, sports } = session.leagueReturn;
+      publish({ ...session, destination: origin, leagueReturn: undefined, pages: { ...session.pages, Sports: sports } });
+    } else if (session.pages[session.destination]?.league) {
+      update({ league: null, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, session.destination);
+    } else if (session.destination !== 'Discover') {
+      select('Discover');
+    } else {
+      return false;
+    }
+    return true;
+  }, [walletKey, select, update]);
+  return { destination, state: pages[destination] ?? empty, select, update, back, enterLeague, leagueOrigin: leagueReturn?.origin ?? null };
+}

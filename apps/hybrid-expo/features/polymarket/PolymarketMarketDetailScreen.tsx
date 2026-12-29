@@ -1,3 +1,4 @@
+import { useDetailBack } from '@/features/polymarket/useDetailBack';
 /**
  * Polymarket market detail — composed onto the shared MarketScreen (#651).
  *
@@ -241,6 +242,17 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
   // and a Solana disconnect wiped Polymarket state that did not depend on it.
   const walletScopedKey = poly.signer ? `${poly.signer.descriptor.address.toLowerCase()}:${poly.polygonAddress ?? ''}:${poly.tradingAddress ?? ''}` : 'disconnected';
   const walletScopedKeyRef = useRef(walletScopedKey);
+  const goBack = useDetailBack(() => {
+    collapseNumpad();
+    setPositionOpen(false);
+    setCashOutPosition(null);
+    setSetupAfterConnect(false);
+    setSubmitAfterSetup(false);
+    connectSheet.close();
+    setRulesOpen(false);
+    setComposerParams(null);
+  });
+
 
   const loadMarket = useCallback(async (silent = false) => {
     const request = Symbol();
@@ -1130,7 +1142,7 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
     topBar: {
       marketName: detail?.question ?? 'Loading market...',
       venueBadge: 'Polymarket',
-      onBack: () => router.back(),
+      onBack: goBack,
       onInfoPress: () => setRulesOpen(true),
     },
     priceRow: {

@@ -1,3 +1,4 @@
+import { useDetailBack } from '@/features/polymarket/useDetailBack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -205,6 +206,15 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
   // and a Solana disconnect wiped Polymarket state that did not depend on it.
   const walletScopedKey = poly.signer ? `${poly.signer.descriptor.address.toLowerCase()}:${poly.polygonAddress ?? ''}:${poly.tradingAddress ?? ''}` : 'disconnected';
   const walletScopedKeyRef = useRef(walletScopedKey);
+  const goBack = useDetailBack(() => {
+    collapseNumpad();
+    setPositionOpen(false);
+    setCashOutPosition(null);
+    setSetupAfterConnect(false);
+    setSubmitAfterSetup(false);
+    connectSheet.close();
+  });
+
 
   // Drag gesture — swipe down to collapse numpad
   const dragResponder = useRef(
@@ -836,7 +846,7 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
     return (
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <AppTopBar
-          left={<AppTopBarIconButton icon="arrow-back" onPress={() => router.back()} accessibilityLabel="Go back" />}
+          left={<AppTopBarIconButton icon="arrow-back" onPress={goBack} accessibilityLabel="Go back" />}
           center={(
             <View style={styles.mockTitleLockup}>
               <Text style={styles.mockTopTitle} numberOfLines={1}>{displayTitle}</Text>
@@ -1046,7 +1056,7 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <AppTopBar
-        left={<AppTopBarIconButton icon="arrow-back" onPress={() => router.back()} accessibilityLabel="Go back" />}
+        left={<AppTopBarIconButton icon="arrow-back" onPress={goBack} accessibilityLabel="Go back" />}
         center={<AppTopBarTitle align="left" tone="primary" uppercase={false}>{displayTitle}</AppTopBarTitle>}
         right={(
           <View style={styles.headerRight}>
