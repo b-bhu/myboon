@@ -15,6 +15,7 @@ import { getPolymarketInspectionHref } from './polymarket.navigation';
 import { receiptAttempts } from './polymarketActivityState';
 import { ownedPositionHref } from './position/positionLink';
 import { usePolymarketUserStream } from './usePolymarketUserStream';
+import { OrderManager } from './OrderManager';
 
 type Account = { client: SecureClient; owner: OperationOwner };
 type Entry = Account & { attempt: OperationAttempt };
@@ -89,8 +90,12 @@ async function marketFor(attempt: OperationAttempt, signal: AbortSignal) {
 
 export function OrderReceiptSheet(props: Props) {
   const { owner, attempt, client } = props;
+  const [orderId, manage] = useState<string>();
   if (!matchesOwner(client, owner) || !attempt.target || !['buy', 'sell'].includes(attempt.kind)) return null;
-  return <ReadReceipt key={JSON.stringify([operationKey(owner), attempt.id, attempt.orderId])} {...props} />;
+  if (orderId && orderId === attempt.orderId) return <OrderManager {...{ client, owner, orderId }}
+    close={() => manage(undefined)} />;
+  return <ReadReceipt key={JSON.stringify([operationKey(owner), attempt.id, attempt.orderId])} {...props}
+    onOpenOrder={props.onOpenOrder ?? manage} />;
 }
 
 function ReadReceipt({ owner, client, attempt, close, onOpenOrder }: Props) {
@@ -155,7 +160,7 @@ function ReadReceipt({ owner, client, attempt, close, onOpenOrder }: Props) {
       proxyWallet: wallet, conditionId: target.conditionId, asset: target.assetId,
     }))) : undefined}
     orderLink={onOpenOrder && id && receipt.remainder === 'resting' ?
-      () => open(() => onOpenOrder(id)) : undefined} />;
+      () => { if (matchesOwner(client, owner)) onOpenOrder(id); } : undefined} />;
 }
 
 const s = StyleSheet.create({

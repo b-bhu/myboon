@@ -26,7 +26,7 @@ const pending = [
 
 assert.deepEqual(
   prunePendingOpenOrders(pending, [order('remote-order-1', 'token-1')], []).map((item) => item.id),
-  ['op_pending_2', 'op_pending_3'],
+  ['op_pending_1', 'op_pending_2', 'op_pending_3'],
 );
 
 assert.deepEqual(
@@ -47,12 +47,12 @@ assert.deepEqual(
     status: 'MATCHED',
     matchedAt: Date.now(),
   }]).map((item) => item.id),
-  ['op_pending_1', 'op_pending_2'],
+  ['op_pending_1', 'op_pending_2', 'op_pending_3'],
 );
 
 assert.deepEqual(
   mergeOpenOrders(pending, [order('remote-order-1', 'token-1')]).map((item) => item.id),
-  ['op_pending_2', 'op_pending_3', 'remote-order-1'],
+  ['op_pending_1', 'op_pending_2', 'op_pending_3', 'remote-order-1'],
 );
 
 assert.deepEqual(
@@ -80,7 +80,7 @@ assert.deepEqual(
       source: 'order',
     }],
   ).map((item) => item.id),
-  ['a2'],
+  ['a1', 'a2'],
 );
 
 console.log('pending open order tests passed');

@@ -24,6 +24,8 @@ export interface PolymarketOrdersTabProps {
   actionsDisabled: boolean;
   reservedCash?: number | null;
   onCancel: (orderId: string) => Promise<void>;
+  onReview?: (orderId: string) => void;
+  labels?: ReadonlyMap<string, { title: string; label: string }>;
 }
 
 export interface PolymarketOrdersTabRows {
@@ -39,6 +41,8 @@ export function buildPolymarketOrdersTab({
   actionsDisabled,
   reservedCash,
   onCancel,
+  onReview,
+  labels,
 }: PolymarketOrdersTabProps): PolymarketOrdersTabRows {
   const orderRows = sortedOrders.map((order) => {
     const cost = orderCost(order);
@@ -52,6 +56,28 @@ export function buildPolymarketOrdersTab({
     const fill = orderFillProgress(order);
     const inFlight = cancellingId === order.id;
     const cancelRequested = order.status === 'cancel_requested';
+    if (onReview) {
+      const label = labels?.get(order.id);
+      const price = Number((Number(order.price) * 100).toFixed(6)) + '¢';
+      const waiting = order.unverified || order.cancelPending;
+      return {
+        key: order.id,
+        title: label?.title || order.market,
+        titleAccent: label?.label || order.outcome,
+        subtitle: (sale ? 'Sell ' : 'Buy ') + price + '  ' + order.order_type +
+          (order.expiration ? '  ' + new Date(order.expiration * 1000).toUTCString() : ''),
+        value: waiting ? 'Verifying' : sale ? 'Sell' : 'Buy',
+        subValue: sale && remaining !== null ? Number(remaining.toFixed(6)) + ' shares locked'
+          : cost == null ? undefined : truncateUsd(cost) + ' reserved',
+        fillPercent: fill?.percent, fillLabel: fill && remaining != null ?
+          order.size_matched + ' filled   ' + Number(remaining.toFixed(6)) + ' remaining' : undefined,
+        actionLabel: waiting ? 'Check status' : 'Cancel order',
+        actionAccessibilityLabel: (waiting ? 'Check status ' : 'Cancel order ') + order.id,
+        actionDisabled: actionsDisabled,
+        onActionPress: () => void onCancel(order.id),
+        onPress: () => onReview(order.id),
+      };
+    }
     return {
       key: order.id,
       title: order.market || 'Polymarket',

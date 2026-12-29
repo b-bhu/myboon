@@ -11,6 +11,7 @@ import { semantic, tokens } from '@/theme';
 import { AccessDraftScope } from './AccessDraftSheet';
 import { WatchSaveScope } from './WatchSave';
 import { MatchBrowser } from './MatchBrowser';
+import { MarketOrders } from './OrderManager';
 import { BinaryQuestion } from './BinaryQuestion';
 import { FixedRoundDetail } from './FixedRoundDetail';
 import { GroupedOutcomeLadder } from './components/EventOutcomeLadder';
@@ -64,7 +65,12 @@ function Inspection({ target, slug, marketSlug }: {
   if (result && 'fixture' in result && result.fixture && target && 'assetId' in target) {
     return <MatchBrowser request={{ target, slug }} />;
   }
-  return <ScrollView contentContainerStyle={styles.content}>{content()}</ScrollView>;
+  return <ScrollView contentContainerStyle={styles.content}>
+    {content()}
+    {result?.binary && <MarketOrders conditions={result.binary.grouped
+      ? result.binary.grouped.groups.flatMap(group => group.lines.map(line => line.detail.conditionId))
+      : [result.binary.conditionId]} />}
+  </ScrollView>;
 
   function content() {
     if (result?.binary?.grouped) {

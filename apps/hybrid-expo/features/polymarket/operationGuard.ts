@@ -101,6 +101,12 @@ export function orderIntent(owner: OperationOwner, kind: 'buy' | 'sell', target:
 const writers = new Map<string, Promise<void>>();
 const flights = new Map<string, ReturnType<typeof createSingleFlightLock>>();
 const listeners = new Set<(key: string) => void>();
+// An order snapshot may be older than the cash/position reads it protects.
+// Ignore preparations (no send) and unrelated permission or transfer writes.
+const orderRevisions = new Map<string, number>();
+export function orderRevision(owner: OperationOwner) {
+  return orderRevisions.get(operationKey(owner)) ?? 0;
+}
 export function createOperationGuard(storage: Storage, enabled: () => boolean) {
   async function list(owner: OperationOwner) {
     const key = operationKey(owner);
@@ -119,6 +125,9 @@ export function createOperationGuard(storage: Storage, enabled: () => boolean) {
       const rows = parse(await storage.getItem(key), key);
       const result = edit(rows);
       await storage.setItem(key, JSON.stringify({ owner: key, rows }));
+      if (result.state !== 'prepared' && ['buy', 'sell', 'cancel'].includes(result.kind)) {
+        orderRevisions.set(key, (orderRevisions.get(key) ?? 0) + 1);
+      }
       for (const notify of listeners) notify(key);
       return result;
     });
