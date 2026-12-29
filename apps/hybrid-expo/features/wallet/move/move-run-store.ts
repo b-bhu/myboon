@@ -399,7 +399,8 @@ export async function retryMoveRun(context: MoveRunContext | null, deps: MoveRun
       if (run.polymarket && updated?.id === run.id && updated.unknownAt == null && context.prediction) {
         const { guard, owner, current } = context.prediction;
         await guard.check(transferIntent(owner), run.polymarket.attemptId, current, async row =>
-          row.runId !== updated.id ? 'pending' : updated.failedAt != null || updated.polymarket?.phase === 'failed'
+          row.runId !== updated.id || updated.polymarket?.sourceDebitRisk ? 'pending'
+            : updated.failedAt != null || updated.polymarket?.phase === 'failed'
             ? 'failed' : updated.polymarket?.phase === 'credited' ? 'completed' : 'pending');
       }
     } finally { checking = false; resumePendingLoad(); }
@@ -1221,10 +1222,12 @@ async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null
     if (run.runningStep == null) run.runningStep = index;
     failStep(run);
     if (run.polymarket) run.polymarket.phase = 'failed';
-    run.failedMessage = CHECK_FAILED_MESSAGE;
+    run.failedMessage = run.polymarket?.sourceDebitRisk
+      ? 'The source transfer was confirmed. A refund has not been verified. Do not send again.'
+      : CHECK_FAILED_MESSAGE;
     run.runningStep = null;
     if (await saveCheck(run, deps)) {
-      publish({ run, phase: 'failed', error: CHECK_FAILED_MESSAGE, refreshTick: state.refreshTick + 1 });
+      publish({ run, phase: 'failed', error: run.failedMessage, refreshTick: state.refreshTick + 1 });
     }
     return;
   }

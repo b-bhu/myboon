@@ -10,6 +10,8 @@ export type Transfer = {
   owner: OperationOwner;
   direction: 'deposit' | 'withdraw';
   phase: 'preparing' | 'sending' | 'accepted' | 'bridging' | 'credited' | 'failed';
+  /** The bridge failed after the source confirmed. A refund has not been proven. */
+  sourceDebitRisk?: true;
   withdrawal?: TrackedWithdrawal;
   excluded?: string[];
   truncated?: boolean;
@@ -108,6 +110,7 @@ export function transferEvidence(run: MoveRun) {
   return {
     id: run.id, attemptId: transfer.attemptId, createdAt: run.createdAt, direction: transfer.direction,
     phase: transfer.phase, source: run.amountUi, sourceUnit: unit(run.from),
+    ...(transfer.sourceDebitRisk && { sourceDebitRisk: true as const }),
     solana: run.solanaOwner, destination: transfer.destination,
     received: transfer.paid, receivedUnit: transfer.direction === 'deposit' ? 'pUSD' : 'USDC',
     estimatedFees: transfer.feeEstimate, transactionId: transfer.withdrawal?.transactionId ?? null,

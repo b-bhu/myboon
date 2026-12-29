@@ -1879,6 +1879,18 @@ test('Move requests native hide while the search is mounted and waits before sho
   }
 });
 
+test('failed bridge after source confirmation warns about the debit and never offers retry', async () => {
+  const f = await assembled({ width: 360, height: 640, poly: true });
+  const run = stoppedMove();
+  Object.assign(run, { failedAt: 0, cancelledAt: null, polymarket: { phase: 'failed', sourceDebitRisk: true } });
+  act(() => f.showRun(run as planModule.MoveRun, () => assert.fail('Retry forbidden')));
+  assert.match(f.spoken(), /Bridge failed/);
+  assert.match(f.spoken(), /source wallet may still be debited/);
+  assert.doesNotMatch(f.spoken(), /Tap to retry|Dismiss to review|Your .* is in /);
+  assert.equal(f.hold(), undefined);
+  f.close();
+});
+
 test('preview withdrawal sizes against free pUSD, honors the release switch and invalidates stale holds', async () => {
   const previewTransfer = { available: 3, enabled: false };
   const f = await assembled({ width: 360, height: 640, poly: true, previewTransfer,

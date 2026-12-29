@@ -415,6 +415,10 @@ export async function checkPolymarketWithdrawal(
         row.toChainId === resolved.solanaChainId && row.toTokenAddress === resolved.solanaUsdcMint &&
         !transfer.excluded!.includes(depositTransactionKey(row)));
       transfer.withdrawal = reconcileWithdrawalTracking(tracking, matching.length === 1 ? matching : [], status);
+      if (matching.length === 1 && matching[0].status === 'FAILED' && transfer.withdrawal.status === 'FAILED') {
+        transfer.sourceDebitRisk = true;
+        return 'failed';
+      }
       return transfer.withdrawal.status === 'COMPLETED' ? 'confirmed' : 'pending';
     }
     if (status.state === RELAYER_SUCCESS) return 'confirmed';
@@ -474,6 +478,10 @@ export async function checkPolymarketDeposit(
     };
     const matching = matchingDepositTransactions(transactions, evidence)
       .filter(row => !transfer || row.txHash === signature);
+    if (transfer && matching.length === 1 && matching[0].status === 'FAILED') {
+      transfer.sourceDebitRisk = true;
+      return 'failed';
+    }
     return matching.length === 1 && isCompletedDepositEvidence(matching[0]) ? 'confirmed' : 'pending';
   } catch (err) {
     console.warn('[move][check] deposit status fetch failed:', err);

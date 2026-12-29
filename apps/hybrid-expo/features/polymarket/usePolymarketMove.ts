@@ -50,6 +50,7 @@ export function usePolymarketMove(poly: { client: unknown; depositWalletAddress:
   const [data, setData] = useState<{
     session: MoveSession;
     available?: number | null; minimum?: number; previous?: string | null;
+    sourceDebitRisk?: boolean;
     error?: string; checked?: number;
   }>();
   useEffect(() => {
@@ -66,13 +67,20 @@ export function usePolymarketMove(poly: { client: unknown; depositWalletAddress:
         const previous = latestAttempt(await operations.list(session.owner), intent);
         if (!valid()) return;
         if (previous && (previous.state === 'pending' || previous.state === 'prepared')) {
+          let sourceDebitRisk = false;
           const status = await operations.check(intent, previous.id, valid, async row => {
             const history = await loadTransferEvidence(AsyncStorage, session.owner, solana);
             const match = history.find(item => item.attemptId === row.id && item.id === row.runId);
+            // Keep the replay lock until source recovery is proven. The
+            // receipt still records the bridge's terminal failure.
+            if (match?.sourceDebitRisk) {
+              sourceDebitRisk = true;
+              return 'pending';
+            }
             return match?.phase === 'credited' ? 'completed' : match?.phase === 'failed' ? 'failed' : 'pending';
           });
           if (!status || status.state === 'pending') {
-            if (valid()) setData({ session, error: 'Check the original transfer in Wallet Move' });
+            if (valid()) setData({ session, sourceDebitRisk, error: 'Check the original transfer in Wallet Move' });
             return;
           }
         }
@@ -101,7 +109,8 @@ export function usePolymarketMove(poly: { client: unknown; depositWalletAddress:
     session, preview, verify, retry, previous: current?.previous,
     identity: session && operationKey(session.owner),
     available: valid() ? current?.available : null, minimum: current?.minimum,
-    enabled: operationsEnabled(), loading: !!session && !current,
+    sourceDebitRisk: current?.sourceDebitRisk,
+    enabled: operationsEnabled() && !current?.sourceDebitRisk, loading: !!session && !current,
     error: !session ? 'Connect the original Polymarket account' : current?.error ??
       (current && !valid() ? 'Balance expired' : undefined),
   };

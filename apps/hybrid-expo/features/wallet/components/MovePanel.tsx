@@ -980,6 +980,8 @@ function MoveComposer({
       return action('Balances unavailable · Retry', retryBalances);
     if (dataLoading) return <MoveSliderOff small="Loading balances…" strong="" />;
     if (guarded && transfer.loading) return <MoveSliderOff small="Checking cash and limits…" strong="" />;
+    if (guarded && transfer.sourceDebitRisk)
+      return <MoveSliderOff small="Bridge failed. Refund unverified." strong="Do not send again" />;
     if (guarded && transfer.error) return action(transfer.error + '. Retry', transfer.retry);
     if (guarded && withdrawal && protectedCash == null) return action('Could not verify available cash. Retry', transfer.retry);
     if (guarded && withdrawal && protectedCash === 0) return <MoveSliderOff small="No available pUSD" strong="Open orders reserve cash" />;

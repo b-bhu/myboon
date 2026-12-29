@@ -147,6 +147,49 @@ test('source acknowledgement survives restart and requires matching bridge evide
   assert.equal(h.state.sends, 1);
 });
 
+for (const direction of ['withdraw', 'deposit'] as const) {
+  test(direction + ': only one exact failed bridge row establishes failure after the source debit', async () => {
+    const h = fixture();
+    await h.send(direction);
+    const failed: DepositBridgeTransaction = { ...h.row(direction), status: 'FAILED' };
+    const id = (await h.attempt()).runId;
+    for (const ambiguous of [
+      [{ ...failed, txHash: undefined }], [{ ...failed, txHash: 'different' }],
+      [{ ...failed, fromAmountBaseUnit: '1' }], [{ ...failed, toChainId: 'other' }],
+      [failed, failed], [failed, h.row(direction)],
+    ]) {
+      h.events.splice(0, h.events.length, ...ambiguous);
+      await h.check();
+      assert.equal(store.moveRunSnapshot().run?.unknownAt, 0);
+      assert.equal((await h.attempt()).state, 'pending');
+      assert.equal((await history())[0].sourceDebitRisk, undefined);
+    }
+    h.events.splice(0, h.events.length, failed);
+    await h.check();
+    const run = store.moveRunSnapshot().run!;
+    assert.equal(run.failedAt, 0);
+    assert.equal(run.unknownAt, null);
+    assert.equal(run.polymarket?.phase, 'failed');
+    assert.equal(run.polymarket?.sourceDebitRisk, true);
+    assert.match(store.moveRunErrorLine(run), /refund has not been verified/);
+    await h.restart();
+    await h.check();
+    assert.equal(store.moveRunSnapshot().run?.id, id);
+    assert.equal(store.moveRunSnapshot().run?.polymarket?.sourceDebitRisk, true);
+    await store.dismissMoveRun();
+    const receipt = (await history())[0];
+    assert.equal(receipt.id, id);
+    assert.equal(receipt.phase, 'failed');
+    assert.equal(receipt.sourceDebitRisk, true);
+    assert.equal(receipt.received, undefined);
+    const attempt = await h.attempt();
+    assert.equal(attempt.state, 'pending', 'source debit unresolved, keep the replay lock');
+    h.context.review!.reviewedId = attempt.id;
+    await assert.rejects(h.send(direction), /Review the current wallet/);
+    assert.equal(h.state.sends, 1);
+  });
+}
+
 test('a restart between the durable acknowledgement and extended receipt save restores the same transfer', async () => {
   const h = fixture();
   await h.send();
@@ -336,6 +379,17 @@ test('mounted Move uses current reservations, rechecks before withdrawal and ret
   assert.equal(prior.session!.current(), false);
   assert.equal(state.reads, reads);
   assert.equal(result.available, null);
+  const failed = fixture();
+  await failed.send();
+  failed.events.push({ ...failed.row('withdraw'), status: 'FAILED' });
+  await failed.check();
+  await store.dismissMoveRun();
+  state.enabled = true;
+  await act(async () => tree.update(render()));
+  assert.equal(result.sourceDebitRisk, true);
+  assert.equal(result.enabled, false);
+  assert.equal((await failed.attempt()).state, 'pending');
+  assert.equal(state.reads, reads, 'reopening Move keeps the source lock before sizing another transfer');
 });
 
 test('strict bridge reads reject HTTP failures, incomplete pages, malformed responses and rows', async () => {

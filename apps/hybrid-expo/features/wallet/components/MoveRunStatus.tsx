@@ -196,6 +196,8 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
         onPress={retry}
       />
     );
+  } else if (run.polymarket?.sourceDebitRisk) {
+    sliderBody = <MoveSliderOff small="Bridge failed" strong="Check the source wallet" />;
   } else if (run.polymarket && (run.failedAt != null || run.cancelledAt != null)) {
     sliderBody = <MoveSliderOff small={run.failedAt != null ? 'Transfer failed' : 'Transfer canceled'}
       strong="Dismiss to review a new move" />;
@@ -249,6 +251,10 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
           <Text style={styles.runReceiptValue}>{`${formatTokenNumber(run.amountUi)} ${sentUnit}`}</Text>
           {' · got '}
           <Text style={styles.runReceiptValue}>{`${formatTokenNumber(money.amountUi)} ${money.symbol}`}</Text>
+        </Text>
+      ) : run.polymarket?.sourceDebitRisk ? (
+        <Text accessibilityRole="alert" style={styles.runErrorLine}>
+          Your source wallet may still be debited. No refund has been verified. Do not send again.
         </Text>
       ) : run.needsOutputReview ? (
         <View style={styles.runMoney}>
