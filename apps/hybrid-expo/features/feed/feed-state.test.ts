@@ -1,8 +1,39 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { selectedStorySlug, selectedToken, mergeReports } from './feed-state';
+import { selectedStorySlug, selectedToken, mergeReports, resolveFeedTab, feedEntry } from './feed-state';
 import { formatFeedUsd } from './feed-format';
 import type { FeedItem, StorySummary } from './feed.types';
+
+test('a valid destination beats the restored tab and an unknown explicit target goes to the landing page', () => {
+  for (const feedV5 of [true, false]) {
+    const landing = feedV5 ? 'Stories' : 'Latest';
+    assert.equal(resolveFeedTab(feedV5), landing);
+    assert.equal(resolveFeedTab(feedV5, undefined, 'Latest'), landing);
+    assert.equal(resolveFeedTab(feedV5, undefined, 'Calendar'), 'Calendar');
+    assert.equal(resolveFeedTab(feedV5, 'latest', 'Activity'), landing);
+    for (const invalid of ['', null, 1, {}, ['Activity'], 'Inbox', 'toString']) {
+      assert.equal(resolveFeedTab(feedV5, invalid, 'Calendar'), landing);
+      assert.equal(resolveFeedTab(feedV5, undefined, invalid), landing);
+    }
+    for (const tab of ['Stories', 'Calendar', 'Activity']) {
+      assert.equal(resolveFeedTab(feedV5, tab.toLowerCase(), 'Latest'), tab);
+      assert.equal(resolveFeedTab(feedV5, tab, 'Calendar'), tab);
+    }
+  }
+});
+
+test('only an exact historical destination opens the reader, never an unrelated tab with an extra ID', () => {
+  const updateId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  assert.equal(feedEntry(true, {}), null);
+  assert.equal(feedEntry(true, { tab: 'Latest', updateId })?.tab, 'Stories');
+  assert.equal(feedEntry(false, { tab: 'Latest', updateId })?.tab, 'Latest');
+  assert.equal(feedEntry(true, { updateId })?.updateId, updateId);
+  assert.equal(feedEntry(true, { tab: 'latest', updateId: updateId.toUpperCase() })?.updateId, updateId);
+  for (const tab of ['Calendar', 'Activity', 'Stories', 'unknown']) {
+    assert.equal(feedEntry(true, { tab, updateId })?.updateId, undefined);
+  }
+  assert.equal(feedEntry(true, { tab: 'Latest', updateId: updateId + ',' + updateId })?.updateId, undefined);
+});
 
 test('Story selection survives reordered data and falls back only when removed', () => {
   const rows = ['a', 'b', 'c'].map((storySlug) => ({ storySlug }) as StorySummary);

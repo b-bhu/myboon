@@ -1,4 +1,39 @@
 import type { FeedItem, StorySummary } from './feed.types';
+import { resolveFeedTab, type FeedTab } from './feed-state';
+
+/** Expo only substitutes statically named public variables. */
+export function isFeedV5Enabled(value = process.env.EXPO_PUBLIC_FEED_V5) {
+  return value === 'true';
+}
+
+export function feedTabKey(readingKey: string, feedV5: boolean) {
+  // Signed-out readers can share a device. Keep their choice in memory only.
+  return readingKey.endsWith('::guest') ? null : `feed.tab.${feedV5 ? 'v5' : 'v4'}:${readingKey}`;
+}
+
+/** useReadingKey can acquire the reader ID and wallet address on separate
+ * renders. Keep a cold route through hydration, never across a wallet swap. */
+export function isFeedHydration(previous: string, next: string) {
+  const [version, mode, wallet, ...reader] = previous.split(':');
+  if (version !== 'feed.visit.v1' || wallet !== '' || !next.startsWith(`${version}:${mode}:`)) return false;
+  const before = reader.join(':');
+  return before === 'guest' || before === next.split(':').slice(3).join(':');
+}
+
+/** Look through to the old preference only until the first V5 selection.
+ * Neither migration nor visiting a link writes to the old account's key. */
+export async function restoreFeedTab(readingKey: string, feedV5: boolean,
+  read: (key: string) => Promise<string | null>): Promise<FeedTab> {
+  const key = feedTabKey(readingKey, feedV5);
+  if (!key) return resolveFeedTab(feedV5);
+  try {
+    const saved = await read(key);
+    const legacyKey = feedV5 && saved === null && feedTabKey(readingKey, false);
+    return resolveFeedTab(feedV5, undefined, legacyKey ? await read(legacyKey) : saved);
+  } catch {
+    return resolveFeedTab(feedV5);
+  }
+}
 
 /**
  * Pure helpers for the Feed home hero carousel and "Developing story"

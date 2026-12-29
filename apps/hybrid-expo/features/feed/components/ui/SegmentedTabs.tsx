@@ -62,7 +62,8 @@ const styles = StyleSheet.create({
 
 function Segment({ connected, option, active, onPress, style, accessibilityState }: SegmentProps) {
   return (
-    <Pressable accessibilityRole={connected ? 'tab' : undefined} accessibilityState={accessibilityState} onPress={onPress} style={style}>
+    <Pressable accessibilityRole={connected ? 'tab' : undefined} accessibilityState={accessibilityState}
+      aria-selected={connected ? active : undefined} onPress={onPress} style={style}>
       <Text style={[styles.label, active && (connected ? styles.selected : styles.labelActive)]}>{option.label}</Text>
       {active && connected ? <View style={styles.underline} /> : null}
     </Pressable>

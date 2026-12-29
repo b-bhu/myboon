@@ -170,6 +170,24 @@ test('fetchStoryMarketCandles requests 24 one-hour candles and returns them unsh
   }
 });
 
+test('only opted-in list reads request ranking and can continue a legacy response', async () => {
+  const requests: URL[] = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    requests.push(url);
+    return Response.json({ stories: [rawStory()], nextCursor: url.searchParams.has('cursor') ? null : 'old+token/=' });
+  };
+  try {
+    const first = await fetchStoriesPage({ ranked: true });
+    assert.equal(first.stories[0]?.storySlug, 'us-iran');
+    await fetchStoriesPage({ ranked: true, cursor: first.nextCursor });
+    await fetchStoriesPage();
+    assert.deepEqual(requests.map(url => url.searchParams.get('discovery')), ['ranked', 'ranked', null]);
+    assert.equal(requests[1]?.searchParams.get('cursor'), 'old+token/=');
+    assert.ok(requests.every(url => url.searchParams.get('markets') === 'spot'));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('Story tiles and detail request the spot contract and never retry another instrument', async () => {
   const requests: URL[] = [];
   const story = rawStory({ markets: [rawMarket({symbol:'coin:bitcoin'}),rawMarket({symbol:'coin:bad|symbol'})] });
@@ -187,6 +205,7 @@ test('Story tiles and detail request the spot contract and never retry another i
     assert.deepEqual(page.stories[0]?.markets, detail.story.markets);
     assert.equal(requests[0]?.searchParams.get('cursor'), 'next');
     assert.ok(requests.every(url => url.searchParams.get('markets') === 'spot'));
+    assert.ok(requests.every(url => !url.searchParams.has('discovery')));
     const read = () => fetchStoryMarketCandles('coin:bitcoin', {interval:'4h',count:49});
     assert.equal((await read())[0]?.close,10);
     await assert.rejects(read(), /Wrong instrument/);
