@@ -21,7 +21,7 @@ Keep `ENTITY_MANAGER_PROFILE_SOURCES` in trusted server configuration. Each key 
 }
 ```
 
-The directory contract uses `id`, `name`, `type`, `subtype`, and plain values in `fields`. Optional `capabilities` must identify a verified metric for that exact directory selector. Official text extracts must carry Name and ID headers. Unsupported formats stay out of approved facts.
+The directory contract uses `id`, `name`, `type`, `subtype`, and plain values in `fields`. Optional `capabilities` must identify a verified metric for that exact directory selector. Labelled extracts require a matching name and identifier. For ordinary pages the exact pinned URL must include the verified identifier as a path segment or have a second verified source with the same identifier. Only complete explanatory sentences naming the subject qualify there. Conflicting subject headers or future dates anywhere in an extract block its use.
 
 - For US issuers bind a zero-padded ten-digit `cik` and set the SEC contact user agent in `ENTITY_MANAGER_PROFILE_SEC_AGENT`.
 - Bind a DeFi protocol with `llama: {slug,id}`, and a chain with `chain: {id,llamaId?}` using a numeric chain ID and optional verified DeFiLlama chain name.

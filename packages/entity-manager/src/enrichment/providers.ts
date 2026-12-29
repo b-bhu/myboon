@@ -18,7 +18,7 @@ const stableId = (value: unknown): value is string =>
 
 export type RecordSource = {
   origin: string; url: string; selector: string; fields: ObjectData; locators: Record<string, string>;
-  metrics: string[]; document?: string; effective_at?: string;
+  metrics: string[]; document?: string; namedSentencesOnly?: boolean;
 };
 export type Retrieval = { records: RecordSource[]; errors: string[]; conflict?: string };
 export type ProviderOptions = { fetchImpl?: typeof fetch; secAgent?: string };
@@ -46,9 +46,77 @@ async function get(url: string, options: ProviderOptions, sec = false): Promise<
 }
 
 const plain = (html: string) => html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-  .replace(/<\/(?:p|div|li|tr|h[1-6])>|<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ')
+  .replace(/<\/?(?:p|div|li|tr|h[1-6]|section|article|title)\b[^>]*>|<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ')
   .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/[^\S\n]+/g, ' ').trim();
 const list = (x: unknown) => Array.isArray(x) ? x : [];
+
+function currentDate(raw: unknown, observed: Date): boolean {
+  if (typeof raw !== 'string') return false;
+  const date = utcCutoff(raw.length === 10 ? raw + 'T00:00:00Z' : raw);
+  return !!date && date <= utcCutoff(observed)!;
+}
+
+// Check the route itself. XBRL flags and empty taxonomy or unit maps alone
+// cannot establish that an issuer has a usable monetary observation.
+function hasFinancialFacts(facts: unknown, observed: Date): boolean {
+  return ['us-gaap', 'ifrs-full'].some(namespace =>
+    Object.values(object(object(facts)[namespace])).some(concept =>
+      Object.entries(object(object(concept).units)).some(([unit, values]) =>
+        /^[A-Z]{3}$/.test(unit) && list(values).some(item => {
+          const { val, end, filed } = object(item);
+          return Number.isFinite(val) && currentDate(end, observed) && currentDate(filed, observed);
+        }))));
+}
+
+// A fallback must agree with *all* applicable pins, even when a provider is
+// unreachable. Do not overwrite a contradictory ID with the expected value.
+function contradictsPin(fields: ObjectData, key: Template, sources: Sources): boolean {
+  const provider = key === 'defi' ? sources.llama?.id : key === 'blockchain' ? sources.chain?.llamaId :
+    key === 'other' ? sources.directory?.id : undefined;
+  const issuer = sources.cik ?? fields.cik;
+  return (issuer != null && ['cik','issuer_id'].some(k => k in fields && fields[k] !== issuer)) ||
+    ('chain_id' in fields && !!sources.chain && fields.chain_id !== sources.chain.id) ||
+    ('provider_ids' in fields && !!provider && fields.provider_ids !== provider &&
+      !(Array.isArray(fields.provider_ids) && fields.provider_ids.length === 1 && fields.provider_ids[0] === provider));
+}
+
+// Check the entire extract before sending any of it to a model. Multi-subject
+// extracts require disambiguation. A quote cannot override a conflicting section
+// header or turn a future disclosure into a current fact.
+function documentScope(text: string, s: Subject, id: string, sources: Sources, observed: Date) {
+  let named = false;
+  let subjectSentence = false;
+  let identified = false;
+  let ineligible = false;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    const label = /^(?:(?:company|issuer|registrant|entity|legal)\s+)?(name|id|cik|subtype|type)\s*[:=]\s*(.+)$/i.exec(line);
+    if (label) {
+      const field = label[1].toLowerCase();
+      const value = label[2].trim();
+      if (field === 'name') {
+        if (!same(value, s.name)) return 'conflict';
+        named = true;
+      } else if (field === 'type' || field === 'subtype') {
+        if (!same(value,s[field])) return 'conflict';
+      } else if (field === 'cik' || /^issuer\s+id/i.test(line)) {
+        if (!sources.cik || value.padStart(10,'0') !== sources.cik) return 'conflict';
+        identified = true;
+      } else {
+        if (value !== id) return 'conflict';
+        identified = true;
+      }
+    }
+    if (same(line,s.name)) named = true;
+    if (normalized(line).startsWith(normalized(s.name) + ' ')) subjectSentence = true;
+    // Unknown date formats on an explicit effective-date label fail closed.
+    for (const match of line.matchAll(/\b(?:effective[ _-]+(?:date|from|on|as of|at)|valid from|as of|published on|observed[ _-]+at|(?:effective|published)(?=\s*[:=]|\s+\d))\b(?:\s*[:=]\s*|\s+|$)([^\s,;]*)/gi)) {
+      if (!currentDate(match[1].replace(/\.$/,''),observed)) ineligible = true;
+    }
+  }
+  if (!named && !subjectSentence) return 'conflict';
+  return ineligible ? 'ineligible' : named && identified ? 'labelled' : 'ordinary';
+}
 
 export async function retrieve(s: Subject, key: Template, sources: Sources, options: ProviderOptions, observed: Date): Promise<Retrieval> {
   const out: Retrieval = { records: [], errors: [] };
@@ -62,6 +130,24 @@ export async function retrieve(s: Subject, key: Template, sources: Sources, opti
     const source: RecordSource = { origin, url, selector, fields, locators, metrics: [] };
     out.records.push(source);
     return source;
+  }
+  function acceptDocument(origin: 'filing'|'document', url: string, id: string, html: string) {
+    const text = plain(html).slice(0,30_000);
+    const scope = documentScope(text,s,id,sources,observed);
+    if (scope === 'conflict') return conflict(origin);
+    if (scope === 'ineligible') { out.errors.push('ineligible_source_date'); return; }
+    if (hasCredential(text)) throw Error('unsafe_document');
+    if (origin === 'document' && scope === 'ordinary') {
+      // A server-pinned official URL also needs a stable identifier in its
+      // path or an independently corroborated issuer/registry binding.
+      const pinned = new URL(url).pathname.split('/').includes(id) ||
+        out.records.some(record => record.selector === id && !record.document);
+      if (!pinned) { out.errors.push('unverified_document'); return; }
+    }
+    const record = accept(origin,url,id);
+    record.document = text;
+    record.namedSentencesOnly = scope === 'ordinary';
+    return record;
   }
   // A name check is additional to the pinned service identifier. A ticker is never a join key.
   if (key === 'public_company' && sources.cik) await attempt('sec', async () => {
@@ -87,16 +173,13 @@ export async function retrieve(s: Subject, key: Template, sources: Sources, opti
     if (!/^\d{10}-\d{2}-\d{6}$/.test(accession) || !stableId(file) || !/\.html?$/i.test(file)) return;
     const filing = 'https://www.sec.gov/Archives/edgar/data/' + Number(cik) + '/' + accession.replaceAll('-', '') + '/' + file;
     await attempt('filing', async () => {
-      const text = plain(await get(filing, options, true));
-      if (!text.slice(0,12_000).split('\n').some(line => same(line,s.name) || same(line,'Name: ' + s.name))) return conflict('filing');
-      source.metrics.push('filings');
-      accept('filing', filing, cik).document = text.slice(0, 30_000);
+      if (acceptDocument('filing',filing,cik,await get(filing,options,true))) source.metrics.push('filings');
     });
     if (Number(list(recent.isXBRL)[i]) === 1) await attempt('financials', async () => {
       const url = 'https://data.sec.gov/api/xbrl/companyfacts/CIK' + cik + '.json';
       const data = object(JSON.parse(await get(url, options, true)));
       if (String(data.cik).padStart(10, '0') !== cik || !same(data.entityName, s.name)) return conflict('financials');
-      if (Object.keys(object(data.facts)).length) accept('sec', url, cik).metrics.push('financials');
+      if (hasFinancialFacts(data.facts, observed)) accept('sec', url, cik).metrics.push('financials');
     });
   });
   if (key === 'defi' && sources.llama) await attempt('llama', async () => {
@@ -139,20 +222,16 @@ export async function retrieve(s: Subject, key: Template, sources: Sources, opti
     if (!stableId(id) || type !== s.type || subtype !== s.subtype || !publicLink(url)) return conflict('directory');
     const row = object(JSON.parse(await get(url, options)));
     if (row.id !== id || !same(row.name, s.name) || row.type !== type || row.subtype !== subtype) return conflict('directory');
-    for (const key of ['effective_at','effective_date','effective_from','observed_at']) {
-      if (row[key] == null) continue;
-      const value = String(row[key]);
-      const date = utcCutoff(value.length === 10 ? value + 'T00:00:00Z' : value);
-      if (!date || date > utcCutoff(observed)!) {
+    const fields = object(row.fields);
+    if (contradictsPin(row,key,sources) || contradictsPin(fields,key,sources)) return conflict('directory');
+    for (const date of ['effective_at','effective_date','effective_from','observed_at']) {
+      if ([row[date],fields[date]].some(v => v != null && !currentDate(v,observed))) {
         out.errors.push('ineligible_source_date');
         return;
       }
     }
-    const fields = object(row.fields);
     if (('name' in fields && !same(fields.name,s.name)) || ('type' in fields && fields.type !== type) ||
-        ('subtype' in fields && fields.subtype !== subtype) ||
-        ('cik' in fields && sources.cik && fields.cik !== sources.cik) ||
-        ('chain_id' in fields && sources.chain && fields.chain_id !== sources.chain.id)) return conflict('directory');
+        ('subtype' in fields && fields.subtype !== subtype)) return conflict('directory');
     const data = accept('directory', url, id, fields);
     if (key === 'other') {
       data.fields.provider_ids = id;
@@ -167,16 +246,7 @@ export async function retrieve(s: Subject, key: Template, sources: Sources, opti
   if (sources.document) await attempt('document', async () => {
     const { url, id } = sources.document!;
     if (!stableId(id) || !publicLink(url)) return conflict('document');
-    const text = plain(await get(url, options)).slice(0, 30_000);
-    // Approved official extracts carry both identity headers. The body alone,
-    // a shared name, a link or a document's assertion of confidence is insufficient.
-    const lines = text.split('\n').slice(0, 8).map(line => normalized(line));
-    if (!lines.includes(normalized('Name: ' + s.name)) || !lines.includes(normalized('ID: ' + id)) ||
-        lines.some(line => line.startsWith('name:') && line !== normalized('Name: ' + s.name)) ||
-        lines.some(line => line.startsWith('id:') && line !== normalized('ID: ' + id)) ||
-        lines.some(line => line.startsWith('subtype:') && line !== normalized('Subtype: ' + s.subtype))) return conflict('document');
-    if (hasCredential(text)) throw Error('unsafe_document');
-    accept('document', url, id).document = text;
+    acceptDocument('document',url,id,await get(url,options));
   });
   return out;
 }

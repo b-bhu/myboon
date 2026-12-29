@@ -255,7 +255,7 @@ export async function loadEntityProfile(
   let timer: NodeJS.Timeout | undefined;
   try {
     const query = {
-      text: [approved.size ? SELECT_QUERY : '', durable ? MACHINE_QUERY : ''].filter(Boolean).join(' union all '),
+      text: durable ? (approved.size ? COMBINED_QUERY : MACHINE_QUERY) : SELECT_QUERY,
       values: approved.size ? [id, cutoff, [...approved]] : [id, cutoff],
       query_timeout: PROFILE_QUERY_MS,
     };
@@ -286,3 +286,5 @@ const SELECT_QUERY = `
 // The restricted function joins the exact approval interval at the same snapshot
 // and microsecond cutoff as the facts. No access to the staging or audit tables.
 const MACHINE_QUERY = `select * from atlas.read_approved_profiles($1::uuid, $2::timestamptz)`;
+const COMBINED_QUERY = `${MACHINE_QUERY} union all
+  select * from atlas.read_legacy_profiles($1::uuid, $2::timestamptz, $3::text[])`;

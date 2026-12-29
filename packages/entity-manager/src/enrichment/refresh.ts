@@ -20,6 +20,9 @@ const lists = ['aliases', 'official_links', 'official_repositories', 'networks',
   'dependencies', 'risks', 'leadership', 'exchange', 'ticker', 'provider_ids'];
 const measurement = /(?:[$€£¥]\s*\d|\d[\d,.]*\s*(?:%|usd|eur|eth|btc|bps|million|billion|trillion)|\b(?:tvl|market cap|spot price|volume|price|liquidity)\b.{0,25}\d)/i;
 const unsafe = /(?:\b(?:ignore|disregard|override)\b.{0,50}\b(?:instructions?|prompts?|rules?)\b|^(?:system|assistant|user):|<[^>]+>|[\x00-\x1f])/i;
+// Navigation text, contact invitations and generic identity statements do not
+// tell the reader what this subject actually does.
+const boilerplate = /(?:\b(?:refer to|visit|see|click|consult|check out|contact us|learn more|read more|for (?:more|further) (?:details|information))\b|\b(?:official (?:website|site)|coming soon|lorem ipsum|no (?:information|description)|not (?:available|provided))\b|is (?:a|an) (?:company|entity|organization)\.?$)/i;
 function validValue(field: string, raw: unknown, asOf: string) {
   const value = factValue(field, raw, asOf);
   if (value === null || (Array.isArray(value) && (!lists.includes(field) || value.length > 16))) return null;
@@ -30,8 +33,7 @@ function validValue(field: string, raw: unknown, asOf: string) {
     if (v.length > 800 || unsafe.test(v) || measurement.test(v) || /^(?:n\/?a|unknown|none|null|tbd|[-?]+)$/i.test(v.trim())) return null;
     if (field.startsWith('official_') && !publicLink(v)) return null;
     if (['ticker', 'token', 'gas_asset'].includes(field) && !/^[A-Za-z][A-Za-z0-9.-]{0,19}$/.test(v)) return null;
-    if (explanatory.includes(field) && ((v.match(/[\p{L}]+/gu)?.length ?? 0) < 4 ||
-        /(?:no (?:information|description)|not (?:available|provided)|coming soon|lorem ipsum|is (?:a|an) (?:company|entity|organization)\.?$)/i.test(v))) return null;
+    if (explanatory.includes(field) && ((v.match(/[\p{L}]+/gu)?.length ?? 0) < 4 || boilerplate.test(v.trim()))) return null;
   }
   const clean = (s: string) => s.normalize('NFC').trim().replace(/\s+/g,' ');
   return Array.isArray(value) ? [...new Set(value.map(clean))].sort() :
@@ -53,13 +55,15 @@ async function extract(llm: Llm, source: RecordSource, gaps: string[], subject: 
   return parsed.map(object);
 }
 
-function supported(field: string, value: unknown, quote: unknown, text: string, s: Subject): quote is string {
-  if (typeof quote !== 'string' || quote.length > 1000 || !text.split('\n').some(line => line.trim() === quote) ||
-      hasCredential(quote) || unsafe.test(quote)) return false;
+function supported(field: string, value: unknown, quote: unknown, source: RecordSource, s: Subject): quote is string {
+  if (typeof quote !== 'string' || quote.length > 1000 || !source.document || hasCredential(quote) || unsafe.test(quote)) return false;
   if (typeof value !== 'string' && typeof value !== 'number') return false;
   const line = normalized(quote);
-  if (line === normalized(field.replaceAll('_', ' ') + ': ' + value)) return true;
-  return explanatory.includes(field) && value === quote && line.startsWith(normalized(s.name) + ' ') &&
+  if (!source.namedSentencesOnly && line === normalized(field.replaceAll('_', ' ') + ': ' + value)) {
+    return source.document.split('\n').some(line => line.trim() === quote);
+  }
+  const complete = source.document.split(/\n|(?<=[.!?])\s+/).some(sentence => sentence.trim() === quote);
+  return complete && explanatory.includes(field) && value === quote && line.startsWith(normalized(s.name) + ' ') &&
     /^(?:provides|operates|builds|manufactures|develops|offers|produces|is a|is an) /.test(line.slice(normalized(s.name).length + 1));
 }
 
@@ -135,7 +139,7 @@ export async function refresh(subject: Subject, sources: Sources, options: Provi
         const { field, value, quote } = answer;
         if (typeof field !== 'string' || !gaps.includes(field)) continue;
         if (Object.keys(answer).some(k => !['field', 'value', 'quote'].includes(k)) ||
-            !supported(field, value, quote, source.document, subject)) {
+            !supported(field, value, quote, source, subject)) {
           hold(field, source, 'unsupported_citation');
           continue;
         }

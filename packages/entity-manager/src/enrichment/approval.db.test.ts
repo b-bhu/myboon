@@ -5,7 +5,7 @@ import { loadEntityProfile } from '../profile.js';
 import { loadReplayInputs } from '../worker.js';
 import { claim, finish, runEnrichmentPass, schedule, type EnrichmentOptions } from './jobs.js';
 import { refresh } from './refresh.js';
-import { company, fake, purpose, response, sources } from './fixtures.v1.js';
+import { company, document, fake, purpose, response, sources } from './fixtures.v1.js';
 
 const url = process.env.EM_TEST_ADMIN_URL?.trim() ?? '';
 const id = company.entity_id;
@@ -33,7 +33,7 @@ describe.skipIf(!url)('#1689 isolated approval boundaries', () => {
   const times = async (column: 'approved_at'|'revoked_at') => {
     const stamp = (expr: string) => "to_char((" + expr + ") at time zone 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')";
     const { rows } = await admin.query('select ' + stamp(column) + ' as exact,' +
-      stamp(column + " - interval '1 microsecond'") + ' as before from atlas.profile_batch_approvals');
+      stamp(column + " - interval '1 microsecond'") + ' as before from atlas.profile_batch_approvals order by ' + column + ' desc nulls last');
     return rows[0] as { exact: string; before: string };
   };
   beforeAll(async () => {
@@ -147,6 +147,67 @@ describe.skipIf(!url)('#1689 isolated approval boundaries', () => {
     const current = (await claim(worker))!;
     await admin.query("update atlas.entities set name='North Wing.US' where id=$1",[id]);
     expect((await finish(worker,current,await verify())).status).toBe('ineligible');
+    expect(await count()).toBe(0);
+  });
+
+  it('requires a still-approved explanation for optional deltas at the exact read cutoff', async () => {
+    const first = await finish(worker,await start(),await verify());
+    await runEnrichmentPass(worker,llm,{ ...opts,providerVersion:'2',fetchImpl:fake(response(company,{ industry:'Energy' })) });
+    expect(await count()).toBe(2);
+    await service.query("select atlas.revoke_profile_batch($1,$2,'operator')", [id,first.batch_id]);
+    const revoked = await times('revoked_at');
+    expect((await loadEntityProfile(worker,id,revoked.before)).profile?.fields.industry?.value).toBe('Energy');
+    expect((await loadEntityProfile(worker,id,revoked.exact)).availability).toBe('missing');
+    await runEnrichmentPass(worker,llm,{ ...opts,providerVersion:'3',fetchImpl:fake(response(company,{
+      description:'Manufactures industrial turbines for power plants.',
+    })) });
+    const again = await loadEntityProfile(worker,id,'2099-01-01T00:00:00Z');
+    expect(again.profile?.fields.industry?.value).toBe('Energy');
+    expect(again.profile?.fields.purpose).toBeUndefined();
+  });
+
+  it('keeps machine approvals visible alongside legacy overrides without granting raw reads', async () => {
+    await finish(worker,await start(),await verify());
+    await admin.query("insert into atlas.entity_knowledge(entity_id,batch_id,entity_type,fields,source_batch,recorded_at) values($1,'legacy','organization',$2,'archive',now())",
+      [id,{industry:{value:'Archive',sources:['official']}}]);
+    const approvals = [{entity_id:id,batch_id:'legacy',approved_at:'2020-01-01T00:00:00Z'}];
+    const read = (pool: pg.Pool) => loadEntityProfile(pool,id,'2099-01-01T00:00:00Z',approvals,true);
+    await expect(worker.query('select * from atlas.entity_knowledge')).rejects.toThrow();
+    const restricted = await read(worker);
+    expect(restricted.profile?.fields.purpose?.value).toBe(purpose);
+    expect(restricted.profile?.fields.industry).toBeUndefined();
+    expect((await read(admin)).profile?.fields).toMatchObject({purpose:{value:purpose},industry:{value:'Archive'}});
+  });
+
+  it.each([
+    ['Effective from: 2099-08-10','document'],
+    ['Name: Other Bank\nID: 90','document'],
+    ['Effective from: 2099-08-10','filing'],
+    ['Name: Other Bank\nCIK: 0000000090','filing'],
+  ])('rejects %s beyond the opening lines of a %s',async (section,kind) => {
+    await enroll();
+    const cik = '0001234567';
+    const header = kind === 'filing' ? 'CIK: ' + cik : 'ID: 31';
+    const text = ['Name: North Wing',header,...Array(10).fill('Other disclosures'),section,'Purpose: ' + purpose].join('\n');
+    const fetchImpl = async (url: string|URL|Request) => String(url).includes('submissions') ? fake({
+      name:company.name,cik,filings:{recent:{form:['10-K'],accessionNumber:['0001234567-26-123456'],primaryDocument:['wing.htm']}},
+    })() : new Response(text);
+    const extract = vi.fn(async () => JSON.stringify([{field:'purpose',value:purpose,quote:'Purpose: ' + purpose}]));
+    await runEnrichmentPass(worker,extract,{ ...opts,secAgent:'fixture',fetchImpl,registry:{[id]:kind === 'filing' ? {cik} : {document}} });
+    expect(await count()).toBe(0);
+    expect((await loadEntityProfile(worker,id,'2099-01-01T00:00:00Z')).availability).toBe('missing');
+    expect(extract).not.toHaveBeenCalled();
+  });
+
+  it('quarantines an issuer mismatch even when its pinned SEC provider is down',async () => {
+    await enroll();
+    const fetchImpl = async (url: string|URL|Request) => {
+      if (String(url).includes('sec.gov')) throw Error('unavailable');
+      return fake(response(company,{purpose,issuer_id:'0009999999'}))();
+    };
+    const result = await runEnrichmentPass(worker,llm,{ ...opts,secAgent:'fixture',fetchImpl,
+      registry:{ [id]:{ ...sources,cik:'0001234567' } } });
+    expect(result).toEqual({review:1});
     expect(await count()).toBe(0);
   });
 

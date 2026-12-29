@@ -145,16 +145,42 @@ create function atlas.read_approved_profiles(p_entity uuid, p_cutoff timestamptz
 returns table(entity_id uuid, batch_id text, entity_type text, proposed_subtype text, fields jsonb,
   research jsonb, review_flags jsonb, source_batch text, recorded_at text)
 language sql stable security definer set search_path = '' as $$
-  select k.entity_id, k.batch_id::text, k.entity_type::text, k.proposed_subtype::text, k.fields, k.research,
-    k.review_flags, k.source_batch, to_char(k.recorded_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
-  from atlas.entity_knowledge k
-  join atlas.profile_batch_approvals a on a.entity_id = k.entity_id and a.batch_id = k.batch_id::text
-  join atlas.profile_identities i on i.id = a.identity_id and i.entity_id = k.entity_id and i.subtype = k.proposed_subtype
-  join atlas.entities e on e.id = k.entity_id and e.type = k.entity_type and e.name = i.name and e.status = 'active'
-  where k.entity_id = p_entity and k.recorded_at <= p_cutoff and a.approved_at <= p_cutoff
-    and i.approved_at <= p_cutoff and (a.revoked_at is null or a.revoked_at > p_cutoff)
-    and (i.revoked_at is null or i.revoked_at > p_cutoff)
+  -- Optional deltas can outlive the batch that supplied their minimum. Check
+  -- that the same identity still has a usable explanation at this cutoff.
+  with eligible as (
+    select a.identity_id, k.entity_id, k.batch_id::text, k.entity_type::text, k.proposed_subtype::text,
+      k.fields, k.research, k.review_flags, k.source_batch, k.recorded_at
+    from atlas.entity_knowledge k
+    join atlas.profile_batch_approvals a on a.entity_id = k.entity_id and a.batch_id = k.batch_id::text
+    join atlas.profile_identities i on i.id = a.identity_id and i.entity_id = k.entity_id and i.subtype = k.proposed_subtype
+    join atlas.entities e on e.id = k.entity_id and e.type = k.entity_type and e.name = i.name and e.status = 'active'
+    where k.entity_id = p_entity and k.recorded_at <= p_cutoff and a.approved_at <= p_cutoff and k.review_flags = '[]'
+      and i.approved_at <= p_cutoff and (a.revoked_at is null or a.revoked_at > p_cutoff)
+      and (i.revoked_at is null or i.revoked_at > p_cutoff)
+  )
+  select k.entity_id,k.batch_id,k.entity_type,k.proposed_subtype,k.fields,k.research,k.review_flags,k.source_batch,
+    to_char(k.recorded_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+  from eligible k where exists (
+    select 1 from eligible m where m.identity_id = k.identity_id and m.fields ?| array['description','purpose','business']
+  )
 $$;
+
+-- A fresh installation intentionally grants no raw export access. Respect
+-- existing column grants and RLS when combining legacy and machine approvals,
+-- without letting missing legacy privileges suppress the machine results.
+create function atlas.read_legacy_profiles(p_entity uuid, p_cutoff timestamptz, p_batches text[])
+returns table(entity_id uuid, batch_id text, entity_type text, proposed_subtype text, fields jsonb,
+  research jsonb, review_flags jsonb, source_batch text, recorded_at text)
+language plpgsql stable security invoker set search_path = '' as $$
+begin
+  return query
+    select k.entity_id,k.batch_id::text,k.entity_type::text,k.proposed_subtype::text,k.fields,k.research,
+      k.review_flags,k.source_batch::text,to_char(k.recorded_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+    from atlas.entity_knowledge k join atlas.entities e on e.id = k.entity_id and e.type = k.entity_type
+    where k.entity_id = p_entity and k.recorded_at <= p_cutoff and k.batch_id::text = any(p_batches)
+      and not starts_with(k.batch_id::text,'machine.');
+exception when insufficient_privilege then return;
+end $$;
 
 -- Schedule from committed handoffs, never inside the decision transaction.
 -- The queue watermark is captured before verification. Signals arriving during
@@ -339,11 +365,13 @@ end $$;
 revoke all on function atlas.approve_profile_identity(uuid,text,text,uuid), atlas.revoke_profile_identity(uuid,text),
   atlas.revoke_profile_batch(uuid,text,text), atlas.protect_profile_batch(), atlas.withdraw_profile_mapping(),
   atlas.schedule_profile_refresh(jsonb,text), atlas.claim_profile_refresh(), atlas.profile_delta(uuid,jsonb,boolean),
-  atlas.finish_profile_refresh(uuid,uuid,jsonb), atlas.read_approved_profiles(uuid,timestamptz)
+  atlas.finish_profile_refresh(uuid,uuid,jsonb), atlas.read_approved_profiles(uuid,timestamptz),
+  atlas.read_legacy_profiles(uuid,timestamptz,text[])
   from public, anon, authenticated, atlas_analyst, analyst_worker, entity_worker, service_role;
 grant execute on function atlas.approve_profile_identity(uuid,text,text,uuid), atlas.revoke_profile_identity(uuid,text),
   atlas.revoke_profile_batch(uuid,text,text) to service_role;
 grant execute on function atlas.schedule_profile_refresh(jsonb,text), atlas.claim_profile_refresh(),
-  atlas.finish_profile_refresh(uuid,uuid,jsonb), atlas.read_approved_profiles(uuid,timestamptz)
+  atlas.finish_profile_refresh(uuid,uuid,jsonb), atlas.read_approved_profiles(uuid,timestamptz),
+  atlas.read_legacy_profiles(uuid,timestamptz,text[])
   to entity_worker, service_role;
 commit;

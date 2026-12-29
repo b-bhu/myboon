@@ -14,8 +14,9 @@ describe('#1689 field validation and retrieval', () => {
       if (String(url).includes('submissions')) return fake({ ...sec, filings: { recent: {
         form: ['10-K'], accessionNumber: ['0001234567-26-123456'], primaryDocument: ['wing.htm'], isXBRL: [1],
       } } })();
-      if (String(url).includes('companyfacts')) return fake({ cik: 1234567, entityName: company.name, facts: { us_gaap: {} } })();
-      return new Response(doc);
+      if (String(url).includes('companyfacts')) return fake({ cik: 1234567, entityName: company.name,
+        facts: { 'us-gaap': { Assets: { units: { USD: [{ val: 8231752, end:'2025-12-31',filed:'2026-01-02' }] } } } } })();
+      return new Response(doc.replace('ID: 31','CIK: ' + sec.cik));
     });
     const extractor = vi.fn(async () => JSON.stringify([
       { field: 'purpose', value: purpose, quote: 'Purpose: ' + purpose },
@@ -34,6 +35,39 @@ describe('#1689 field validation and retrieval', () => {
     expect(r.coverage).toMatchObject({ risks:'review', leadership:'review', products:'not_reported' });
     expect(r.research.map(route => route.metric)).toEqual(['filings','financials']);
     expect(JSON.stringify(r)).not.toContain('evil.example');
+    expect(JSON.stringify(r)).not.toContain('8231752');
+  });
+
+  it.each([
+    { 'us-gaap': {} },
+    { 'us-gaap': { Assets: { units: { USD: [] } } } },
+    { 'us-gaap': { Assets: { units: { USD: [{ val: 2000, end:'2099-01-01',filed:'2099-01-01' }] } } } },
+    { 'us-gaap': { Assets: { units: { USD: [{ val: 'N/A', end:'2025-12-31',filed:'2026-01-02' }] } } } },
+  ])('does not advertise an empty or unusable SEC route',async facts => {
+    const fetchImpl = async (url: string|URL|Request) => {
+      if (String(url).includes('submissions')) return fake({ ...sec, filings:{ recent:{
+        form:['10-K'],accessionNumber:['0001234567-26-123456'],primaryDocument:['wing.htm'],isXBRL:[1],
+      } } })();
+      if (String(url).includes('companyfacts')) return fake({ cik:1234567, entityName:company.name, facts })();
+      return new Response(company.name);
+    };
+    const r = await refresh(company,{cik:sec.cik},{llm,fetchImpl,secAgent:'fixture'});
+    expect(r.research.map(route => route.metric)).toEqual(['filings']);
+  });
+
+  it('uses only exact subject sentences from a pinned ordinary official page',async () => {
+    const sentence = 'North Wing manufactures industrial wind turbines.';
+    const extractor = async () => JSON.stringify([
+      {field:'purpose',value:sentence,quote:sentence},
+      {field:'industry',value:'Banking',quote:'Industry: Banking'},
+    ]);
+    const page = '<h1>North Wing</h1><p>' + sentence + ' Read our news.</p><p>Industry: Banking</p>';
+    const read = (text:string) => refresh(company,{document},{llm:extractor,fetchImpl:async () => new Response(text)});
+    const valid = await read(page);
+    expect(valid.fields.purpose?.value).toBe(sentence);
+    expect(valid.fields.industry).toBeUndefined();
+    expect((await read(page.replaceAll('North Wing','North Wing.US'))).fields.purpose).toBeUndefined();
+    expect((await read('<p>Effective from: 2099-01-01</p>' + page)).fields.purpose).toBeUndefined();
   });
 
   it('quarantines stale identifiers and unrelated issuers with the same ticker', async () => {
@@ -116,5 +150,8 @@ describe('#1689 field validation and retrieval', () => {
     expect(r.fields.purpose).toBeUndefined();
     const empty = await refresh(company,sources,{ llm,fetchImpl: fake(response(company,{ description:'North Wing is a company.' })) });
     expect(empty.coverage.description).toBe('review');
+    const redirect = await refresh(company,sources,{ llm,fetchImpl: fake(response(company,{purpose:'Please refer to the official website.'})) });
+    expect(redirect.fields.purpose).toBeUndefined();
+    expect(redirect.coverage.purpose).toBe('review');
   });
 });
