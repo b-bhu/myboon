@@ -76,7 +76,7 @@ export function useBrowseBack(
 }
 
 export function BrowseHeader({
-  session, onBack, tabs, connected, onSearch, searchRef, title,
+  session, onBack, tabs, connected, onSearch, searchRef, title, onWatch, watchRef,
 }: {
   session: Navigation;
   onBack: () => void;
@@ -84,6 +84,8 @@ export function BrowseHeader({
   connected: boolean;
   onSearch: () => void;
   searchRef: RefObject<View | null>;
+  onWatch: () => void;
+  watchRef: RefObject<View | null>;
   title?: string;
 }) {
   const router = useRouter();
@@ -106,7 +108,7 @@ export function BrowseHeader({
           {title ? <Text accessibilityRole="header" style={styles.title}>{title}</Text> : (
             <>
               <AppTopBarLogo logoHeight={28} />
-              {width >= 200 + fontScale * 110 ? <Text style={styles.brandText}>Polymarket</Text> : null}
+              {width >= 244 + fontScale * 110 ? <Text style={styles.brandText}>Polymarket</Text> : null}
             </>
           )}
         </View>
@@ -118,6 +120,10 @@ export function BrowseHeader({
           style={styles.control}
         >
           <MaterialIcons name="search" size={24} color={semantic.text.primary} />
+        </Pressable>
+        <Pressable ref={watchRef} accessibilityRole="button" accessibilityLabel="Watchlist"
+          onPress={onWatch} style={styles.control}>
+          <MaterialIcons name="bookmark-border" size={23} color={semantic.text.primary} />
         </Pressable>
         <AppProfileButton
           onPress={() => router.push({ pathname: '/', params: { openApp: 'polymarket' } })}

@@ -20,6 +20,7 @@ import Svg, { Line, Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionTray } from '@/components/ui/ActionTray';
 import { UniversalSearch } from './UniversalSearch';
+import { Watchlist } from './Watchlist';
 import { destinations, useNavigationSession, type Destination } from './navigationSession';
 import { BrowseHeader, BrowseCarousel, BrowseRows, useBrowseBack, type BrowseRow } from './PolymarketBrowseShell';
 import { DiscoverCard, DiscoverRound, Heading, Shortcut } from './DiscoverCards';
@@ -748,6 +749,16 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
   const selectedLeague = preview ? state.league : legacyLeague;
   const [featuredIndex, setFeaturedIndex] = useState(0);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [watchOpen, setWatchOpen] = useState(false);
+  const watchRef = useRef<View>(null);
+  const watchBack = useRef<(() => boolean) | null>(null);
+  const closeWatch = useCallback(() => {
+    setWatchOpen(false);
+    requestAnimationFrame(() => {
+      const tag = findNodeHandle(watchRef.current);
+      if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+    });
+  }, []);
   const [allMarkets, setAllMarkets] = useState(false);
   const [calendar, setCalendar] = useState(false);
   const calendarRef = useRef<View>(null);
@@ -764,6 +775,10 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
   const searchRef = useRef<View>(null);
   const inspectingSearch = useRef(false);
   const dismissSheet = useCallback(() => {
+    if (watchOpen) {
+      if (!watchBack.current?.()) closeWatch();
+      return true;
+    }
     if (searchOpen) {
       if (finderBack.current?.()) return true;
       setSearchOpen(false);
@@ -776,7 +791,7 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       closeTrending();
     } else return false;
     return true;
-  }, [searchOpen, leagueOpen, trending, closeTrending]);
+  }, [searchOpen, leagueOpen, trending, closeTrending, watchOpen, closeWatch]);
   const { remember, tabs, onBack, leaguesRef, leagueCards, leagueInvoker } = useBrowseBack(preview, session, dismissSheet);
   useFocusEffect(useCallback(() => {
     if (!preview) return;
@@ -1172,8 +1187,8 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <View
           style={styles.scroll}
-          accessibilityElementsHidden={searchOpen || leagueOpen}
-          importantForAccessibility={searchOpen || leagueOpen ? 'no-hide-descendants' : 'auto'}
+          accessibilityElementsHidden={searchOpen || leagueOpen || watchOpen}
+          importantForAccessibility={searchOpen || leagueOpen || watchOpen ? 'no-hide-descendants' : 'auto'}
         >
           <BrowseHeader
             session={trending ? { ...session, select: name => { closeTrending(); select(name); } } : session}
@@ -1181,6 +1196,8 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
             tabs={tabs}
             title={trending ? 'Trending predictions' : leagueTitle}
             searchRef={searchRef}
+            watchRef={watchRef}
+            onWatch={() => setWatchOpen(true)}
             onSearch={() => { setCalendar(false); setAllMarkets(false); setSearchOpen(true); }}
             connected={Boolean(walletKey)}
           />
@@ -1210,6 +1227,8 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
             <SportsHub session={session} bottom={insets.bottom} remember={remember} fallback={browseList} />
           ) : browseList}
         </View>
+        {watchOpen && <Watchlist walletKey={walletKey} onBack={closeWatch} dismissPanel={watchBack}
+          onDiscover={() => { closeWatch(); closeTrending(); select('Discover'); }} />}
         <UniversalSearch
           visible={searchOpen}
           allMarkets={allMarkets}

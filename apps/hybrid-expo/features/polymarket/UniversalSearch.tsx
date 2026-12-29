@@ -28,6 +28,7 @@ type Props = {
   restoreFocusRef: RefObject<View | null>;
   allMarkets?: boolean;
   calendar?: boolean;
+  initialCriteria?: FinderCriteria;
   dismissPanel?: RefObject<(() => boolean) | null>;
 };
 
@@ -52,7 +53,7 @@ export function UniversalSearch({ visible, onClose, restoreFocusRef, dismissPane
   }, [dismissPanel, visible, panel]);
   useLayoutEffect(() => { show(null); setMode(undefined); }, [props.walletKey]);
   return (
-    <ActionTray visible={visible} title={panel ?? ((mode ?? props.calendar) ? 'Calendar in UTC'
+    <ActionTray visible={visible} title={panel ?? ((mode ?? (props.initialCriteria?.milestone !== undefined || props.calendar)) ? 'Calendar in UTC'
       : props.allMarkets ? 'All markets' : 'Search Polymarket')}
       onDismiss={() => panel ? show(null) : onClose()}
       restoreFocusRef={restoreFocusRef} scrollable={false} backHandledByParent>
@@ -71,8 +72,8 @@ function Chip({ label, selected, press }: { label: string; selected: boolean; pr
   );
 }
 
-function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMarkets = false, calendar, setMode,
-  panel, show, guestSaved, setGuestSaved }: Pick<Props, 'walletKey' | 'destination' | 'onInspect' | 'allMarkets' | 'calendar'> & {
+function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMarkets = false, calendar, initialCriteria, setMode,
+  panel, show, guestSaved, setGuestSaved }: Pick<Props, 'walletKey' | 'destination' | 'onInspect' | 'allMarkets' | 'calendar' | 'initialCriteria'> & {
     setMode: (calendar: boolean) => void;
     guest: string[]; setGuest: (list: string[]) => void; guestSaved: SavedSearch[]; setGuestSaved: (list: SavedSearch[]) => void;
     panel: Panel | null; show: (panel: Panel | null) => void;
@@ -80,11 +81,11 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
   const router = useRouter();
   const key = walletKey?.toLowerCase();
   const [recent, setRecent] = useState(() => key ? walletRecents.get(key) ?? [] : guest);
-  const [text, setText] = useState('');
-  const [scope, setScope] = useState<SearchScope>(allMarkets || destination === 'Discover' ||
-    (calendar && destination === 'More') ? 'Everywhere' : destination);
-  const [milestone, setMilestone] = useState<Milestone | undefined>(calendar ? 'all' : undefined);
-  const [finder, setFinder] = useState(() => calendar ? { ...defaults(), sort: 'soon' as const } : defaults(allMarkets));
+  const [text, setText] = useState(initialCriteria?.text ?? '');
+  const [scope, setScope] = useState<SearchScope>(initialCriteria?.scope ?? (allMarkets || destination === 'Discover' ||
+    (calendar && destination === 'More') ? 'Everywhere' : destination));
+  const [milestone, setMilestone] = useState<Milestone | undefined>(initialCriteria?.milestone ?? (calendar ? 'all' : undefined));
+  const [finder, setFinder] = useState(() => initialCriteria?.finder ?? (calendar ? { ...defaults(), sort: 'soon' as const } : defaults(allMarkets)));
   const [categories, setCategories] = useState(false);
   const query = text.trim().replace(/\s+/g, ' ');
   const criteria = { text: query, scope, shortcut: null, finder, milestone };
@@ -121,7 +122,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
     <View style={styles.body}>
       <View style={panel ? styles.hidden : styles.inputRow}>
         <MaterialIcons name="search" size={21} color={semantic.text.dim} />
-        <TextInput autoFocus={!allMarkets && !calendar} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
+        <TextInput autoFocus={!allMarkets && !calendar && !initialCriteria} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
           placeholder="Team, coin, person, or question" placeholderTextColor={semantic.text.dim}
           accessibilityLabel="Search Polymarket" value={text} style={styles.input}
           onChangeText={value => { setText(value); setCategories(false); }} onSubmitEditing={commit} />
@@ -164,7 +165,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
               choose('Everywhere');
               setFinder(defaults(allMarkets));
             }}
-            landing={!query && !allMarkets && !custom ? <>
+            landing={!query && !allMarkets && !custom && !initialCriteria ? <>
               {!!recent.length && <>
                 <View style={styles.row}>
                   <Text style={[styles.heading, styles.flex]}>Recent searches</Text>

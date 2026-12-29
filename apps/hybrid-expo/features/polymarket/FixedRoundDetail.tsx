@@ -6,6 +6,7 @@ import {
   useWindowDimensions, View,
 } from 'react-native';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
+import { SaveButton } from './WatchSave';
 import { semantic, tokens } from '@/theme';
 import { readVenueAccess } from './accessReads';
 import { fastAssets } from './catalog/config';
@@ -159,6 +160,14 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
       <View style={s.row}>
         <Text style={[s.action, s.flex]}>{fastAssets[round.series.asset]}   {round.series.interval}</Text>
         <Text style={s.meta}>{heading}</Text>
+        {round.version && <SaveButton selection={{
+          title: round.question, question: round.question, label: side, category: 'Crypto', series: round.series,
+          probability: quote.probability, target: {
+            rootEventId: round.row.id, eventId: round.row.id, marketId: round.marketId, version: round.version,
+            assetId: asset, conditionId: link.conditionId, roundSlug: link.roundSlug,
+            side: (asset === link.upId) === round.upFirst ? 'yes' : 'no',
+          },
+        }} />}
       </View>
       <Text accessibilityRole="header" style={s.heading}>{round.question}</Text>
       <Text style={s.meta}>{windowText(start, end)}</Text>
