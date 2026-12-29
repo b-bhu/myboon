@@ -6,10 +6,13 @@ import {
   type MarketChartToolbarProps,
 } from '@/features/charts/market-chart-toolbar';
 import { marketChartTheme } from '@/features/charts/market-chart.theme';
-import type { MarketChartProps } from '@/features/charts/market-chart.types';
+import { PriceChartPanel, priceProps } from './price-chart';
+import type { LegacyMarketChartProps, MarketChartV2Props } from '@/features/charts/market-chart.types';
 
-export interface MarketChartPanelProps
-  extends Omit<MarketChartProps, 'mode'>,
+export type MarketChartPanelProps = LegacyPanelProps | MarketChartV2Props;
+
+interface LegacyPanelProps
+  extends Omit<LegacyMarketChartProps, 'mode'>,
     Omit<MarketChartToolbarProps, 'price'> {
   /** The price at the left of the toolbar. Defaults to the latest close, formatted. */
   readonly price?: MarketChartToolbarProps['price'];
@@ -20,7 +23,11 @@ export interface MarketChartPanelProps
  * candles/line switch right. A dumb component: the screen passes the candles,
  * the mode, the intervals and the formatters; it fetches nothing.
  */
-export function MarketChartPanel({
+export function MarketChartPanel(props: MarketChartPanelProps) {
+  return props.preset === 'v2' ? <PriceChartPanel {...priceProps(props)} /> : <LegacyPanel {...props} />;
+}
+
+function LegacyPanel({
   price,
   timeframes,
   timeframeKey,
@@ -29,7 +36,7 @@ export function MarketChartPanel({
   onModeChange,
   extraControls,
   ...chartProps
-}: MarketChartPanelProps) {
+}: LegacyPanelProps) {
   const latest = chartProps.candles.at(-1);
   const priceText = price ?? (latest ? chartProps.formatPrice(latest.close) : '—');
 

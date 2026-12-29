@@ -1,4 +1,4 @@
-import type { MarketCandle } from '@/features/charts/market-chart.types';
+import type { MarketCandle, MarketPoint } from '@/features/charts/market-chart.types';
 
 export type MarketCandleValidationCode =
   | 'invalid-time'
@@ -52,7 +52,7 @@ export function normalizeMarketCandles(
 export function validateMarketCandle(
   candle: MarketCandle,
 ): MarketCandleValidationCode | null {
-  if (!Number.isFinite(candle.timeMs)) return 'invalid-time';
+  if (!candle || !Number.isFinite(candle.timeMs)) return 'invalid-time';
   if (
     !Number.isFinite(candle.open)
     || !Number.isFinite(candle.high)
@@ -76,4 +76,23 @@ export function validateMarketCandle(
     return 'invalid-volume';
   }
   return null;
+}
+
+export function normalizeMarketPoints(input: readonly MarketPoint[]) {
+  const issues: { index: number; code: 'invalid-time' | 'invalid-value' }[] = [];
+  const byTime = new Map<number, MarketPoint>();
+  const duplicates = new Set<number>();
+  input.forEach((point, index) => {
+    if (!point || !Number.isFinite(point.timeMs)) issues.push({ index, code: 'invalid-time' });
+    else if (!Number.isFinite(point.value)) issues.push({ index, code: 'invalid-value' });
+    else {
+      if (byTime.has(point.timeMs)) duplicates.add(point.timeMs);
+      byTime.set(point.timeMs, { timeMs: point.timeMs, value: point.value });
+    }
+  });
+  return {
+    points: Array.from(byTime.values()).sort((a, b) => a.timeMs - b.timeMs),
+    issues,
+    duplicateTimes: Array.from(duplicates).sort((a, b) => a - b),
+  };
 }

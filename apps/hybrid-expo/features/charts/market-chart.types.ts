@@ -51,7 +51,8 @@ export interface MarketChartViewport {
   readonly atLiveEdge: boolean;
 }
 
-export interface MarketChartProps {
+export interface LegacyMarketChartProps {
+  readonly preset?: undefined;
   readonly overlay?: (geometry: import('./market-chart.geometry').MarketChartGeometry) => React.ReactNode;
   readonly includePrices?: readonly number[];
   readonly initialRange?: MarketChartViewport;
@@ -97,3 +98,115 @@ export interface IndexViewport {
   /** Exclusive fractional candle-slot index. */
   readonly end: number;
 }
+
+export interface MarketPoint {
+  readonly timeMs: number;
+  readonly value: number;
+}
+export type MarketSample = MarketPoint | MarketCandle;
+export type MarketSeries =
+  | { readonly kind: 'points'; readonly data: readonly MarketPoint[] }
+  | { readonly kind: 'candles'; readonly data: readonly MarketCandle[] };
+
+export interface MarketInterval {
+  readonly id: string;
+  readonly label: string;
+  readonly durationMs: number;
+}
+export interface IntervalIntent {
+  readonly marketKey: string;
+  readonly seriesKey: string;
+  readonly targetId: string;
+  readonly requestId: string;
+  readonly focalTimeMs: number;
+  readonly relativeX: number;
+  readonly visibleDurationMs: number;
+  readonly atLiveEdge: boolean;
+  readonly reason: 'select' | 'pinch' | 'reset';
+}
+export interface MarketLevel {
+  readonly id: string;
+  readonly value: number;
+  readonly label: string;
+  readonly accessibilityLabel: string;
+  readonly tone?: 'accent' | 'positive' | 'negative' | 'neutral';
+}
+export type LevelVisibility = Readonly<Record<string, boolean>>;
+export interface MarketDrawing {
+  readonly id: string;
+  readonly kind: string;
+  readonly anchors: readonly MarketPoint[];
+}
+export interface MarketStudy {
+  readonly id: string;
+  readonly parameters: Readonly<Record<string, number | boolean | string>>;
+}
+export interface MarketChartAction {
+  readonly id: string;
+  readonly label: string;
+  readonly icon?: React.ReactNode;
+  readonly disabled?: boolean;
+  readonly selected?: boolean;
+  readonly onPress?: () => void;
+}
+export type ChartProjection = import('./price-chart.geometry').PriceProjection;
+export interface MarketLayerState {
+  readonly drawings?: readonly MarketDrawing[];
+  readonly onDrawingsChange?: (next: readonly MarketDrawing[]) => void;
+  readonly studies?: readonly MarketStudy[];
+  readonly onStudiesChange?: (next: readonly MarketStudy[]) => void;
+}
+export interface MarketLayer {
+  /** Local plot coordinates. Keep transient drafts in the injected layer. */
+  readonly render?: (plot: ChartProjection, state: MarketLayerState) => React.ReactNode;
+  readonly hitHandle?: (plot: ChartProjection, x: number, y: number) => string | null;
+  readonly hitTest?: (plot: ChartProjection, x: number, y: number) => string | null;
+  readonly edit?: (id: string, point: MarketPoint, phase: 'start' | 'move' | 'end', state: MarketLayerState) => void;
+  readonly cancel?: (id: string) => void;
+}
+interface PriceOptions extends MarketLayerState, Omit<LegacyMarketChartProps, 'preset' | 'candles' | 'mode' | 'initialRange'> {
+  readonly marketKey: string;
+  readonly initialRange?: import('./price-chart.geometry').PriceRange;
+  /** Grow to the host's available height after measuring controls and retained copy. */
+  readonly fitContainer?: boolean;
+  readonly liveQuote?: number | null;
+  readonly formatInspectionTime?: (timeMs: number) => string;
+  readonly onPointSelectionChange?: (selection: (MarketPoint & { readonly index: number }) | null) => void;
+  readonly maximumVisibleCandles?: number;
+  readonly intervals?: readonly MarketInterval[];
+  readonly activeIntervalId?: string;
+  readonly startingIntervalId?: string;
+  /** Only these targets have real data. Omit to keep density-only pinch. */
+  readonly autoIntervalIds?: readonly string[];
+  readonly ceilingIntervalId?: string;
+  readonly onIntervalRequest?: (intent: IntervalIntent) => void;
+  /** Pass null after cancellation or failure to allow another intent. */
+  readonly pendingInterval?: IntervalIntent | null;
+  readonly onResetRequests?: () => void;
+  /** A supplied ID cancels only that generation. */
+  readonly onCancelInterval?: (requestId?: string) => void;
+  /** Include in the same immutable snapshot as a matching target series. */
+  readonly transition?: IntervalIntent;
+  /** Jump to the oldest loaded window and let the normal paging threshold request more. */
+  readonly historySignal?: number;
+  readonly historyCursor?: string | number;
+  readonly levels?: readonly MarketLevel[];
+  readonly levelsTitle?: string;
+  readonly levelVisibility?: LevelVisibility;
+  readonly onLevelVisibilityChange?: (next: LevelVisibility) => void;
+  readonly layer?: MarketLayer;
+  readonly actions?: readonly MarketChartAction[];
+  readonly editingActions?: readonly MarketChartAction[];
+  readonly onModeChange?: (mode: MarketChartMode) => void;
+  readonly showZoom?: boolean;
+  readonly showReset?: boolean;
+}
+export type PriceChartProps = PriceOptions & (
+  | { readonly series: Extract<MarketSeries, { kind: 'candles' }>; readonly mode: MarketChartMode }
+  | { readonly series: Extract<MarketSeries, { kind: 'points' }>; readonly mode: 'line' }
+);
+export type MarketChartV2Props = { readonly preset: 'v2' } & (
+  | PriceChartProps
+  | (PriceOptions & { readonly candles: readonly MarketCandle[]; readonly mode: MarketChartMode })
+);
+export type MarketChartProps = LegacyMarketChartProps | MarketChartV2Props;

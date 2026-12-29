@@ -238,6 +238,7 @@ export function buildCandlestickPaths(
     const lowY = yForPrice(geometry, candle.low);
     const openY = yForPrice(geometry, candle.open);
     const closeY = yForPrice(geometry, candle.close);
+    if (![x, highY, lowY, openY, closeY, geometry.candleWidth].every(Number.isFinite)) continue;
     const bodyTop = Math.min(openY, closeY);
     const bodyHeight = Math.max(1, Math.abs(openY - closeY));
     const halfWidth = geometry.candleWidth / 2;
@@ -268,7 +269,8 @@ export function buildLinePath(
     if (!candle) continue;
     const x = xForCandleIndex(geometry, index);
     if (x < geometry.plotLeft || x > geometry.plotRight) continue;
-    path += `${path ? 'L' : 'M'}${round(x)},${round(yForPrice(geometry, candle.close))}`;
+    const y = yForPrice(geometry, candle.close);
+    if (Number.isFinite(x) && Number.isFinite(y)) path += `${path ? 'L' : 'M'}${round(x)},${round(y)}`;
   }
   return path;
 }
@@ -290,7 +292,7 @@ export function buildVolumePaths(
     index += 1
   ) {
     const candle = candles[index];
-    if (!candle || !candle.volume) continue;
+    if (!candle || !candle.volume || candle.volume < 0 || !Number.isFinite(candle.volume)) continue;
     const x = xForCandleIndex(geometry, index);
     if (x < geometry.plotLeft - barWidth || x > geometry.plotRight + barWidth) continue;
     const height = Math.max(
@@ -301,6 +303,7 @@ export function buildVolumePaths(
     const left = x - barWidth / 2;
     const right = x + barWidth / 2;
     const top = geometry.volumeBottom - height;
+    if (![left, right, top, height].every(Number.isFinite)) continue;
     const radius = rounded ? Math.min(2, height, barWidth / 2) : 0;
     const cap = radius ? [
       `V${round(top + radius)}Q${round(left)},${round(top)} ${round(left + radius)},${round(top)}`,
