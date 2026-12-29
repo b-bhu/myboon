@@ -8,13 +8,17 @@ const idle = emptyMarketState();
 /** Tie one public subscription to the focused screen and the exact selected assets. */
 export function usePolymarketMarketStream(
   assetIds: readonly string[],
-  { books = true, enabled = true, conditionId }: { books?: boolean; enabled?: boolean; conditionId?: string } = {},
+  { books = true, enabled = true, conditionId, refreshKey }: {
+    books?: boolean; enabled?: boolean; conditionId?: string; refreshKey?: number;
+  } = {},
 ): MarketState {
   const ids = enabled ? [...new Set(assetIds.filter(Boolean))].sort().join(',') : '';
   // A resolved contract stays resolved across focus and tab changes. Only
   // report it to consumers currently watching that exact asset.
   const resolved = useRef(new Set<string>());
-  const [current, setCurrent] = useState<{ ids: string; books: boolean; state: MarketState; conditionId?: string }>();
+  const [current, setCurrent] = useState<{
+    ids: string; books: boolean; state: MarketState; conditionId?: string; refreshKey?: number;
+  }>();
 
   useFocusEffect(useCallback(() => {
     if (!ids) return;
@@ -25,7 +29,7 @@ export function usePolymarketMarketStream(
         if (!active.length) return;
         stop ??= watchMarket(active, state => {
           for (const id of state.closed) resolved.current.add(id);
-          setCurrent({ ids, books, state, conditionId });
+          setCurrent({ ids, books, state, conditionId, refreshKey });
         }, { books, conditionId });
       } else {
         stop?.();
@@ -40,10 +44,11 @@ export function usePolymarketMarketStream(
       stop?.();
       setCurrent(undefined);
     };
-  }, [ids, books, conditionId]));
+  }, [ids, books, conditionId, refreshKey]));
 
   // Effects clean up after render. Never leak the previous selection for one frame.
-  const state = current?.ids === ids && current.books === books && current.conditionId === conditionId ? current.state : idle;
+  const state = current?.ids === ids && current.books === books && current.conditionId === conditionId &&
+    current.refreshKey === refreshKey ? current.state : idle;
   const closed = ids.split(',').filter(id => resolved.current.has(id));
   return closed.length ? { ...state, closed } : state;
 }
