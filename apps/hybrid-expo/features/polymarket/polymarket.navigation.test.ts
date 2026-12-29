@@ -93,7 +93,10 @@ test('rich link carries only the verified identity and malformed selections cann
     pathname: '/markets/polymarket/inspect', params: target,
   });
   assert.equal(hasInspectionParams({ slug: 'match', sport: 'epl' }), false);
-  assert.equal(hasInspectionParams({ side: '' }), true);
+  for (const partial of [{ side: '' }, { upId: '201' }, { downId: '202' }]) {
+    assert.equal(hasInspectionParams(partial), true);
+    assert.equal(parseInspectionTarget(partial), null);
+  }
   assert.equal(hasInspectionParams({ slug: 'fixture', outcomeIndex: '0' }), true);
   assert.equal(parseInspectionTarget({ side: 'yes' }), null);
   for (const delta of [
