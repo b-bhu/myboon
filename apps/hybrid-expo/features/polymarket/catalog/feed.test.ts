@@ -199,12 +199,14 @@ test('Discover and Trending reject resolved and timestamp-closed v2 questions an
   assert.equal(previewFor(parent.items.find(item => item.id === '6')!, Date.parse(first)), null);
 });
 
-test('unsupported multi-market questions inspect the exact line with both assets, including No-first ordering', async () => {
+test('multi-market questions open an exact grouped line with both assets, including No-first ordering', async () => {
   const question = { ...event(81), markets: [
     { ...contract(82, 'one'), outcomes: '["No","Yes"]', volume24hr: 15 },
     contract(83, 'two'),
   ] };
-  const sdk = createPublicClient({ fetch: async () => Response.json(question) });
+  const sdk = createPublicClient({ fetch: async input =>
+    new URL(input instanceof Request ? input.url : input).pathname === '/events/keyset'
+      ? Response.json({ events: [] }) : Response.json(question) });
   const mapped = previewFor(await sdk.fetchEvent({ id: '81' }), Date.now());
   assert.ok(mapped && mapped.type === 'binary');
   assert.deepEqual(mapped.outcomes.map(o => [o.label, o.asset]), [['Yes', '821'], ['No', '820']]);
@@ -215,6 +217,8 @@ test('unsupported multi-market questions inspect the exact line with both assets
   assert.ok(link && 'questionSlug' in link);
   const result = await inspectPreview(link, sdk);
   assert.equal(result?.marketTitle, 'one');
+  assert.equal(result?.binary?.grouped?.groups[0].lines.length, 2);
+  assert.equal(result?.binary?.outcomes[0].target?.assetId, link.yesId);
   assert.equal(result?.outcome, 'Yes / No');
   assert.equal(await inspectPreview({ ...link, noId: '831' }, sdk), null);
   assert.equal(await inspectPreview({ ...link, questionId: '83' }, sdk), null);

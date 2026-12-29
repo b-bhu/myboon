@@ -9,6 +9,7 @@ import { POLYMARKET_REQUIREMENT } from '@/features/chain/chain.contract';
 import { useChainSigner } from '@/features/chain/useChainSigner';
 import { semantic, tokens } from '@/theme';
 import { BinaryQuestion } from './BinaryQuestion';
+import { GroupedOutcomeLadder } from './components/EventOutcomeLadder';
 import { fetchBinaryDetail, sameBinaryTargets, type BinaryDetail } from './catalog/details';
 import {
   inspectMarket, inspectPreview, inspectRound, parsePreviewLink, parseRoundLink,
@@ -53,6 +54,9 @@ function Inspection({ target, slug, marketSlug }: {
     return () => { active = false; };
   }, [target, slug, marketSlug, attempt]));
 
+  if (result?.binary?.grouped) {
+    return <GroupedOutcomeLadder detail={result.binary.grouped} read={read} retry={retry} attempt={attempt} />;
+  }
   if (result?.binary) {
     return <BinaryQuestion detail={result.binary} read={read} retry={retry} attempt={attempt} />;
   }

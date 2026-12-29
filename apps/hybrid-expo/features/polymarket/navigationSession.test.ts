@@ -462,6 +462,7 @@ test('a whole fixture with a missing quote opens a neutral, verified read-only s
   const Screen = f.load('PolymarketInspectionScreen.tsx', {
     '@/components/AppProfileButton': { AppProfileButton: 'Profile' },
     './BinaryQuestion': { BinaryQuestion: 'Binary' },
+    './components/EventOutcomeLadder': { GroupedOutcomeLadder: 'Grouped' },
     './catalog/details': {},
     './inspection': {
       parsePreviewLink,

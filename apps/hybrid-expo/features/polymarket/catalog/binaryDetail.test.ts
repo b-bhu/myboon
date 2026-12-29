@@ -150,6 +150,7 @@ test('a changed plain question or failed refresh cannot replace the original tar
   const { PolymarketInspectionScreen } = fixture.load('PolymarketInspectionScreen.tsx', {
     '@/components/AppProfileButton': { AppProfileButton: 'Profile' },
     './BinaryQuestion': { BinaryQuestion: 'Binary' },
+    './components/EventOutcomeLadder': { GroupedOutcomeLadder: 'Grouped' },
     './catalog/details': { sameBinaryTargets, fetchBinaryDetail: async () => {
       calls++;
       if (calls === 3) throw Error('offline');

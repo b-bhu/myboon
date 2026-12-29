@@ -1,5 +1,6 @@
 import type { InspectedMarket } from '../inspection';
 import { client } from './client';
+import { groupedDetail, groupedQuestion, type QuestionReader } from './details';
 import { assetId, kickoff, label, open, sortMoneylines } from './model';
 import { isFastRound } from './rounds';
 
@@ -36,7 +37,7 @@ export function parsePreviewLink(params: Record<string, unknown>): PreviewLink |
 // A whole-card link never implies a side. Verify the exact SDK event and keep
 // its own outcome labels even where the legacy priced detail cannot open it.
 export async function inspectPreview(
-  link: PreviewLink, sdk: Pick<typeof client, 'fetchEvent'> = client,
+  link: PreviewLink, sdk: QuestionReader = client,
 ): Promise<InspectedMarket | null> {
   const event = await sdk.fetchEvent({ id: link.previewEventId });
   if (event.id !== link.previewEventId || !event.title || isFastRound(event)) return null;
@@ -63,8 +64,12 @@ export async function inspectPreview(
   const no = yes === 'yes' ? 'no' : 'yes';
   if (line.outcomes[yes].label !== 'Yes' || line.outcomes[no].label !== 'No' ||
       assetId(line, yes) !== link.yesId || assetId(line, no) !== link.noId) return null;
+  const grouped = groupedQuestion(event, line);
+  const binary = grouped ? await groupedDetail(event, line, sdk) : null;
+  if (grouped && !binary) return null;
   const ended = [line.state.endDate, event.schedule.endDate].some(date => kickoff(date) <= Date.now());
   return {
+    ...(binary && { binary }),
     eventTitle: event.title, marketTitle: line.question, outcome: 'Yes / No',
     status: closed || line.state.closed ? 'Closed' : ended ? 'Ended'
       : available && open(line) ? 'Open' : 'Trading unavailable',

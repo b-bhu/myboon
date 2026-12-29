@@ -1,7 +1,8 @@
 import type { EventContext, EventOutcomeMarket, GeopoliticsMarketDetail } from '../polymarket.types';
 import { parseInspectionTarget } from '../polymarket.navigation';
 import { client } from './client';
-import { assetId, kickoff, open, type Market, type Match, type Side } from './model';
+import { listEventChildren } from './family';
+import { assetId, exclusiveSlate, kickoff, open, placeholder, type Market, type Match, type Side } from './model';
 import { isCurrentRound, isFastRound } from './rounds';
 
 function number(value: string | null | undefined) {
@@ -32,6 +33,10 @@ function sides(m: Market) {
 export function binaryDetail(m: Market, event: Match | null, linked?: Side) {
   if (m.sports.sportsMarketType || (event && (isFastRound(event) || event.parentEventId
     || event.markets.length !== 1 || event.markets[0].id !== m.id))) return null;
+  return questionDetail(m, event, event, linked);
+}
+
+function questionDetail(m: Market, event: Match | null, root: Match | null, linked?: Side) {
   const question = m.question?.trim();
   if (!question || (event?.version && m.version && event.version !== m.version)) return null;
   const order = orderedSides(m);
@@ -41,41 +46,117 @@ export function binaryDetail(m: Market, event: Match | null, linked?: Side) {
     const label = outcome.label?.trim();
     const p = number(outcome.price);
     const target = !duplicate && label ? parseInspectionTarget({
-      rootEventId: event?.id, eventId: event?.id, marketId: m.id, conditionId: m.conditionId,
+      rootEventId: root?.id, eventId: event?.id, marketId: m.id, conditionId: m.conditionId,
       version: m.version, assetId: assetId(m, side), side,
     }) : null;
     return { side, label: label || 'Outcome unavailable', target, probability: p != null && p >= 0 && p <= 1 ? p : null };
   });
   if (linked && !outcomes.some(o => o.side === linked && o.target)) return null;
   const volume = number(m.metrics.volumeNum ?? m.metrics.volume);
-  const deadlines = [kickoff(m.state.endDate), kickoff(event?.schedule.endDate)].filter(Number.isFinite);
+  const deadlines = [kickoff(m.state.endDate), kickoff(event?.schedule.endDate), kickoff(root?.schedule.endDate)].filter(Number.isFinite);
   const { resolutionStatus, umaResolutionStatus } = m.resolution;
   return {
     question, outcomes, initial: linked ?? order[0], conditionId: m.conditionId,
     category: m.category || event?.category, image: m.image || m.icon || event?.image || event?.icon,
-    terms: m.description || event?.description, source: m.resolution.source,
+    terms: m.description || event?.description || root?.description,
+    source: m.resolution.source || event?.resolution.source || root?.resolution.source,
     volume: volume !== null && volume >= 0 ? volume : null,
     deadline: deadlines.length ? Math.min(...deadlines) : null,
     resolved: resolutionStatus === 'resolved' || umaResolutionStatus === 'resolved' || umaResolutionStatus === 'settled',
-    closed: !!(m.state.closed || m.state.closedTime || event?.state.closed || event?.state.ended),
-    active: !!event && eventAvailable(event) && open(m) && !umaResolutionStatus,
+    closed: !!(m.state.closed || m.state.closedTime || event?.state.closed || event?.state.ended ||
+      root?.state.closed || root?.state.ended),
+    active: !!event && !!root && eventAvailable(event) && eventAvailable(root) && open(m) && !umaResolutionStatus,
   };
 }
 
-export type BinaryDetail = NonNullable<ReturnType<typeof binaryDetail>>;
+type Question = NonNullable<ReturnType<typeof questionDetail>>;
+export type GroupedLine = { key: string; label: string; detail: Question };
+export type QuestionGroup = { id: string; title: string; exclusive: boolean; lines: GroupedLine[] };
+export type GroupedDetail = { title: string; groups: QuestionGroup[]; eventId: string; selected: string };
+export type BinaryDetail = Question & { grouped?: GroupedDetail };
+export type QuestionReader = Pick<typeof client, 'fetchEvent' | 'listEvents'>;
+
+export function groupedQuestion(event: Match, market: Market) {
+  return !market.sports.sportsMarketType && !isFastRound(event) &&
+    (!!event.parentEventId || event.markets.length > 1 || !!market.groupItemTitle ||
+      !!event.trading.negRisk || !!event.trading.cumulativeMarkets) && yesNo(market);
+}
+
+function yesNo(m: Market) {
+  const [a, b] = orderedSides(m);
+  return /^yes$/i.test(m.outcomes[a].label.trim()) && /^no$/i.test(m.outcomes[b].label.trim());
+}
+
+// The direct event read owns the requested line. Pagination supplies siblings,
+// including closed groups. Neither the row index nor a repeated title is an ID.
+export async function groupedDetail(
+  event: Match, selected: Market, sdk: QuestionReader, linked?: Side, parent?: Match,
+): Promise<BinaryDetail | null> {
+  if (!groupedQuestion(event, selected) || placeholder(selected)) return null;
+  const root = parent ?? (event.parentEventId ? await sdk.fetchEvent({ id: event.parentEventId }) : event);
+  if (root.id !== (event.parentEventId ?? event.id) || root.parentEventId || isFastRound(root)) return null;
+  const children = await listEventChildren(root, sdk);
+  if (event.parentEventId) children.set(event.id, event);
+  const groups: QuestionGroup[] = [];
+  let requested: GroupedLine | undefined;
+  const sorted = [...children.values()].sort((a, b) => a.id.localeCompare(b.id));
+  for (const source of [root, ...sorted]) {
+    if (isFastRound(source)) continue;
+    const lines: GroupedLine[] = [];
+    const markets = source.markets.filter(m => !m.sports.sportsMarketType && yesNo(m) && !placeholder(m));
+    const seen = new Map<string, Market>();
+    for (const m of markets) {
+      const match = source.id === event.id && m.id === selected.id;
+      const contract = m.conditionId?.toLowerCase() || m.id;
+      const existing = seen.get(contract);
+      if (existing) {
+        if (existing.id !== m.id || existing.version !== m.version ||
+          orderedSides(m).some(side => assetId(existing, side) !== assetId(m, side))) return null;
+        continue;
+      }
+      seen.set(contract, m);
+      const detail = questionDetail(m, source, root, match ? linked : undefined);
+      if (!detail) continue;
+      const key = JSON.stringify([root.id, source.id, m.id, contract, m.version, assetId(m, 'yes'), assetId(m, 'no')]);
+      const line = { key, label: m.groupItemTitle?.trim() || detail.question, detail };
+      if (match) {
+        if (requested || selected.version !== m.version || selected.conditionId !== m.conditionId ||
+          orderedSides(m).some(side => assetId(m, side) !== assetId(selected, side)
+            || m.outcomes[side].label !== selected.outcomes[side].label)) return null;
+        requested = line;
+      }
+      lines.push(line);
+    }
+    if (!lines.length) continue;
+    lines.sort((a, b) => (a.detail.deadline ?? Infinity) - (b.detail.deadline ?? Infinity) || a.key.localeCompare(b.key));
+    groups.push({
+      id: source.id, title: source.title || source.slug || 'Questions',
+      exclusive: lines.length === seen.size && exclusiveSlate(source, [...seen.values()]), lines,
+    });
+  }
+  if (!requested) return null;
+  return {
+    ...requested.detail,
+    grouped: { title: root.title || root.slug || 'Event', groups, eventId: event.id, selected: requested.key },
+  };
+}
 
 /** Once a plain question is verified, a refresh must not retarget either side. */
 export function sameBinaryTargets(previous: BinaryDetail, next: BinaryDetail) {
+  if (previous.grouped && previous.grouped.selected !== next.grouped?.selected) return false;
   return previous.outcomes.every(({ side, target, label }) => {
     if (!target) return true;
     const current = next.outcomes.find(o => o.side === side);
     return current?.label === label && current.target?.assetId === target.assetId &&
       current.target.version === target.version && current.target.conditionId === target.conditionId &&
-      current.target.marketId === target.marketId && current.target.eventId === target.eventId;
+      current.target.marketId === target.marketId && current.target.eventId === target.eventId &&
+      current.target.rootEventId === target.rootEventId;
   });
 }
 
-export async function fetchBinaryDetail(slug: string, sdk: Pick<typeof client, 'fetchMarket' | 'fetchEvent'> = client) {
+export async function fetchBinaryDetail(
+  slug: string, sdk: QuestionReader & Pick<typeof client, 'fetchMarket'> = client,
+): Promise<BinaryDetail | null> {
   const market = await sdk.fetchMarket({ slug });
   if (market.slug !== slug) return null;
   const id = market.events[0]?.id;
@@ -86,15 +167,25 @@ export async function fetchBinaryDetail(slug: string, sdk: Pick<typeof client, '
     orderedSides(market).some(side => assetId(line, side) !== assetId(market, side)
       || line.outcomes[side].label !== market.outcomes[side].label)) return null;
   // Respect a more restrictive state from either SDK read.
-  const detail = binaryDetail(market, event);
-  const latest = binaryDetail(line, event);
+  const detail = questionDetail(market, event, event);
+  const latest: BinaryDetail | null = groupedQuestion(event, line)
+    ? await groupedDetail(event, line, sdk) : binaryDetail(line, event);
   if (!detail || !latest) return null;
   const deadline = detail.deadline == null ? latest.deadline
     : latest.deadline == null ? detail.deadline : Math.min(detail.deadline, latest.deadline);
-  return {
-    ...detail, deadline, active: detail.active && latest.active, closed: detail.closed || latest.closed,
+  const verified = {
+    ...detail, outcomes: latest.outcomes, deadline, active: detail.active && latest.active, closed: detail.closed || latest.closed,
     resolved: detail.resolved || latest.resolved,
   };
+  if (latest.grouped) {
+    const grouped = latest.grouped;
+    for (const group of grouped.groups) {
+      const hit = group.lines.find(row => row.key === grouped.selected);
+      if (hit) hit.detail = verified;
+    }
+    return { ...verified, grouped };
+  }
+  return verified;
 }
 
 function available(m: Market) {
