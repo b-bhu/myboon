@@ -20,7 +20,6 @@ How an issue moves through the factory: [Software Factory (wiki)](https://github
 
 | Label | Color | Description |
 | --- | --- | --- |
-| `needs-bucket` | `#B60205` | Bucket review required for money, wallet or DB/migration work |
 | `do-not-merge` | `#B60205` | Draft/spike PR, never merge |
 | `spec` | `#1D76DB` | Spec PR awaiting Bucket review |
 | `spec-approved` | `#0E8A16` | Spec approved by Bucket |

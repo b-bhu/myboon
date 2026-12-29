@@ -2,7 +2,7 @@
 -- from main 3c988574. It was never fully applied on prod (#549); the #342 pg-tests replay it
 -- at its old slot so 20261019230000/20261019231000 keep their original prior state.
 -- #342 PR-3: managed entity merge with a ONE-HOP redirect. NOT APPLIED. Needs
--- Bucket's explicit yes (needs-bucket). No survivor rule and no type enum are
+-- Bucket's explicit yes. No survivor rule and no type enum are
 -- chosen here: the caller names the survivor explicitly and a type difference
 -- is only reported (typeMismatch, never refused); applying any merge waits for
 -- Bucket. Depends on 20261017120000 (managed entity columns + name_key) and on

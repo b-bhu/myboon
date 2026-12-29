@@ -159,4 +159,4 @@ Whenever the server sees Meteora pool data (`token_x`/`token_y`, `packages/share
 ## Risk
 - Touches money: [ ] Yes [x] No
 - Touches wallet: [ ] Yes [x] No
-- Touches DB or migrations: [x] Yes [ ] No → `needs-bucket`
+- Touches DB or migrations: [x] Yes [ ] No

@@ -20,7 +20,7 @@
 -- and aggregate order, so those rows come out in a fixed order. (The window
 -- partitions by entity, so it needs no extra key.)
 --
--- NOT APPLIED. Needs Bucket's explicit yes (needs-bucket).
+-- NOT APPLIED. Needs Bucket's explicit yes.
 -- Rollback: supabase/rollbacks/20261020130000_article_context_spill.down.sql
 -- Idempotent: CREATE OR REPLACE only, unchanged signature, no new grants.
 -- Only managed_knowledge_private.article_context_v1 changes here; context_v1

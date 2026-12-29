@@ -50,7 +50,6 @@ assignees: ''
 - Before you start: <!-- #n must be merged, or "none" -->
 - Shares files with: <!-- #n (rebase if it merged first), or "none" -->
 - Unblocks: <!-- #n, or "none" -->
-- needs-bucket: <!-- yes (money, wallet, DB or migration) | no -->
 
 ## Acceptance checklist
 <!-- The reviewer scores against this list. Each item is a yes/no that can be checked from the diff, the tests or the mock frame.
