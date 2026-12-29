@@ -1,4 +1,5 @@
-import { kickoff, open, placeholder, resolveSelection, type EventFamily, type Market } from './catalog/model';
+import { contractRules, lifecycle, settlement, type readResolution } from './catalog/marketRules';
+import { placeholder, resolveSelection, type EventFamily } from './catalog/model';
 import { fastPairs, roundState, type FastSeries, type RoundWindow } from './catalog/rounds';
 import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
 
@@ -127,18 +128,7 @@ function blank(save: WatchSave): WatchRow {
   return { save, status: 'Unavailable', stale: false, final: false, chance: null, delta: null, closes: null };
 }
 
-function result(m: Market) {
-  const verified = m.resolution.resolutionStatus === 'resolved' ||
-    ['resolved', 'settled'].includes(m.resolution.umaResolutionStatus ?? '');
-  if (!verified) return null;
-  const a = chance(m.outcomes.yes.price);
-  const b = chance(m.outcomes.no.price);
-  if (a === 1 && b === 0) return m.outcomes.yes.label + ' won';
-  if (a === 0 && b === 1) return m.outcomes.no.label + ' won';
-  return a === .5 && b === .5 ? 'Split result' : null;
-}
-
-function project(save: Fixed, family: EventFamily, now: number): WatchRow {
+async function project(save: Fixed, family: EventFamily, now: number, reads: WatchReads, signal: AbortSignal): Promise<WatchRow> {
   const { target } = save;
   const selection = resolveSelection(family, target.marketId, target.side, new Date(now));
   const events = [family.root, ...family.children];
@@ -154,28 +144,28 @@ function project(save: Fixed, family: EventFamily, now: number): WatchRow {
   const whole = save.kind === 'event';
   const lines = whole ? events.flatMap(e => e.markets.filter(m => !placeholder(m)).map(m => ({ e, m })))
     : [{ e: event, m: market }];
-  const states = lines.map(({ e, m }) => {
-    // Sports end dates can be kickoff, not a trading cutoff.
-    const dates = m.sports.sportsMarketType ? [] :
-      [kickoff(m.state.endDate), kickoff(e.schedule.endDate), kickoff(family.root.schedule.endDate)].filter(Number.isFinite);
-    const deadline = dates.length ? Math.min(...dates) : null;
-    const winner = result(m);
-    const closed = winner || m.state.closed || m.state.closedTime || e.state.closed || e.state.ended ||
-      family.root.state.closed || family.root.state.ended || (deadline != null && deadline <= now) ||
-      m.resolution.resolutionStatus === 'resolved' || !!m.resolution.umaResolutionStatus;
-    return { winner, closed, active: !closed && open(m), deadline: !closed ? deadline : null };
-  });
-  const deadlines = states.flatMap(state => state.deadline == null ? [] : [state.deadline]);
-  const final = states.length > 0 && states.every(state => state.winner);
-  const status = final ? (whole ? 'Resolved' : states[0].winner!) :
-    states.some(state => state.active) ? 'Open' :
-    states.every(state => state.closed) ? 'Awaiting result' : 'Paused';
-  const p = whole ? null : chance(market.outcomes[target.side].price);
+  // Never infer a winner from 0/1 prices. Only ask for payouts for the
+  // exact saved outcome. An event save needs the lifecycle of each line,
+  // not a separate remote resolution request for every sibling.
+  const states = lines.map(({ e, m }) => contractRules(m, e, family.root));
+  const subject = states[0];
+  const evidence = !whole && subject && lifecycle(subject, null, now) !== 'Open'
+    ? await reads.resolution(subject, signal) : null;
+  const phases = states.map(rules => lifecycle(rules, evidence, now));
+  const deadlines = states.flatMap((state, index) =>
+    phases[index] === 'Open' && state.cutoff != null ? [state.cutoff] : []);
+  const final = !!states.length && phases.every(status => status === 'Resolved');
+  const paid = !whole && final ? settlement(subject, evidence) : null;
+  const status = final ? paid?.winner ? paid.winner + ' won' : paid?.payouts ? 'Split result' : 'Resolved'
+    : phases.includes('Open') ? 'Open'
+    : phases.includes('Suspended') ? 'Paused' : phases.includes('Upcoming') ? 'Upcoming' : 'Awaiting result';
+  const p = whole || final ? null : chance(market.outcomes[target.side].price);
   return { save, status, final, stale: false, closes: deadlines.length ? Math.min(...deadlines) : null,
     chance: p, delta: p == null || save.baseline == null ? null : Number(((p - save.baseline) * 100).toFixed(2)) };
 }
 
 export type WatchReads = {
+  resolution: typeof readResolution;
   family: (root: string, signal: AbortSignal) => Promise<EventFamily>;
   windows: (series: FastSeries, signal: AbortSignal, now: number) => Promise<RoundWindow[]>;
 };
@@ -204,7 +194,7 @@ export async function watchRows(saves: WatchSave[], reads: WatchReads, signal: A
         } else {
           const id = save.target.rootEventId;
           if (!families.has(id)) families.set(id, reads.family(id, signal));
-          rows.push(project(save, await families.get(id)!, now));
+          rows.push(await project(save, await families.get(id)!, now, reads, signal));
         }
       } catch {
         rows.push(pendingRow(save, byKey.get(watchKey(save))));

@@ -11,6 +11,7 @@ import { ActionTray } from '@/components/ui/ActionTray';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { semantic, tokens } from '@/theme';
 import { fetchRoundPage } from './catalog/crypto';
+import { readResolution } from './catalog/marketRules';
 import { matchDetails } from './catalog/family';
 import { roundState } from './catalog/rounds';
 import { criteriaKey, loadSearches, type FinderCriteria, type SavedSearch } from './catalog/savedSearches';
@@ -21,6 +22,7 @@ import { pendingRow, sorts, watchGroups, watchKey, watchRows,
   type Sort, type WatchReads, type WatchRow, type WatchSave } from './watchlistState';
 
 const reads: WatchReads = {
+  resolution: readResolution,
   family: (id, signal) => matchDetails({ id }, undefined, signal),
   windows: async (series, signal, now) => (await fetchRoundPage(series, false, signal, undefined, now)).rows,
 };

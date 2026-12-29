@@ -3,6 +3,7 @@ import test, { type TestContext } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createPublicClient } from '@polymarket/client';
+import { readResolution } from './catalog/marketRules';
 import { defaults } from './catalog/marketFinder';
 import { finderFixture } from './catalog/marketFinder.fixture';
 import type { EventFamily } from './catalog/model';
@@ -63,8 +64,15 @@ async function fixture(closed = false, final = false): Promise<EventFamily> {
   return { root, children, groups: new Map(), requestedEventId: root.id };
 }
 
+const resolver = (payouts?: number[]): typeof readResolution => (rules, signal) =>
+  readResolution(rules, signal, createPublicClient({ fetch: async () => Response.json({ data: payouts ? [{
+    condition_id: rules.condition, status: 'resolved', payouts, extended_review: false, was_disputed: false,
+    new_version_q: false, last_update_timestamp: '2027-01-31T17:10:00Z', transaction_hash: null, log_index: null,
+  }] : [] }) }));
+const result: typeof readResolution = (rules, signal) =>
+  rules.final ? resolver([0, 1000000])(rules, signal) : Promise.resolve(null);
 const rows = (saves: watch.WatchSave[], family: EventFamily, previous: watch.WatchRow[] = []) =>
-  watch.watchRows(saves, { family: async () => family, windows: async () => [] }, new AbortController().signal, 100, previous);
+  watch.watchRows(saves, { resolution: result, family: async () => family, windows: async () => [] }, new AbortController().signal, 100, previous);
 
 test('whole fixture and individual lines persist independently, replacing No loses only that baseline', async () => {
   const store = storage();
@@ -102,6 +110,17 @@ test('a mixed family stays active through closing and resolves only after its la
   assert.equal(blank.stale, true);
 });
 
+test('a final price never picks a winner without exact settlement payouts', async () => {
+  const family = await fixture(true, true);
+  const read = async (payouts?: number[]) => (await watch.watchRows([no], {
+    resolution: resolver(payouts), family: async () => family, windows: async () => [],
+  }, new AbortController().signal, 100))[0];
+  assert.equal((await read()).status, 'Resolved');
+  assert.equal((await read()).chance, null);
+  assert.equal((await read([500000, 500000])).status, 'Split result');
+  assert.equal((await read([1000000, 0])).status, 'No won');
+});
+
 test('rolling saves switch at the exact boundary while the fixed outcome keeps its original contract', async () => {
   const family = await fixture(true, true);
   family.root.slug = 'btc-updown-5m-10';
@@ -116,7 +135,7 @@ test('rolling saves switch at the exact boundary while the fixed outcome keeps i
       upId: String(201 + 2 * n), downId: String(200 + 2 * n) },
   }));
   const read = (now: number) => watch.watchRows([rolling, fixed], {
-    family: async () => family, windows: async actual => { assert.deepEqual(actual, series); return windows; },
+    resolution: result, family: async () => family, windows: async actual => { assert.deepEqual(actual, series); return windows; },
   }, new AbortController().signal, now);
   assert.equal((await read(299_999)).find(r => r.round)?.round?.id, '10');
   const after = await read(300_000);
@@ -162,6 +181,7 @@ async function mount(t: TestContext, store: ReturnType<typeof storage>, screen: 
   const family = await fixture();
   const { Watchlist } = f.load('Watchlist.tsx', {
     ...shared, './WatchSave': saving,
+    './catalog/marketRules': { readResolution: result },
     './catalog/crypto': {}, './catalog/family': { matchDetails: async () => family },
     './catalog/rounds': {}, './catalog/savedSearches': saved,
     './UniversalSearch': f.load('UniversalSearch.tsx', {
