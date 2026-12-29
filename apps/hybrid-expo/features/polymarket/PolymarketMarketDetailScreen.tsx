@@ -49,7 +49,7 @@ import { DetailPositionSheet } from '@/features/polymarket/components/DetailPosi
 import { MarketPositionStrip } from '@/features/polymarket/components/MarketPositionStrip';
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { buildExecutableBuyQuote, getBestAsk } from '@/features/polymarket/orderbookQuote';
-import { getMinimumOrderGuardrail } from '@/features/polymarket/minimumOrderSize';
+import { getMinimumOrderGuardrail, limitBuyShares } from '@/features/polymarket/minimumOrderSize';
 import { usePositionSellQuotes } from '@/features/polymarket/positionSellQuotes';
 import { makePendingOpenOrder, mergeOpenOrders, prunePendingOpenOrders } from '@/features/polymarket/pendingOpenOrders';
 import {
@@ -681,7 +681,7 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
         ? effectiveLimitCents / 100
         : quote.averagePrice;
       const effectiveShares = effectiveLimitCents !== null
-        ? amount / (effectiveLimitCents / 100)
+        ? limitBuyShares(amount, effectiveLimitCents / 100)
         : quote.shares;
       const minimumGuardrail = getMinimumOrderGuardrail({
         orderSize: effectiveShares,
@@ -694,7 +694,7 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
       }
       if (effectiveLimitCents !== null) {
         const limitPrice = effectiveLimitCents / 100;
-        const limitShares = amount / limitPrice;
+        const limitShares = effectiveShares;
         const deadline = selectedEventOutcome
           ? selectedEventOutcome.endDate ?? event?.endDate
           : detail.endDate;

@@ -1,3 +1,4 @@
+import { CENT, floorTo, numberOf, UNIT, units } from './orderUnits';
 import type { Orderbook, OrderbookLevel } from '@/features/polymarket/polymarket.types';
 
 export interface ExecutableBuyQuote {
@@ -22,15 +23,21 @@ export interface ExecutableSellQuote {
   unfilledShares: number;
 }
 
+function validLevel(level: OrderbookLevel): boolean {
+  const price = units(level.price);
+  const size = units(level.size);
+  return !!price && price < UNIT && !!size;
+}
+
 function sortedAsks(book: Orderbook | null): OrderbookLevel[] {
   return [...(book?.asks ?? [])]
-    .filter((level) => Number.isFinite(level.price) && level.price > 0 && Number.isFinite(level.size) && level.size > 0)
+    .filter(validLevel)
     .sort((a, b) => a.price - b.price);
 }
 
 function sortedBids(book: Orderbook | null): OrderbookLevel[] {
   return [...(book?.bids ?? [])]
-    .filter((level) => Number.isFinite(level.price) && level.price > 0 && Number.isFinite(level.size) && level.size > 0)
+    .filter(validLevel)
     .sort((a, b) => b.price - a.price);
 }
 
@@ -47,98 +54,58 @@ export function getBestBid(book: Orderbook | null): number | null {
 export function buildExecutableBuyQuote(book: Orderbook | null, amount: number): ExecutableBuyQuote {
   const asks = sortedAsks(book);
   const bestAsk = asks[0]?.price ?? null;
-  if (!Number.isFinite(amount) || amount <= 0 || asks.length === 0) {
-    return {
-      executable: false,
-      amount,
-      shares: 0,
-      averagePrice: null,
-      limitPrice: null,
-      bestAsk,
-      estimatedCost: 0,
-      unfilledAmount: Math.max(amount, 0),
-    };
-  }
-
-  let remaining = amount;
-  let shares = 0;
-  let estimatedCost = 0;
+  const spend = units(amount);
+  // A partial last level can have more precision than the displayed shares.
+  // Evaluate capacity in microdollars x UNIT. No tolerance for missing depth.
+  let remaining = (spend ?? 0n) * UNIT;
+  let shares = 0n;
   let limitPrice: number | null = null;
-
   for (const ask of asks) {
-    if (remaining <= 0) break;
-    const levelCost = ask.price * ask.size;
-    const costAtLevel = Math.min(remaining, levelCost);
-    const sharesAtLevel = Math.floor((costAtLevel / ask.price) * 100) / 100;
-    if (sharesAtLevel <= 0) break;
-
-    const consumedCost = sharesAtLevel * ask.price;
-    shares += sharesAtLevel;
-    estimatedCost += consumedCost;
-    remaining -= consumedCost;
+    if (!remaining) break;
+    const price = units(ask.price)!;
+    const capacity = units(ask.size)! * price;
+    const consumed = remaining < capacity ? remaining : capacity;
+    shares += consumed / price;
+    remaining -= consumed;
     limitPrice = ask.price;
   }
-
-  const roundedShares = Math.floor(shares * 100) / 100;
-  const roundedCost = Math.round(estimatedCost * 100) / 100;
-  const unfilledAmount = Math.max(0, amount - roundedCost);
-
+  const cost = (spend ?? 0n) * UNIT - remaining;
+  const displayed = floorTo(shares, CENT);
   return {
-    executable: roundedShares > 0 && unfilledAmount <= 0.02 && limitPrice !== null,
+    executable: !!spend && spend % CENT === 0n && displayed > 0n && remaining === 0n,
     amount,
-    shares: roundedShares,
-    averagePrice: roundedShares > 0 ? roundedCost / roundedShares : null,
+    shares: numberOf(displayed),
+    averagePrice: shares ? bestAsk === limitPrice ? bestAsk : Number(cost) / Number(shares * UNIT) : null,
     limitPrice,
     bestAsk,
-    estimatedCost: roundedCost,
-    unfilledAmount,
+    estimatedCost: numberOf(cost / UNIT),
+    unfilledAmount: Number(remaining) / Number(UNIT * UNIT),
   };
 }
 
 export function buildExecutableSellQuote(book: Orderbook | null, sharesToSell: number): ExecutableSellQuote {
   const bids = sortedBids(book);
-  const bestBid = bids[0]?.price ?? null;
-  if (!Number.isFinite(sharesToSell) || sharesToSell <= 0 || bids.length === 0) {
-    return {
-      executable: false,
-      requestedShares: Math.max(sharesToSell, 0),
-      filledShares: 0,
-      averagePrice: null,
-      limitPrice: null,
-      bestBid,
-      estimatedProceeds: 0,
-      unfilledShares: Math.max(sharesToSell, 0),
-    };
-  }
-
-  let remainingShares = sharesToSell;
-  let filledShares = 0;
-  let estimatedProceeds = 0;
+  const requested = units(sharesToSell);
+  let remaining = requested ?? 0n;
+  let proceeds = 0n;
   let limitPrice: number | null = null;
-
   for (const bid of bids) {
-    if (remainingShares <= 0) break;
-    const sharesAtLevel = Math.min(remainingShares, bid.size);
-    if (sharesAtLevel <= 0) break;
-
-    filledShares += sharesAtLevel;
-    estimatedProceeds += sharesAtLevel * bid.price;
-    remainingShares -= sharesAtLevel;
+    if (!remaining) break;
+    const size = units(bid.size)!;
+    const filled = remaining < size ? remaining : size;
+    proceeds += filled * units(bid.price)!;
+    remaining -= filled;
     limitPrice = bid.price;
   }
-
-  const roundedFilledShares = Math.floor(filledShares * 100) / 100;
-  const roundedProceeds = Math.round(estimatedProceeds * 100) / 100;
-  const unfilledShares = Math.max(0, sharesToSell - roundedFilledShares);
-
+  const filled = (requested ?? 0n) - remaining;
   return {
-    executable: roundedFilledShares > 0 && unfilledShares <= 0.01 && limitPrice !== null,
+    executable: !!requested && requested % CENT === 0n && remaining === 0n,
     requestedShares: sharesToSell,
-    filledShares: roundedFilledShares,
-    averagePrice: roundedFilledShares > 0 ? roundedProceeds / roundedFilledShares : null,
+    filledShares: numberOf(filled),
+    averagePrice: filled ? Number(proceeds) / Number(filled * UNIT) : null,
     limitPrice,
-    bestBid,
-    estimatedProceeds: roundedProceeds,
-    unfilledShares,
+    bestBid: bids[0]?.price ?? null,
+    estimatedProceeds: numberOf(proceeds / UNIT),
+    unfilledShares: numberOf(remaining),
   };
 }

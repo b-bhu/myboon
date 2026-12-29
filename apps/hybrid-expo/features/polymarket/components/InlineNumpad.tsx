@@ -1,3 +1,4 @@
+import { buildComposerReview } from './orderComposerMath';
 import { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
@@ -106,7 +107,7 @@ export function InlineNumpad({
   const amountNum = parseFloat(amount) || 0;
   const hasCashLimit = availableCash !== null && availableCash !== undefined && Number.isFinite(availableCash);
   const exceedsCash = hasCashLimit && amountNum > (availableCash ?? 0) + 0.000001;
-  const payout = price > 0 ? amountNum / price : 0;
+  const payout = buildComposerReview({ amount: amountNum, executionPrice: price }).shares ?? 0;
   const minimumGuardrail = getMinimumOrderGuardrail({
     orderSize: price > 0 ? payout : null,
     minimumOrderSize,
