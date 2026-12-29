@@ -6,7 +6,8 @@ import { parseAnalystHandoff, type AnalystHandoff } from '@myboon/contracts';
 import pg from 'pg';
 
 import type { Jev, Llm } from './clients.js';
-import { profileApprovals, type ClaimScope } from './config.js';
+import { captureCommitted, type Options as EvidenceOptions } from './market-evidence/store.js';
+import { evidenceOptions, profileApprovals, type ClaimScope } from './config.js';
 import { decide, emOutcome, MAX_RECENT_ITEMS, signalImage, type DecideResult, type EntityRow, type RecentItem } from './decide.js';
 import { isEntityId, loadEntityProfile, utcCutoff, type ProfileApproval } from './profile.js';
 
@@ -99,7 +100,7 @@ export async function parkStaleNoEntity(db: Q, c: Claim): Promise<boolean> {
 }
 
 /** Apply one decision in one transaction, under the per-entity advisory lock. Returns false if the claim was lost. */
-export async function apply(pool: pg.Pool, c: Claim, h: AnalystHandoff, entity: EntityRow, d: DecideResult): Promise<boolean> {
+export async function apply(pool: pg.Pool, c: Claim, h: AnalystHandoff, entity: EntityRow, d: DecideResult, inserted?: { itemId?: string }): Promise<boolean> {
   const db = await pool.connect();
   try {
     await db.query('begin');
@@ -114,6 +115,7 @@ export async function apply(pool: pg.Pool, c: Claim, h: AnalystHandoff, entity: 
       );
       const itemId = ins.rows[0]?.id;
       if (itemId) {
+        if (inserted) inserted.itemId = itemId;
         await db.query(`insert into atlas.item_signals (item_id, signal_id, role) values ($1, $2, 'origin') on conflict do nothing`, [itemId, h.signal_id]);
       }
     } else if (d.decision === 'park') {
@@ -170,11 +172,13 @@ export type WorkerDeps = {
   pool: pg.Pool; llm: Llm; jev?: Jev; worker: string; limit: number; scope?: ClaimScope;
   leaseSeconds?: number; log?: (e: Record<string, unknown>) => void;
   approvals?: readonly ProfileApproval[];
+  evidence?: EvidenceOptions;
 };
 
 export async function runOnce(deps: WorkerDeps): Promise<RunSummary> {
   const sum: RunSummary = { claimed: 0, story: 0, parked: 0, duplicate: 0, deferred_no_entity: 0, parked_stale_no_entity: 0, failed: 0, retry: 0, lost: 0 };
   const log = deps.log ?? ((e) => console.log(JSON.stringify(e)));
+  const evidence = deps.evidence ?? evidenceOptions();
   const approvals = deps.approvals ?? profileApprovals();
   for (let i = 0; i < deps.limit; i++) {
     const params: unknown[] = [deps.worker, deps.leaseSeconds ?? 300];
@@ -212,9 +216,20 @@ export async function runOnce(deps: WorkerDeps): Promise<RunSummary> {
       const { profile } = await loadEntityProfile(deps.pool, entity.id, cutoff, approvals);
       enriched = profile !== null;
       const d = await decide(entity, items, h, deps, profile);
-      const ok = await apply(deps.pool, c, h, entity, d);
+      const inserted: { itemId?: string } = {};
+      const ok = await apply(deps.pool, c, h, entity, d, inserted);
       if (!ok) { sum.lost++; continue; }
       sum[d.decision === 'park' ? 'parked' : d.decision]++;
+      // Initial revision is 1. A changed or withdrawn item fails the context check.
+      if (inserted.itemId && evidence && h.signal.occurred_at) {
+        const job = { itemId: inserted.itemId, revision: '1', signalId: h.signal_id,
+          ingestedAt: Date.parse(h.signal.created_at), cutoff: Date.now() };
+        try {
+          await captureCommitted(deps.pool, job, evidence);
+        } catch {
+          log({ event: 'em_market_evidence_retry', ...job });
+        }
+      }
       // Neither model replies nor HTTP error text are guaranteed free of quoted profile data.
       log({ event: 'em_decision', decision_id: c.decision_id, signal_id: c.signal_id, entity: entity.slug, decision: d.decision, jev: d.jev?.choice, ...(enriched ? {} : { reason: d.reason }) });
     } catch (e) {

@@ -10,6 +10,8 @@
  * once a day, batch ENTITY_MANAGER_RETRY_MAX_PER_RUN (default 2000).
  */
 import { isStageEnabled, type ProcessEnvLike } from '@myboon/shared/v4-runtime';
+import { marketAdapters } from './market-evidence/providers.js';
+import type { Options } from './market-evidence/store.js';
 import type { ProfileApproval } from './profile.js';
 
 /** Server-only JSON list of {entity_id, batch_id, approved_at, revoked_at?}.
@@ -61,4 +63,15 @@ export function marketsConfig(env: ProcessEnvLike = process.env): MarketsRunConf
     enabled: isStageEnabled(MARKETS_FLAG, env),
     limit: Number(env.ENTITY_MANAGER_MARKETS_MAX_PER_RUN ?? MARKETS_DEFAULT_LIMIT),
   };
+}
+
+// No registry or flag means no new database reads or provider traffic.
+export function evidenceOptions(env: ProcessEnvLike = process.env): Options | undefined {
+  if (env.ENTITY_MANAGER_MARKET_EVIDENCE !== 'true') return;
+  try {
+    const registry: unknown = JSON.parse(env.ENTITY_MANAGER_VERIFIED_INSTRUMENTS ?? '[]');
+    if (!Array.isArray(registry) || !registry.length) return;
+    return { registry, adapters: marketAdapters(Date.now, fetch, env.COINGECKO_PRO_API_KEY),
+      candidateMappings: env.ENTITY_MANAGER_ASSET_CANDIDATES };
+  } catch { return; }
 }
