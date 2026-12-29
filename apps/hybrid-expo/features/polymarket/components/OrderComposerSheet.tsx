@@ -2,9 +2,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, findNodeHandle, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { cents, depthMessages, estimateDepth, selectedBook, type DepthSelection } from '../catalog/selectedDepth';
 import { ExecutionPreview } from './OrderbookView';
+import { AmountInput } from '@/components/ui/AmountInput';
+import type { BuyContext } from '../marketBuy';
 import {
   buildComposerReview,
   clampLimitPrice,
+  maxCash,
+  reviewComposerBuy,
 } from '@/features/polymarket/components/orderComposerMath';
 import { getMinimumOrderGuardrail } from '@/features/polymarket/minimumOrderSize';
 import type { PolymarketOrderGuardrail } from '@/features/polymarket/polymarketActivityState';
@@ -24,6 +28,8 @@ import { semantic, tokens } from '@/theme';
 export type ComposerMode = 'market' | 'limit';
 
 export interface OrderComposerSheetProps {
+  /** Omitted only by the existing, non-preview composer. */
+  buy?: BuyContext | null;
   rules?: ReactNode;
   visible: boolean;
   side: 'yes' | 'no';
@@ -93,7 +99,53 @@ function Body({ scroll, children }: { scroll: boolean; children: ReactNode }) {
     contentContainerStyle={styles.content}>{children}</ScrollView> : <>{children}</>;
 }
 
+function decimal(n: number) {
+  return String(Number(n.toFixed(6)));
+}
+
+function MarketReview({ quote, context }: {
+  quote: NonNullable<ReturnType<typeof reviewComposerBuy>>;
+  context: BuyContext;
+}) {
+  if (!quote.ok) return <Text accessibilityLiveRegion="polite" style={styles.feedback}>{quote.message}</Text>;
+  const { order, estimatedFee, totalCost, average, payout, gain, protectedShares, protectedGain, expires } = quote.review;
+  const { exposure } = context;
+  const rows = [
+    ['Order amount', decimal(order.amount)], ['Estimated fees', decimal(estimatedFee)],
+    ['Estimated total cost', decimal(totalCost)], ['Maximum loss', decimal(order.maxSpend)],
+    ['Estimated shares', decimal(payout)], ['Average price', cents(average)],
+    ['Worst price', cents(order.price)], ['Minimum fill', decimal(protectedShares) + ' shares'],
+    ['Gross payout if right', decimal(payout)], ['Net gain if right', decimal(gain)],
+    ['Gain at worst price', decimal(protectedGain)],
+  ];
+  return <View style={styles.previewRows}>
+    <Text style={styles.pickLine}>Market buy   Fill or kill</Text>
+    <Text style={styles.feedback}>Estimated in pUSD. Only a full fill within your cap can execute. Unused cash stays available.</Text>
+    {rows.map(([label, value]) => <View style={styles.reviewRow} key={label}>
+      <Text style={styles.reviewLabel}>{label}</Text><Text style={styles.reviewValue}>{value}</Text>
+    </View>)}
+    <Text style={styles.feedback}>Quote expires by {new Date(expires).toUTCString()}</Text>
+    <Text style={styles.pickLine}>Asks used</Text>
+    {quote.used.map(({ price, used }, i) => <Text key={i} style={styles.feedback}>
+      {decimal(used)} shares at {cents(price)}
+    </Text>)}
+    {exposure?.conflict && <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+      You already hold an opposing pick in this event.
+    </Text>}
+    {!exposure?.cases ? <Text style={styles.feedback}>Incomplete exposure. Combined returns are unavailable.</Text> :
+      exposure.cases.length > 0 && <>
+        <Text style={styles.pickLine}>Combined estimates by outcome</Text>
+        {exposure.cases.map((item, i) => {
+          const additional = item.wins ? payout : 0;
+          return <Text key={i} style={styles.feedback}>{item.label}   Payout {decimal(item.payout + additional)}
+            {'   '}Net {decimal(item.net + additional - totalCost)}</Text>;
+        })}
+      </>}
+  </View>;
+}
+
 export function OrderComposerSheet({
+  buy,
   rules,
   visible,
   side,
@@ -148,20 +200,32 @@ export function OrderComposerSheet({
 
   const amountNum = parseFloat(amount) || 0;
   const depth = selectedDepth && selectedBook(selectedDepth);
-  const estimate = selectedDepth && estimateDepth(selectedDepth, 'BUY', amountNum, mode === 'limit' ? limitCents / 100 : undefined);
-  const signature = estimate?.signature;
+  const preview = buy !== undefined;
+  const market = preview && mode === 'market';
+  const estimate = !market && selectedDepth ? estimateDepth(selectedDepth, 'BUY', amountNum,
+    mode === 'limit' ? limitCents / 100 : undefined) : null;
+  const quote = reviewComposerBuy(buy ?? null, selectedDepth, amount, mode, Date.now());
+  const signature = quote?.ok ? quote.review.signature : estimate?.signature;
   const identity = selectedDepth && selectedDepth.conditionId + ':' + selectedDepth.assetId;
-  const [accepted, accept] = useState({ identity, price: selectedDepth?.expectedPrice, amount, signature });
+  const expires = quote?.ok ? quote.review.expires : undefined;
+  const [accepted, accept] = useState({
+    identity, price: selectedDepth?.expectedPrice, amount, signature, expires, interrupted: false,
+  });
   // A deeper ask can move the average and worst price with no change at
   // the top. Only a new size or explicit review can acknowledge that change.
   useEffect(() => {
     if (identity === accepted.identity && (amount !== accepted.amount || !accepted.signature) && signature) {
-      accept(old => ({ ...old, amount, signature }));
+      accept(old => ({ ...old, amount, signature, expires, interrupted: false }));
+    } else if (market && accepted.signature && !signature && !accepted.interrupted) {
+      // A disconnected stream or lost eligibility invalidates approval even
+      // when the replacement book later reports the same prices.
+      accept(old => ({ ...old, interrupted: true }));
     }
-  }, [identity, accepted.identity, accepted.amount, accepted.signature, amount, signature]);
+  }, [identity, accepted.identity, accepted.amount, accepted.signature, accepted.interrupted, amount, signature, expires, market]);
   const changed = !!depth && (identity !== accepted.identity || (mode === 'market' && (
     (accepted.price != null && depth.bestAsk !== accepted.price) ||
-    (amount === accepted.amount && !!accepted.signature && signature !== accepted.signature))));
+    (amount === accepted.amount && !!accepted.signature && (accepted.interrupted || signature !== accepted.signature ||
+      (accepted.expires != null && Date.now() >= accepted.expires))))));
   const executionPrice = !selectedDepth ? mode === 'market' ? executableAvgPrice : limitCents / 100
     : changed || !estimate || estimate.message ? null : mode === 'market' ? estimate.executableAverage : limitCents / 100;
   const review = buildComposerReview({ amount: amountNum, executionPrice });
@@ -179,7 +243,7 @@ export function OrderComposerSheet({
   const hasCashLimit = availableCash !== null && Number.isFinite(availableCash);
   const exceedsCash = hasCashLimit && amountNum > (availableCash ?? 0) + 0.000001;
   const inputDisabled = submitting || (disabled && !(selectedDepth && guardrail?.blocking));
-  const confirmDisabled = access ? !access.onPress || inputDisabled :
+  const confirmDisabled = access ? !access.onPress || inputDisabled : preview ||
     inputDisabled || disabled || !!selectedDepth ||
     amountNum <= 0 ||
     exceedsCash ||
@@ -215,14 +279,15 @@ export function OrderComposerSheet({
 
           <Body scroll={!!selectedDepth}>
           {/* Outcome header */}
+          {buy?.event && buy.event !== buy.question && <Text style={styles.feedback}>{buy.event}</Text>}
           <View style={styles.header}>
-            <View style={[styles.sideDot, isYes ? styles.dotYes : styles.dotNo]} />
+            {!preview && <View style={[styles.sideDot, isYes ? styles.dotYes : styles.dotNo]} />}
             <View style={styles.headerCopy}>
-              <Text style={styles.pickLine} numberOfLines={1}>
-                Your pick · {outcomeLabel}
+              <Text style={styles.pickLine} numberOfLines={preview ? undefined : 1}>
+                {preview ? outcomeLabel : 'Your pick · ' + outcomeLabel}
               </Text>
               {question ? (
-                <Text style={styles.questionLine} numberOfLines={2}>{question}</Text>
+                <Text style={styles.questionLine} numberOfLines={preview ? undefined : 2}>{buy?.question ?? question}</Text>
               ) : null}
             </View>
             {rules && <Pressable accessibilityRole="button" accessibilityLabel="Market rules" ref={rulesButton}
@@ -230,11 +295,14 @@ export function OrderComposerSheet({
               <Text style={styles.rulesText}>Rules</Text>
             </Pressable>}
             <Text style={styles.currentPrice}>
+              {preview && 'Ask '}
               {depth ? !depth.issue && depth.bestAsk != null ? cents(depth.bestAsk) : '—'
                 : currentPrice !== null ? cents(currentPrice) : '--'}
             </Text>
           </View>
 
+          {buy?.cutoff != null && <Text style={styles.feedback}>Trading ends {new Date(buy.cutoff).toUTCString()}</Text>}
+          {preview && minimumOrderSize != null && <Text style={styles.feedback}>Minimum {minimumOrderSize} shares</Text>}
           {/* Market / Limit tabs */}
           <View style={styles.modeTabs} accessibilityRole="tablist">
             {(['market', 'limit'] as const).map((m) => (
@@ -282,10 +350,15 @@ export function OrderComposerSheet({
           ) : null}
 
           {/* pUSD amount display */}
+          {market && <Text style={styles.feedback}>Spend cap including fees</Text>}
+          {preview ? <AmountInput value={amount === '0' ? '' : amount} precision={2} unit="pUSD" showKeypad
+            availableText={availableCash == null ? 'Available cash unavailable' : 'Available ' + decimal(availableCash) + ' pUSD'}
+            accessibilityLabel="Spend cap including fees in pUSD" disabled={inputDisabled}
+            onChangeText={value => onAmountChange(value || '0')} /> :
           <View style={styles.amountDisplay} accessible accessibilityRole="text" accessibilityLabel={`Amount ${amount} pUSD`}>
             <Text style={styles.currencyLabel}>pUSD</Text>
             <Text style={styles.amountValue}>{amount}</Text>
-          </View>
+          </View>}
 
           {/* Quick amounts */}
           <View style={styles.quickRow}>
@@ -294,24 +367,24 @@ export function OrderComposerSheet({
                 key={q}
                 accessibilityRole="button"
                 accessibilityLabel={`Set amount to ${q} dollars`}
-                disabled={inputDisabled}
-                style={[styles.quickBtn, inputDisabled && styles.disabled]}
-                onPress={() => onAmountChange(formatAmountInput(q))}>
+                disabled={inputDisabled || (preview && availableCash != null && q > availableCash)}
+                style={[styles.quickBtn, (inputDisabled || (preview && availableCash != null && q > availableCash)) && styles.disabled]}
+                onPress={() => onAmountChange(preview ? maxCash(q) : formatAmountInput(q))}>
                 <Text style={styles.quickBtnText}>${q}</Text>
               </Pressable>
             ))}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Set amount to maximum available cash"
-              disabled={inputDisabled}
-              style={[styles.quickBtn, inputDisabled && styles.disabled]}
-              onPress={() => onAmountChange(formatAmountInput(availableCash ?? 0))}>
+              disabled={inputDisabled || (preview && !hasCashLimit)}
+              style={[styles.quickBtn, (inputDisabled || (preview && !hasCashLimit)) && styles.disabled]}
+              onPress={() => onAmountChange(preview ? maxCash(availableCash) : formatAmountInput(availableCash ?? 0))}>
               <Text style={styles.quickBtnText}>Max</Text>
             </Pressable>
           </View>
 
           {/* Numpad */}
-          <View style={styles.grid}>
+          {!preview && <View style={styles.grid}>
             {['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'del'].map((key) => (
               <Pressable
                 key={key}
@@ -328,18 +401,22 @@ export function OrderComposerSheet({
                 </Text>
               </Pressable>
             ))}
-          </View>
+          </View>}
 
           {depth && (depth.issue ? <Text accessibilityLiveRegion="polite" style={styles.feedback}>
             {depthMessages[depth.issue]}
-          </Text> : changed ? <Pressable accessibilityRole="button" style={styles.recheck}
+          </Text> : market && quote && !quote.ok ? <Text accessibilityLiveRegion="polite" style={styles.feedback}>
+            {quote.message}
+          </Text> : market && !quote ? null : changed ? <Pressable accessibilityRole="button" style={styles.recheck}
             disabled={identity !== accepted.identity || depth.bestAsk == null}
-            onPress={() => accept({ identity, price: depth.bestAsk, amount, signature })}>
+            accessibilityLabel={market ? 'Review updated quote' : undefined}
+            onPress={() => accept({ identity, price: depth.bestAsk, amount, signature, expires, interrupted: false })}>
             <Text accessibilityLiveRegion="polite" style={styles.feedback}>
-              {depth.bestAsk == null ? 'No asks available.' : 'Prices changed. Review updated depth'}
+              {depth.bestAsk == null ? 'No asks available.' : market ? 'Review updated quote' : 'Prices changed. Review updated depth'}
             </Text>
           </Pressable> : amountNum > 0 && estimate ? <ExecutionPreview estimate={estimate} buying compact /> : null)}
           {/* Review block — copy-frozen per conventions */}
+          {market ? buy && quote?.ok && !changed && <MarketReview quote={quote} context={buy} /> :
           <View style={styles.reviewCard}>
             <View style={styles.reviewRow}>
               <Text style={styles.reviewLabel}>You pay</Text>
@@ -365,7 +442,7 @@ export function OrderComposerSheet({
               </Text>
             </View>
             <Text style={styles.explainer}>Each share pays $1.00 if you&apos;re right.</Text>
-          </View>
+          </View>}
 
           {/* Feedback line */}
           {access ? (
@@ -596,6 +673,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: semantic.text.dim,
   },
+  previewRows: { gap: 8, paddingVertical: 8 },
   reviewCard: {
     borderRadius: 14,
     borderWidth: 1,

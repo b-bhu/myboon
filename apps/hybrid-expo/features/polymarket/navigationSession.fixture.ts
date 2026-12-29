@@ -29,6 +29,8 @@ export function navigationFixture() {
   };
   const modules: Record<string, unknown> = {
     react: React,
+    '@/components/ui/AmountInput': { AmountInput: 'AmountInput' },
+    './usePolymarketUserStream': { usePolymarketUserStream() {} },
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
     './WatchSave': { WatchSaveScope: ({ children }: { children: React.ReactNode }) => children, SaveButton: () => null },
     './Watchlist': { Watchlist: () => null },
