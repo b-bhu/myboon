@@ -1,4 +1,7 @@
 import { useMemo, useState } from 'react';
+import { useRouter } from 'expo-router';
+import { isPolymarketPreviewEnabled } from '../navigationSession';
+import { ownedPositionHref } from '../position/positionLink';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ActivityItem, ClosedPortfolioPosition, OpenOrder, PortfolioPosition } from '@/features/polymarket/polymarket.api';
 import { redeemPosition } from '@/features/polymarket/polymarket.api';
@@ -87,6 +90,12 @@ export function DetailPicksPanel({
   onRedeemed,
   onRetry,
 }: DetailPicksPanelProps) {
+  const router = useRouter();
+  const manage = (item: PolymarketActivityItem, otherwise: () => void) => {
+    const row = item.rawPosition ?? item.rawClosedPosition;
+    if (isPolymarketPreviewEnabled() && row) router.push(ownedPositionHref(row));
+    else otherwise();
+  };
   const [selectedItem, setSelectedItem] = useState<PolymarketActivityItem | null>(null);
   const [redeemingId, setRedeemingId] = useState<string | null>(null);
   const [redeemError, setRedeemError] = useState<{ id: string; message: string } | null>(null);
@@ -246,9 +255,9 @@ export function DetailPicksPanel({
           cancelling={cancellingOrderId === item.orderId}
           redeeming={redeemingId === item.id}
           redeemError={redeemError?.id === item.id ? redeemError.message : undefined}
-          onPress={() => setSelectedItem(item)}
-          onCashOut={() => cashOutItem(item)}
-          onBackMore={() => backMoreItem(item)}
+          onPress={() => manage(item, () => setSelectedItem(item))}
+          onCashOut={() => manage(item, () => cashOutItem(item))}
+          onBackMore={() => manage(item, () => backMoreItem(item))}
           onCancelOrder={item.orderId && onCancelOrder ? () => onCancelOrder(item.orderId!) : undefined}
           onRedeem={() => void handleRedeem(item)}
           formatMoney={formatUsd}

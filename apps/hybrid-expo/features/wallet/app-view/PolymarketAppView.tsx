@@ -33,6 +33,7 @@ import { CashOutConfirmModal } from '@/features/polymarket/components/CashOutCon
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { WithdrawModal } from '@/components/polymarket/WithdrawModal';
 import { getPolymarketMarketHref } from '@/features/polymarket/polymarket.navigation';
+import { ownedPositionHref } from '@/features/polymarket/position/positionLink';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
 import { OutcomeCards } from './OutcomeCards';
 import { AccountBreakdown, PolymarketAccountTop, PolymarketAppTop } from './PolymarketAppTop';
@@ -339,6 +340,7 @@ export function PolymarketAppView({
     onCollect: cashOut.collect,
     onCashOut: cashOut.handleCashOut,
     onOpenMarket: handleOpenMarket,
+    onOpenPosition: preview ? position => router.push(ownedPositionHref(position)) : undefined,
     lockedShares: preview ? account.lockedShares : undefined,
   });
 
