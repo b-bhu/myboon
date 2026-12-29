@@ -56,6 +56,7 @@ type Props = {
   dispatch?: Parameters<typeof operations.start>[3];
   verify: Parameters<typeof operations.check>[3];
   onResolved?: (row: OperationAttempt) => void;
+  onRefused?: (row: OperationAttempt) => void;
 };
 
 export function OperationConfirm(props: Props) {
@@ -63,7 +64,7 @@ export function OperationConfirm(props: Props) {
   return <Control {...props} key={key} />;
 }
 
-function Control({ intent, reviewKey, eligible, label, secondaryText, dispatch, verify, onResolved }: Props) {
+function Control({ intent, reviewKey, eligible, label, secondaryText, dispatch, verify, onResolved, onRefused }: Props) {
   const { rows, error, retry } = useOperations(intent.owner);
   const row = rows && latestAttempt(rows, intent);
   const pending = row?.state === 'pending' || row?.state === 'prepared';
@@ -120,6 +121,7 @@ function Control({ intent, reviewKey, eligible, label, secondaryText, dispatch, 
         onResolved?.(result);
       } else if (result.state === 'failed') {
         setNotice('Not submitted. Review the current details before trying again.');
+        if (result.refusal) onRefused?.(result);
       }
     } catch {
       if (current()) setNotice('Could not verify this attempt. Check its status before continuing.');
@@ -131,7 +133,7 @@ function Control({ intent, reviewKey, eligible, label, secondaryText, dispatch, 
         setBusy(false);
       }
     }
-  }, [rows, row, error, pending, valid, dispatch, done, intent, verify, onResolved, retry]);
+  }, [rows, row, error, pending, valid, dispatch, done, intent, verify, onResolved, onRefused, retry]);
 
   // One read on recovery or after timeout. A late ID permits a new lookup,
   // never another submission. Leave an explicit status action for ambiguity.

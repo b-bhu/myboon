@@ -36,6 +36,7 @@ export function navigationFixture() {
     './Watchlist': { Watchlist: () => null },
     './AccessDraftSheet': { AccessDraftScope: React.Fragment, useAccessDraft: () => null },
     './TradingConfirmation': { operationsEnabled: () => false },
+    './OrderReceiptSheet': { OrderReceiptScope: React.Fragment, useOrderReceipt: () => null, OrderReceipts: 'OrderReceipts' },
     './MarketRules': {
       useRuleEvidence: (rules: { final: boolean }) => ({
         rules, status: rules.final ? 'Resolved' : 'Open', read: 'ready', allow: () => !rules.final,

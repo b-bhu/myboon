@@ -20,6 +20,7 @@ import { isPolymarketTradeEvent, usePolymarketUserStream } from './usePolymarket
 import type { BuyContext } from './marketBuy';
 import type { Orderbook } from './polymarket.types';
 import { BuyConfirmation, operationsEnabled, SetupConfirmation } from './TradingConfirmation';
+import { OrderReceiptScope } from './OrderReceiptSheet';
 
 type Request = {
   /** Fast and sports already own a verified stream. */
@@ -60,10 +61,10 @@ function Scope({ children }: { children: ReactNode }) {
     request?.onDismiss?.();
   }, [request]);
   return (
-    <Context.Provider value={open}>
+    <OrderReceiptScope><Context.Provider value={open}>
       {children}
       {request && <AccessDraftSheet request={request} close={close} />}
-    </Context.Provider>
+    </Context.Provider></OrderReceiptScope>
   );
 }
 

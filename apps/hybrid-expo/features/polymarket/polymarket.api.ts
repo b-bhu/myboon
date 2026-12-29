@@ -5,7 +5,8 @@ import { resolveApiBaseUrl, fetchWithTimeout } from '@/lib/api';
 import { normalizePolymarketError } from './polymarket.errors';
 import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
 import { validGtd } from './datedOrder';
-import type { DispatchContext, OperationOwner, OperationResult } from './operationGuard';
+import type { DispatchContext, OperationAttempt, OperationOwner, OperationResult } from './operationGuard';
+import type { OrderEvidence } from './orderReceipt';
 import { withdrawalImpactError } from './withdraw-impact';
 import {
   mapSdkPosition,
@@ -170,7 +171,7 @@ export async function postReviewedOrder(
 ): Promise<OperationResult> {
   const { walletType } = client.account;
   const signatureType = orderSignatureType(walletType);
-  if (signatureType === null) return 'failed';
+  if (signatureType === null || !params.orderType || params.orderType === 'FAK') return 'failed';
   // For deposit wallets the SDK embeds the contract as the order signer,
   // while the authenticated account signer remains the connected EOA.
   const orderSigner = signatureType === SignatureType.POLY_1271 ? owner.wallet : owner.signer;
@@ -199,7 +200,7 @@ export async function postReviewedOrder(
       signed.expiration !== (params.expiration ?? 0) || signed.builder !== expected.builder ||
       signed.makerAmount !== String(expected.maker) || signed.takerAmount !== String(expected.taker) ||
       !(await verify()) || !valid()) return 'failed';
-  await attempt.beforeDispatch();
+  await attempt.beforeDispatch({ orderType: params.orderType });
   if (!valid()) return 'failed';
   const ack = await client.postOrder(signed);
   if (!ack.ok) {
@@ -211,9 +212,12 @@ export async function postReviewedOrder(
       case OrderResponseErrorCode.INVALID_EXPIRATION:
       case OrderResponseErrorCode.POST_ONLY_WOULD_CROSS:
       case OrderResponseErrorCode.POST_ONLY_MODE:
+        await attempt.recordIds({ refusal: 'rejected' });
+        return 'failed';
       case OrderResponseErrorCode.FOK_NOT_FILLED:
       case OrderResponseErrorCode.FAK_NOT_FILLED:
       case OrderResponseErrorCode.CANCELED:
+        await attempt.recordIds({ refusal: 'not_filled' });
         return 'failed';
       default:
         return 'pending';
@@ -425,6 +429,44 @@ export async function fetchOpenOrders(client: SecureClient): Promise<OpenOrder[]
 export async function fetchOpenOrder(client: SecureClient, orderId: string): Promise<OpenOrder> {
   const typedOrderId = orderId as Parameters<SecureClient['fetchOrder']>[0]['orderId'];
   return mapOpenOrder(await client.fetchOrder({ orderId: typedOrderId }));
+}
+
+/** Keep the raw maker allocations. Neither a portfolio summary nor the
+ * recent-trade shortcut carries enough detail to reconcile a single order. */
+export async function fetchOrderEvidence(
+  client: SecureClient, owner: OperationOwner, attempt: OperationAttempt, signal?: AbortSignal,
+): Promise<OrderEvidence> {
+  const { target, orderId } = attempt;
+  const check = () => {
+    if (signal?.aborted || client.account.wallet.toLowerCase() !== owner.wallet.toLowerCase() ||
+        client.account.signer.toLowerCase() !== owner.signer.toLowerCase()) throw Error('Account changed');
+  };
+  check();
+  if (!target || (attempt.kind !== 'buy' && attempt.kind !== 'sell') ||
+      attempt.subject !== target.conditionId.toLowerCase() + ':' + target.assetId) throw Error('Invalid order reference');
+  const trades: OrderEvidence['trades'] = [];
+  if (!orderId) return { order: null, trades, complete: false };
+  let orderFailed = false;
+  const [order, complete] = await Promise.all([
+    client.fetchOrder({ orderId: orderId as Parameters<SecureClient['fetchOrder']>[0]['orderId'] },
+      { signal }).catch(() => { orderFailed = true; return null; }),
+    (async () => {
+      // A mint/merge maker leg can have a different asset from the parent trade.
+      let complete = false;
+      for await (const page of client.listAccountTrades({ market: target.conditionId }, { signal })) {
+        check();
+        for (const trade of page.items) {
+          if (trade.takerOrderId === orderId || trade.makerOrders.some(m => m.orderId === orderId)) trades.push(trade);
+        }
+        if (page.limitReached) return false;
+        complete = !page.hasMore;
+      }
+      return complete;
+    })(),
+  ]);
+  check();
+  if (orderFailed && !trades.length) throw Error('Could not verify order');
+  return { order, trades, complete };
 }
 
 export async function cancelOrder(

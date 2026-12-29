@@ -14,6 +14,7 @@ import { missingPermissions, type PermissionScope } from './tradePermissions';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
 import { units } from './orderUnits';
 import { fetchOrderbook, postReviewedOrder } from './polymarket.api';
+import { OrderReceipts, useOrderReceipt } from './OrderReceiptSheet';
 
 export { operationsEnabled } from './OperationConfirm';
 
@@ -65,11 +66,16 @@ export function submitBuy({ client, owner, quote, context, amount, limitInput }:
 export function BuyConfirmation(props: Buy & { close: () => void }) {
   const { quote, owner, context, client, amount, limitInput, close } = props;
   const { review } = quote;
+  const showReceipt = useOrderReceipt();
+  const done = (attempt: OperationAttempt) => {
+    close();
+    showReceipt?.({ client, owner, attempt });
+  };
   return <OperationConfirm intent={orderIntent(owner, 'buy', review.target)}
     reviewKey={JSON.stringify([review.signature, review.expires, amount, limitInput])}
     label="Hold to buy" secondaryText={'Up to ' + amount + ' pUSD'}
     eligible={context.eligible && matchesOwner(client, owner) && Date.now() < review.expires}
-    dispatch={attempt => submitBuy(props, attempt)} verify={status(props)} onResolved={close} />;
+    dispatch={attempt => submitBuy(props, attempt)} verify={status(props)} onResolved={done} onRefused={done} />;
 }
 
 type Setup = Account & { scope: PermissionScope; target: PolymarketInspectionTarget; refresh: () => void };
@@ -124,6 +130,7 @@ export function ProfileOperations({ client, owner }: Account) {
     (row.state === 'prepared' || row.state === 'pending'));
   return <>
     {error && <CheckAction label="Couldn’t load pending operations. Retry" onPress={retry} />}
+    {rows && <OrderReceipts client={client} owner={owner} rows={rows} />}
     {unresolved?.map(({ id, kind, subject, target, orderId, createdAt }) => <View key={id} style={styles.section}>
       <Text style={styles.text}>{kind === 'setup' ? 'Trading approval' : kind === 'buy' ? 'Buy' : 'Sell'}
         {target && ' / ' + target.marketId + ' / ' + target.side.toUpperCase()} / {new Date(createdAt).toUTCString()}</Text>
