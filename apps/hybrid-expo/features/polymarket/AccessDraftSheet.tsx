@@ -1,6 +1,6 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
+  createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { usePrivyWallet } from '@/hooks/usePrivyWallet';
@@ -35,12 +35,14 @@ type Request = {
   onDismiss?: () => void;
 };
 const Context = createContext<((request: Request) => void) | null>(null);
+const KeepHost = createContext<(() => () => void) | null>(null);
 export const useAccessDraft = () => useContext(Context);
+type ScopeProps = { children: ReactNode; owner?: string | null };
 
 // A route can have several outcomes but only one in-memory draft. This owner
 // outlives the wallet-keyed detail during setup. Nothing is put in route params,
 // persistent storage or the wallet session.
-export function AccessDraftScope({ children }: { children: ReactNode }) {
+export function AccessDraftScope({ children, owner }: ScopeProps) {
   const parent = useAccessDraft();
   const params = useLocalSearchParams();
   const key = JSON.stringify([
@@ -50,10 +52,17 @@ export function AccessDraftScope({ children }: { children: ReactNode }) {
     params.heldAsset, params.owner, params.outcomeIndex,
   ]);
   if (parent) return children;
-  return <Scope key={key}>{children}</Scope>;
+  return <Scope key={key} owner={owner}>{children}</Scope>;
 }
 
-function Scope({ children }: { children: ReactNode }) {
+function Scope({ children, owner }: ScopeProps) {
+  // Sports and fast rounds stream directly into their ticket. Keep that host
+  // alive during setup and let the sheet verify each account transition.
+  const [held, hold] = useState<string>();
+  const keep = useCallback(() => {
+    hold(JSON.stringify([owner]));
+    return () => hold(undefined);
+  }, [owner]);
   const [request, setRequest] = useState<Request | null>(null);
   const open = useCallback((next: Request) => setRequest(current => current ?? next), []);
   const close = useCallback(() => {
@@ -62,7 +71,9 @@ function Scope({ children }: { children: ReactNode }) {
   }, [request]);
   return (
     <OrderReceiptScope><Context.Provider value={open}>
-      {children}
+      <KeepHost.Provider value={keep}>
+        <Fragment key={held ?? JSON.stringify([owner])}>{children}</Fragment>
+      </KeepHost.Provider>
       {request && <AccessDraftSheet request={request} close={close} />}
     </Context.Provider></OrderReceiptScope>
   );
@@ -100,9 +111,10 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   const connected = useRef(false);
   const away = useRef(false);
   const latest = useRef<AccessDraft | null>(null);
+  const awaitingBook = !!request.inspection && !request.inspection.book;
   const scope = useMemo(() => ({
-    user, signer, wallet, client: poly.client, restoring, revision,
-  }), [user, signer, wallet, poly.client, restoring, revision]);
+    user, signer, wallet, client: poly.client, restoring, revision, awaitingBook,
+  }), [user, signer, wallet, poly.client, restoring, revision, awaitingBook]);
   const current = useRef<typeof scope | null>(null);
   const [read, setRead] = useState<{
     scope: typeof scope;
@@ -115,8 +127,18 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   const sequence = useRef(0);
   const { target } = request;
   const inspection = !!request.inspection;
+  const originalHost = useRef(useContext(KeepHost));
+  useLayoutEffect(() => inspection ? originalHost.current?.() : undefined, [inspection]);
   const released = operationsEnabled();
   const inspectOnly = inspection && !released;
+  // Only a deliberate trip to Wallet, connection or provisioning can suspend
+  // the live host. Keep edits, but never reuse the pre-blur book or approvals.
+  const returning = useRef(false);
+  useLayoutEffect(() => {
+    if (!visible || sheet.visible || busy) returning.current = true;
+    else if (!awaitingBook) returning.current = false;
+    else if (!returning.current) close();
+  }, [visible, sheet.visible, busy, awaitingBook, close]);
   const ttl = target.roundSlug ? 15_000 : 30_000;
   const identity = JSON.stringify([target, request.side, request.label, request.rules?.key, inspection]);
   const original = useRef(identity);
@@ -185,7 +207,7 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
     } finally {
       if (active()) setPending(false);
     }
-  }, ttl, { enabled: visible && !busy && !wrongOwner && !restoring, runImmediately: true, resetKey: scope });
+  }, ttl, { enabled: visible && !busy && !wrongOwner && !restoring && !awaitingBook, runImmediately: true, resetKey: scope });
 
   const checked = scope === read?.scope ? read : undefined;
   const result = checked?.value;
@@ -241,7 +263,7 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   }, [unavailable, target.roundSlug, close]);
   const missingFees = state === 'review' && (result?.fees === null ||
     (input.mode === 'limit' && result?.fees != null && result.fees.maker == null));
-  const display = unavailable ? 'unavailable' : missingFees ? 'failed' :
+  const display = awaitingBook ? 'checking' : unavailable ? 'unavailable' : missingFees ? 'failed' :
     state === 'review' && depthLevels(verifiedBook).issue ? 'stale' : state;
   const [label, message] = accessCopy[display];
   const retry = display === 'failed' || display === 'stale';
