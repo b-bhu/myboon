@@ -9,6 +9,8 @@ import {
   worldStories, worldTabs, worldTag, type WorldStory, type WorldView,
 } from './catalog/worldStories';
 import { BrowseRows, type BrowseRow } from './PolymarketBrowseShell';
+import { WorldMap } from './WorldMap';
+import { atlas } from './catalog/worldMap';
 
 type Props = Pick<FeedProps, 'session' | 'bottom' | 'remember'>;
 type Open = (id: string) => void;
@@ -94,21 +96,26 @@ export function WorldHub(props: Props) {
   const id = trail.at(-1)?.id;
   if (id) return <Story key={id} {...props} id={id} now={feed.now} stories={stories} open={open} />;
 
-  const scoped = scopedStories(stories, view);
+  const map = tab === 'Map' ? atlas(stories, view) : undefined;
+  const scoped = map?.stories ?? scopedStories(stories, view);
   const schedule = tab === 'Calendar';
   const selected = country && countryByCode(country);
   const filters = [selected && selected.name, region, topic].filter(Boolean).join('   ');
-  const clear = () => change({ country: undefined, region: undefined, topic: undefined });
+  const clear = () => change({ country: undefined, region: undefined, topic: undefined, map: undefined, query: undefined });
   const rows: BrowseRow[] = [{ id: 'world', content: <Rail items={worldTabs} selected={tab} label="World views"
-    choose={name => change({ tab: worldTabs.find(t => t === name) })} /> }];
+    choose={name => change({ tab: worldTabs.find(t => t === name), query: undefined })} /> }];
 
-  if (tab === 'Regions') {
+  if (map) {
+    rows.push({ id: 'map', content: <WorldMap model={map} view={view} change={change}
+      partial={!!feed.page?.cursor || !!feed.page?.limited || feed.loading} stale={!!feed.page && feed.stale}
+      loading={feed.loading || !!feed.failure} /> });
+  } else if (tab === 'Regions') {
     const regions = [...new Set(stories.flatMap(row => row.countries.map(c => c.region)))];
     if (region && !regions.includes(region)) regions.push(region);
     const countries = worldCountries(scopedStories(stories, { topic }), region);
     rows.push({ id: 'regions', content: <>
       <Rail items={['All regions', ...regions.sort()]} selected={region ?? 'All regions'} label="Regions"
-        choose={name => change({ region: regions.find(r => r === name), country: undefined })} />
+        choose={name => change({ region: regions.find(r => r === name), country: undefined, map: undefined })} />
       <View style={s.block}>
         <Text style={s.label} accessibilityRole="header">{selected ? selected.name : 'Countries in loaded stories'}</Text>
         {!!country && <Control label="All countries" press={() => change({ country: undefined })} />}
@@ -130,7 +137,8 @@ export function WorldHub(props: Props) {
 
   rows.push({ id: 'scope', content: <>
     <View style={s.block}>
-      <Text accessibilityRole="header" style={s.title}>{schedule ? 'Next milestones in UTC' : 'World stories'}</Text>
+      <Text accessibilityRole="header" style={s.title}>{schedule ? 'Next milestones in UTC'
+        : map && !map.list && !selected ? 'Stories in view' : 'World stories'}</Text>
       {!!filters && <View style={s.row}>
         <Text style={[s.meta, s.flex]}>{filters}</Text><Control label="Clear filters" press={clear} />
       </View>}
@@ -158,7 +166,7 @@ export function WorldHub(props: Props) {
       {!visible.length && <>
         <Text style={s.meta}>{schedule ? 'No upcoming milestones in the loaded stories.' : 'No stories match in the loaded pages.'}</Text>
         <Control label="Browse all World stories" press={() =>
-          change({ tab: 'Overview', country: undefined, region: undefined, topic: undefined })} />
+          change({ tab: 'Overview', country: undefined, region: undefined, topic: undefined, map: undefined, query: undefined })} />
       </>}
       {feed.page?.cursor && <Control label="More World stories" press={feed.more} />}
       {feed.page?.limited && <Text style={s.meta}>Source limit reached.</Text>}

@@ -2,8 +2,9 @@ import type { EventContext, EventOutcomeMarket, GeopoliticsMarketDetail } from '
 import { parseInspectionTarget } from '../polymarket.navigation';
 import { client } from './client';
 import { listEventChildren } from './family';
+import { categoryFor } from './discoverHome';
 import { contractRules } from './marketRules';
-import { assetId, exclusiveSlate, open, placeholder, type Market, type Match, type Side } from './model';
+import { assetId, exclusiveSlate, kickoff, open, placeholder, type Market, type Match, type Side } from './model';
 import { isCurrentRound, isFastRound } from './rounds';
 
 function number(value: string | null | undefined) {
@@ -58,8 +59,12 @@ export function questionDetail(m: Market, event: Match | null, root: Match | nul
   const { resolutionStatus, umaResolutionStatus } = m.resolution;
   return {
     question, outcomes, initial: linked ?? order[0], conditionId: m.conditionId,
+    ...(root ? { eventTitle: root.title || question, watchCategory: m.sports.sportsMarketType
+      ? 'Sports' : root.category || m.category || categoryFor((root.tags ?? []).map(tag => tag.slug ?? '')) } : {}),
     category: m.category || event?.category, image: m.image || m.icon || event?.image || event?.icon,
     rules, terms: rules.terms, source: rules.source?.text,
+    observedEnd: [m.state.closedTime, event?.schedule.finishedAt, root?.schedule.finishedAt,
+      event?.schedule.closedTime, root?.schedule.closedTime].map(kickoff).find(Number.isFinite),
     volume: volume !== null && volume >= 0 ? volume : null,
     deadline: rules.cutoff,
     resolved: resolutionStatus === 'resolved' || umaResolutionStatus === 'resolved' || umaResolutionStatus === 'settled',
@@ -175,6 +180,7 @@ export async function fetchBinaryDetail(
     : latest.deadline == null ? detail.deadline : Math.min(detail.deadline, latest.deadline);
   const verified = {
     ...detail, outcomes: latest.outcomes, deadline, active: detail.active && latest.active, closed: detail.closed || latest.closed,
+    observedEnd: detail.observedEnd ?? latest.observedEnd,
     resolved: detail.resolved || latest.resolved,
     rules: { ...detail.rules, key: latest.rules.key, cutoff: deadline,
       active: detail.active && latest.active, closed: detail.closed || latest.closed,

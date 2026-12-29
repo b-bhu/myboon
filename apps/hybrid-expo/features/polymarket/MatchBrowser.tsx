@@ -123,6 +123,12 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
   const { lines, family, selected } = data;
   const { root } = family;
   const current = inspection ? lines.find(l => l.id === inspection) : selected;
+  const winners = lines.flatMap(line => {
+    const side = line.detail.outcomes[0];
+    if (line.group !== 'Winner' || !side?.target || !/^yes$/i.test(line.market.outcomes[side.side].label.trim())) return [];
+    return [{ ...side.target, label: line.label, live: line.detail.active && !line.detail.closed && !line.detail.resolved,
+      timing: line.detail }];
+  }).map((asset, i) => ({ ...asset, color: [tokens.colors.accent, tokens.colors.viridian, tokens.colors.vermillion][i] }));
   const categories = [...new Set(lines.map(l => l.category))];
   const active = category ?? current?.category;
   const groups = [...new Set(lines.filter(l => l.category === active).map(l => l.group))];
@@ -150,6 +156,7 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
     <BinaryQuestion key={line.id + ':' + line.detail.outcomes.map(o => o.target?.assetId).join(',')} detail={line.detail}
       attempt={attempt} retry={retry} read={failed ? 'failed' : checking || pick ? 'loading' : 'ready'}
       row={{ label: line.label, selected: !inList && current === line, onInspect: () => inspect(line),
+        winners: winners.length >= 2 && winners.length <= 3 ? winners : undefined,
         onPreview: (target, expectedPrice) => {
           if (!failed && !checking && !pick && matchLine(data, target) === line) load({ ...target, expectedPrice });
         }, onReconnect: retry }} />

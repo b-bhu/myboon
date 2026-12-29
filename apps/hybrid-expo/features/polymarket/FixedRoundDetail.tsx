@@ -6,18 +6,18 @@ import {
   useWindowDimensions, View,
 } from 'react-native';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
+import { SaveButton } from './WatchSave';
 import { semantic, tokens } from '@/theme';
 import { readVenueAccess } from './accessReads';
 import { MarketRules, useRuleEvidence } from './MarketRules';
 import { fastAssets } from './catalog/config';
 import {
   fetchSpot, fetchSpotHistory, findLiveRound, fixedRound, phaseAt, refreshFixedRound, roundOrders, roundPositions,
-  roundQuote, type FixedRound,
+  roundQuote, spotCadence, type FixedRound,
 } from './catalog/fastLifecycle';
 import { roundClock, roundState } from './catalog/rounds';
-import { useSelectionHistory } from './catalog/selectionHistory';
 import { CycleChart } from './components/CycleChart';
-import { MultiLineChart } from './components/MultiLineChart';
+import { OddsHistory } from './components/OddsHistory';
 import { OrderbookView } from './components/OrderbookView';
 import { AccessDraftSheet } from './AccessDraftSheet';
 import { inspectMarket, inspectRound, type RoundLink } from './inspection';
@@ -100,7 +100,6 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
   const [panel, setPanel] = useState<'Price' | 'Odds' | 'Order book'>('Price');
   const [asset, setAsset] = useState(selected);
   const [rules, setRules] = useState(false);
-  const [historyAttempt, retryHistory] = useState(0);
   const [bookAttempt, refreshBook] = useState(0);
   const [draft, setDraft] = useState<{ id: string; session: number; target: number | null; price: number }>();
   const trigger = useRef<View>(null);
@@ -128,9 +127,6 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
     spot.checked == null ? null : spot.value ?? null, allowedAt(at));
   const selectedQuote = quoteFor(asset, now);
   const quote = evidence.allow(now) ? selectedQuote : { ...selectedQuote, price: null };
-  const odds = useSelectionHistory(panel === 'Odds' ? [asset] : [], '5m',
-    quote.book ? stream.prices : {}, historyAttempt);
-  const line = (odds.lines[0] ?? []).filter(point => point.t * 1000 >= start && point.t * 1000 < end && point.t * 1000 <= now);
   const points = chart.value ?? [];
   const current = quote.current;
   const ticks = current && current.t > (points.at(-1)?.t ?? 0) ? [...points, current] : points;
@@ -161,6 +157,14 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
       <View style={s.row}>
         <Text style={[s.action, s.flex]}>{fastAssets[round.series.asset]}   {round.series.interval}</Text>
         <Text style={s.meta}>{heading}</Text>
+        {round.version && <SaveButton selection={{
+          title: round.question, question: round.question, label: side, category: 'Crypto', series: round.series,
+          probability: quote.probability, target: {
+            rootEventId: round.row.id, eventId: round.row.id, marketId: round.marketId, version: round.version,
+            assetId: asset, conditionId: link.conditionId, roundSlug: link.roundSlug,
+            side: (asset === link.upId) === round.upFirst ? 'yes' : 'no',
+          },
+        }} />}
       </View>
       <Text accessibilityRole="header" style={s.heading}>{round.question}</Text>
       <Text style={s.meta}>{windowText(start, end)}</Text>
@@ -218,6 +222,7 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
             <Link label="Refresh spot" press={spot.retry} />
           </>)}
           {ticks.length > 1 && <CycleChart previous={[]} current={ticks} roundStart={start} roundEnd={end}
+            unit="USDT" sampleMs={spotCadence(initial.row).sampleMs}
             width={chartWidth} targetPrice={round.comparable && !reference.failed ? round.target : null} formatPrice={price} />}
           {chart.loading ? <Loading label="Loading price history" /> : chart.failed || !ticks.length ? <>
             <Text style={s.meta}>{chart.failed ? 'Couldn’t load price history.' : 'No trades recorded for this window.'}</Text>
@@ -226,13 +231,12 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
         </>}
       </> : panel === 'Odds' ? <>
         <Text style={s.meta}>Polymarket share probability   {side}</Text>
-        {odds.loading ? <Loading label="Checking odds history" /> : line.length ?
-          <MultiLineChart key={asset} series={[{ points: line, label: side,
-            color: side === 'Up' ? semantic.sentiment.positive : semantic.sentiment.negative }]} width={chartWidth} height={180} />
-          : <>
-            <Text style={s.meta}>{odds.failed ? 'Couldn’t load odds.' : 'No odds history for this window.'}</Text>
-            <Link label="Retry odds" press={() => retryHistory(n => n + 1)} />
-          </>}
+        {phase === 'before' ? <Text style={s.meta}>Odds history starts with this round.</Text> :
+          <OddsHistory stream={stream} round={{ start, end }} assets={[{
+            version: round.version, assetId: asset, conditionId: link.conditionId, label: side,
+            live: phase === 'during' && round.row.active,
+            color: side === 'Up' ? semantic.sentiment.positive : semantic.sentiment.negative,
+          }]} />}
       </> : <OrderbookView book={quote.book} loading={stream.status === 'connecting'} stale={stream.status === 'degraded'}
         selected={{ assetId: asset, conditionId: link.conditionId }}
         retry={phase === 'during' ? () => refreshBook(value => value + 1) : undefined} />}

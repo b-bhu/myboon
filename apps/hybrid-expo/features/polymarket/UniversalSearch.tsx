@@ -28,6 +28,7 @@ type Props = {
   restoreFocusRef: RefObject<View | null>;
   allMarkets?: boolean;
   calendar?: boolean;
+  initialCriteria?: FinderCriteria;
   dismissPanel?: RefObject<(() => boolean) | null>;
 };
 
@@ -52,7 +53,7 @@ export function UniversalSearch({ visible, onClose, restoreFocusRef, dismissPane
   }, [dismissPanel, visible, panel]);
   useLayoutEffect(() => { show(null); setMode(undefined); }, [props.walletKey]);
   return (
-    <ActionTray visible={visible} title={panel ?? ((mode ?? props.calendar) ? 'Calendar in UTC'
+    <ActionTray visible={visible} title={panel ?? ((mode ?? (props.initialCriteria?.milestone !== undefined || props.calendar)) ? 'Calendar in UTC'
       : props.allMarkets ? 'All markets' : 'Search Polymarket')}
       onDismiss={() => panel ? show(null) : onClose()}
       restoreFocusRef={restoreFocusRef} scrollable={false} backHandledByParent>
@@ -71,8 +72,8 @@ function Chip({ label, selected, press }: { label: string; selected: boolean; pr
   );
 }
 
-function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMarkets = false, calendar, setMode,
-  panel, show, guestSaved, setGuestSaved }: Pick<Props, 'walletKey' | 'destination' | 'onInspect' | 'allMarkets' | 'calendar'> & {
+function SearchBody({ initialCriteria, walletKey, destination, onInspect, guest, setGuest, allMarkets = false, calendar, setMode,
+  panel, show, guestSaved, setGuestSaved }: Pick<Props, 'initialCriteria' | 'walletKey' | 'destination' | 'onInspect' | 'allMarkets' | 'calendar'> & {
     setMode: (calendar: boolean) => void;
     guest: string[]; setGuest: (list: string[]) => void; guestSaved: SavedSearch[]; setGuestSaved: (list: SavedSearch[]) => void;
     panel: Panel | null; show: (panel: Panel | null) => void;
@@ -80,14 +81,15 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
   const router = useRouter();
   const key = walletKey?.toLowerCase();
   const [recent, setRecent] = useState(() => key ? walletRecents.get(key) ?? [] : guest);
-  const [text, setText] = useState('');
-  const [scope, setScope] = useState<SearchScope>(allMarkets || destination === 'Discover' ||
-    (calendar && destination === 'More') ? 'Everywhere' : destination);
-  const [milestone, setMilestone] = useState<Milestone | undefined>(calendar ? 'all' : undefined);
-  const [finder, setFinder] = useState(() => calendar ? { ...defaults(), sort: 'soon' as const } : defaults(allMarkets));
+  const [text, setText] = useState(initialCriteria?.text ?? '');
+  const [topic, setTopic] = useState(initialCriteria?.topic);
+  const [scope, setScope] = useState<SearchScope>(initialCriteria?.scope ?? (allMarkets || destination === 'Discover' ||
+    (calendar && destination === 'More') ? 'Everywhere' : destination));
+  const [milestone, setMilestone] = useState<Milestone | undefined>(initialCriteria?.milestone ?? (calendar ? 'all' : undefined));
+  const [finder, setFinder] = useState(() => initialCriteria?.finder ?? (calendar ? { ...defaults(), sort: 'soon' as const } : defaults(allMarkets)));
   const [categories, setCategories] = useState(false);
   const query = text.trim().replace(/\s+/g, ' ');
-  const criteria = { text: query, scope, shortcut: null, finder, milestone };
+  const criteria = { text: query, scope, ...(topic ? { topic } : {}), shortcut: null, finder, milestone };
   const quick = { Live: finder.status === 'live', Today: finder.window === 'today', Settled: finder.status === 'resolved' };
   const custom = JSON.stringify(finder) !== JSON.stringify(defaults(allMarkets));
   function apply(next: FinderCriteria) {
@@ -95,6 +97,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
     setMilestone(next.milestone);
     setText(next.text);
     choose(next.scope);
+    setTopic(next.topic);
     setFinder(next.finder);
   }
 
@@ -109,6 +112,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
   }
   function choose(next: SearchScope) {
     setScope(next);
+    setTopic(undefined);
     setCategories(false);
   }
   function open(target: PolymarketInspectionTarget) {
@@ -121,7 +125,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
     <View style={styles.body}>
       <View style={panel ? styles.hidden : styles.inputRow}>
         <MaterialIcons name="search" size={21} color={semantic.text.dim} />
-        <TextInput autoFocus={!allMarkets && !calendar} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
+        <TextInput autoFocus={!allMarkets && !calendar && !initialCriteria?.text} autoCorrect={false} autoCapitalize="none" returnKeyType="search"
           placeholder="Team, coin, person, or question" placeholderTextColor={semantic.text.dim}
           accessibilityLabel="Search Polymarket" value={text} style={styles.input}
           onChangeText={value => { setText(value); setCategories(false); }} onSubmitEditing={commit} />
@@ -138,6 +142,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
           <Text style={styles.accent}>{scope === 'Everywhere' ? 'All categories' : scope}</Text>
           <MaterialIcons name={categories ? 'expand-less' : 'expand-more'} size={18} color={tokens.colors.accent} />
         </Pressable>
+        {topic && <Chip label={'Remove ' + topic} selected press={() => setTopic(undefined)} />}
         {scope !== 'Everywhere' && <Chip label="Everywhere" selected={false} press={() => choose('Everywhere')} />}
         {milestone ? (Object.keys(shortcuts) as (keyof typeof shortcuts)[]).map(window =>
           <Chip key={window} label={shortcuts[window]} selected={finder.window === window}
@@ -164,7 +169,7 @@ function SearchBody({ walletKey, destination, onInspect, guest, setGuest, allMar
               choose('Everywhere');
               setFinder(defaults(allMarkets));
             }}
-            landing={!query && !allMarkets && !custom ? <>
+            landing={!query && !allMarkets && !custom && !initialCriteria?.text ? <>
               {!!recent.length && <>
                 <View style={styles.row}>
                   <Text style={[styles.heading, styles.flex]}>Recent searches</Text>
@@ -204,7 +209,8 @@ type Page = {
   received?: number;
 };
 
-function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
+export function SearchResults({ criteria, onInspect, broaden, broad, landing, position }: {
+  position?: { scrollY: number; pages: number; remember: (scrollY: number, pages: number) => void };
   criteria: SearchCriteria;
   onInspect: (target: PolymarketInspectionTarget) => void;
   broaden: () => void;
@@ -221,8 +227,11 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
   const cursors = useRef(new Set<string>());
   const invoker = useRef<View | null>(null);
   const list = useRef<FlatList<SearchGroup>>(null);
-  const offset = useRef(0);
-  const { text, scope, shortcut, finder } = criteria;
+  const offset = useRef(position?.scrollY ?? 0);
+  const resume = useRef(position && position.scrollY > 0 ? position : undefined);
+  const rememberPosition = useRef(position?.remember);
+  rememberPosition.current = position?.remember;
+  const { text, scope, shortcut, finder, topic } = criteria;
 
   // The criteria key remounts this reader on edits. Older promises may
   // finish after cancellation, including after a scope switch or sign-out.
@@ -239,11 +248,12 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
     }
     setPage(prev => ({ ...prev, pending: true }));
     try {
-      const result = await searchPage({ text, scope, shortcut, finder }, cursor, controller.signal);
+      const result = await searchPage({ text, scope, shortcut, finder, ...(topic ? { topic } : {}) }, cursor, controller.signal);
       if (controller.signal.aborted) return;
       if (cursor) cursors.current.add(cursor);
       const next = result.cursor;
       const incoming = result.groups.filter(g => !refreshed.current.has(g.id));
+      if (!resume.current) rememberPosition.current?.(offset.current, cursors.current.size + 1);
       setPage(prev => ({
         received: cursor ? prev.received : Date.now(), pending: false, failed: false,
         groups: cursor ? orderGroups(mergeSearchGroups(prev.groups, incoming), finder?.sort ?? 'rank') : result.groups,
@@ -255,7 +265,7 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
     } finally {
       if (pending.current === controller) pending.current = null;
     }
-  }, [text, scope, shortcut, finder]);
+  }, [text, scope, shortcut, finder, topic]);
 
   useEffect(() => {
     const timer = setTimeout(() => { void load(); }, text ? 250 : 0);
@@ -266,6 +276,17 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
       family.current?.abort();
     };
   }, [load, text]);
+
+  useEffect(() => {
+    const saved = resume.current;
+    if (!saved || page.pending || page.failed) return;
+    if (page.cursor && cursors.current.size + 1 < saved.pages) {
+      void load(page.cursor);
+      return;
+    }
+    resume.current = undefined;
+    requestAnimationFrame(() => list.current?.scrollToOffset({ offset: saved.scrollY, animated: false }));
+  }, [load, page]);
 
   useFocusEffect(useCallback(() => {
     setNow(Date.now());
@@ -308,7 +329,12 @@ function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
   const empty = !page.groups.length && !page.failed && !page.pending;
   return (
     <FlatList ref={list} data={page.groups} style={styles.results}
-      onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={100}
+      onScrollBeginDrag={() => { resume.current = undefined; }}
+      onScroll={event => {
+        if (resume.current) return;
+        offset.current = Math.max(0, event.nativeEvent.contentOffset.y);
+        rememberPosition.current?.(offset.current, cursors.current.size + 1);
+      }} scrollEventThrottle={100}
       keyboardShouldPersistTaps="handled" keyExtractor={group => group.id}
       ListHeaderComponent={<>
         {landing}

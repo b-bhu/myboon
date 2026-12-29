@@ -5,6 +5,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { inspectMarket } from '../inspection';
 import { navigationFixture } from '../navigationSession.fixture';
+import { mountedOdds } from './oddsAdapter.fixture';
 import { buildExecutableBuyQuote } from '../orderbookQuote';
 import type { PolymarketInspectionTarget } from '../polymarket.navigation';
 import { fetchBinaryDetail, sameBinaryTargets } from './details';
@@ -186,10 +187,11 @@ test('mounted No link retains its chart and book across a different draft, retry
   const { BinaryQuestion } = fixture.load('BinaryQuestion.tsx', {
     '@/lib/format': { formatUsdCompact: String },
     './catalog/selection': { binarySelection },
-    './catalog/selectionHistory': { useSelectionHistory: ([assetId]: string[]) => {
+    './components/OddsHistory': mountedOdds(fixture, async (assetId, { through }) => {
       historyId = assetId;
-      return { lines: [[{ t: 41, p: 0.4 }]], loading: false, failed };
-    } },
+      if (failed) throw Error('offline');
+      return [{ timeMs: through, value: 0.4 }];
+    }).component,
     './usePolymarketMarketStream': { usePolymarketMarketStream: (ids: string[], config: { conditionId: string }) => {
       assert.deepEqual([...ids], ['202', '201']);
       assert.equal(config.conditionId, conditionId);
@@ -198,18 +200,28 @@ test('mounted No link retains its chart and book across a different draft, retry
     './orderbookQuote': { buildExecutableBuyQuote },
     './components/OrderComposerSheet': { OrderComposerSheet: 'Draft' },
     './components/OrderbookView': { OrderbookView: 'Book' },
-    './components/MultiLineChart': { MultiLineChart: 'Chart' },
   });
   const screen = () => React.createElement(BinaryQuestion, { detail, read: 'ready', retry: () => { retries++; }, attempt: retries });
   let tree!: ReactTestRenderer;
   await act(() => { tree = create(screen()); });
-  const press = (accessibilityLabel: string) => act(() => tree.root.findByProps({ accessibilityLabel }).props.onPress());
+  const press = (accessibilityLabel: string) => act(async () => tree.root.findByProps({ accessibilityLabel }).props.onPress());
   const visible = () => JSON.stringify(tree.toJSON());
   try {
     assert.equal(historyId, '201');
     assert.match(visible(), /Will Starship launch/);
     assert.match(visible(), /GMT/);
     assert.doesNotMatch(visible(), /Draft/);
+    await press('Odds history 1W');
+    await press('Compare sides');
+    assert.equal(tree.root.findByType('Comparison' as never).props.series.length, 2);
+    fixture.screenFocused = false;
+    await act(async () => tree.update(screen()));
+    fixture.screenFocused = true;
+    await act(async () => tree.update(screen()));
+    assert.equal(tree.root.findByProps({ accessibilityLabel: 'Odds history 1W' }).props.accessibilityState.selected, true);
+    assert.equal(tree.root.findByProps({ accessibilityLabel: 'Compare sides' }).props.accessibilityState.selected, true);
+    assert.equal(tree.root.findByProps({ accessibilityLabel: 'Inspect No' }).props.accessibilityState.selected, true);
+    await press('Compare sides');
     await press('Order book');
     assert.equal(tree.root.findByProps({ loading: false }).props.book.assetId, '201');
     await press('Buy Yes 43¢');

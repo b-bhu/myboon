@@ -2,13 +2,15 @@ import { defaults, finderOptions, milestones, validDates, type FilterKey, type F
 import { searchScopes, type SearchScope } from './universalSearch';
 
 /** Presence of a milestone identifies the UTC calendar, including its default. */
-export type FinderCriteria = { text: string; scope: SearchScope; finder: Finder; milestone?: Milestone };
+import { isCategory, topicTags } from './moreDirectory';
+
+export type FinderCriteria = { text: string; scope: SearchScope; finder: Finder; milestone?: Milestone; topic?: string };
 export type SavedSearch = { name: string; criteria: FinderCriteria };
 type Storage = {
   getItem: (key: string) => Promise<string | null>;
   setItem: (key: string, data: string) => Promise<void>;
 };
-export function cleanCriteria({ text, scope, finder, milestone }: FinderCriteria): FinderCriteria {
+export function cleanCriteria({ text, scope, finder, milestone, topic }: FinderCriteria): FinderCriteria {
   const next = defaults();
   for (const key of Object.keys(finderOptions) as FilterKey[]) {
     const value = finder[key];
@@ -20,7 +22,8 @@ export function cleanCriteria({ text, scope, finder, milestone }: FinderCriteria
     next.to = finder.to;
   }
   if (!searchScopes.includes(scope) || !validDates(next)) throw Error('Invalid saved criteria');
-  const criteria = { text: text.trim().replace(/\s+/g, ' '), scope, finder: next };
+  if (topic && (!isCategory(scope) || !Object.hasOwn(topicTags(scope), topic))) throw Error('Invalid category topic');
+  const criteria = { text: text.trim().replace(/\s+/g, ' '), scope, finder: next, ...(topic ? { topic } : {}) };
   if (milestone === undefined) return criteria;
   if (typeof milestone !== 'string' || !Object.hasOwn(milestones, milestone)) throw Error('Invalid calendar milestone');
   next.sort = 'soon';
