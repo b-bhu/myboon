@@ -57,10 +57,15 @@ export const isEntityId = (id: unknown): id is string =>
 // Defense in depth even for approved data. Reject the whole entry instead of
 // editing its evidence or exposing a token embedded in a reference or selector.
 function hasCredential(text: string): boolean {
-  return /\b(?:bearer\s+\S|basic\s+[a-z0-9+/]{4,}={0,2})/i.test(text) ||
+  // Ordinary industry names can start with "Basic". A Basic credential
+  // decodes to a username and password separated by a colon.
+  for (const match of text.matchAll(/\bbasic\s+([a-z0-9+/]+={0,2})/gi)) {
+    if (Buffer.from(match[1]!, 'base64').includes(':')) return true;
+  }
+  return /\bbearer\s+\S/i.test(text) ||
     /(?:authorization|api[ _-]?key|password|token|secret|credential|private[ _-]?key)["'\s]*[:=]/i.test(text) ||
     /-----BEGIN [\w ]*PRIVATE KEY-----/.test(text) ||
-    /(?:gh[pousr]_|github_pat_|sk-|xox[baprs]-)[\w-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{35}/.test(text) ||
+    /(?:gh[pousr]_|github_pat_|sk-|sb_secret_|sk_live_|xox[baprs]-)[\w-]{20,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{35}/.test(text) ||
     /eyJ[\w-]+\.[\w-]+\.[\w-]+/.test(text);
 }
 const identifier = (x: unknown): x is string =>
@@ -140,8 +145,11 @@ function provenance(entry: Data, batch: Batch, cutoff: string): Provenance | nul
 
 // Only scalars or a flat list of strings. Never pass an arbitrary document or
 // provider response through a permitted key.
-function factValue(field: Field, value: unknown): Fact['value'] | null {
-  if (field === 'founding_year') return (typeof value === 'number' || typeof value === 'string') && /^\d{4}$/.test(String(value)) ? value : null;
+function factValue(field: Field, value: unknown, cutoff: string): Fact['value'] | null {
+  if (field === 'founding_year') {
+    if ((typeof value !== 'number' && typeof value !== 'string') || !/^\d{4}$/.test(String(value))) return null;
+    return Number(value) > 0 && Number(value) <= Number(cutoff.slice(0, 4)) ? value : null;
+  }
   if (field === 'chain_id' && typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value;
   const isLink = field === 'official_links' || field === 'official_repositories';
   const valid = (v: unknown): v is string =>
@@ -190,7 +198,7 @@ function merge(rows: Data[], id: string, cutoff: string, approved: Set<string>):
       if (facts.has(key) || !Object.hasOwn(fields, key)) continue;
       const entry = fields[key];
       const source = record(entry) && provenance(entry, batch, cutoff);
-      const value = record(entry) ? factValue(key, entry.value) : null;
+      const value = record(entry) ? factValue(key, entry.value, cutoff) : null;
       const fact = source && value !== null ? { value, ...source } : null;
       if (fact && size({ fields: { [key]: fact }, research: [] }) <= PROFILE_MAX_BYTES) facts.set(key, fact);
       else filtered = true;

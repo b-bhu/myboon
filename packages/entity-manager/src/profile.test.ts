@@ -122,9 +122,13 @@ describe('#1687 approved knowledge', () => {
   });
 
   it('drops recognizable credentials even in bare tokens, citation URLs and descriptor identifiers', async () => {
-    for (const token of ['ghp_' + 'x'.repeat(36), 'sk-' + 'x'.repeat(32), 'Basic ' + Buffer.from('fixture:value').toString('base64')]) {
+    for (const token of [
+      'ghp_' + 'x'.repeat(36), 'sk-' + 'x'.repeat(32), 'sb_secret_' + 'x'.repeat(36), 'sk_live_' + 'x'.repeat(32),
+      'Basic ' + Buffer.from('fixture:value').toString('base64'), 'Authorization: Basic fixture',
+    ]) {
       const row = batch('next', {
         description: fact('unexpected ' + token),
+        issuer_id: fact(token),
         leadership: fact('team', token),
         products: fact('product', 'https://example.invalid/' + encodeURIComponent(token)),
         business: { ...fact('business'), origin: token },
@@ -134,6 +138,28 @@ describe('#1687 approved knowledge', () => {
       ]);
       expect((await read([row])).availability).toBe('missing');
       expect((await read([{ ...old, source_batch: token }])).availability).toBe('missing');
+    }
+  });
+
+  it('keeps Basic Materials as an industry and still rejects embedded Basic credentials', async () => {
+    const row = batch('next', {
+      industry: fact('Basic Materials'),
+      description: fact('Basic Materials, Basic ' + Buffer.from('user:value').toString('base64')),
+    });
+    const result = await read([old, row]);
+    expect(result.profile?.fields.industry).toMatchObject({ value: 'Basic Materials', batch_id: 'next' });
+    expect(result.profile?.fields.description).toMatchObject({ value: 'Original', batch_id: 'old' });
+  });
+
+  it('keeps earlier evidence when a replacement founding year is zero or after the cutoff year', async () => {
+    const previous = batch('old', { founding_year: fact(2000, 'year-ref') }, first);
+    for (const year of [2099, '2099', '0000', 0]) {
+      const result = await read([previous, batch('next', { founding_year: fact(year) })]);
+      expect(result.profile?.fields.founding_year).toMatchObject({ value: 2000, sources: ['year-ref'], batch_id: 'old' });
+    }
+    for (const year of [2026, '2026']) {
+      const result = await read([previous, batch('next', { founding_year: fact(year) })]);
+      expect(result.profile?.fields.founding_year).toMatchObject({ value: year, batch_id: 'next' });
     }
   });
 
