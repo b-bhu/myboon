@@ -4,8 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ActionTray } from '@/components/ui/ActionTray';
 import { semantic, tokens } from '@/theme';
+import { readVenueAccess } from './accessReads';
 import { BinaryQuestion } from './BinaryQuestion';
-import { fixtureStart, verifiedSportsStatus } from './catalog/discoverHome';
+import { confirmedFinish, fixtureStart, verifiedSportsStatus } from './catalog/discoverHome';
 import {
   filterFixture, matchLine, readFixture, sameContract, type FixtureData, type FixtureLine, type FixtureRequest,
 } from './catalog/matchBrowser';
@@ -77,7 +78,7 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
     const controller = new AbortController();
     pending.current = controller;
     setChecking(!!verify);
-    void readFixture(JSON.parse(key), controller.signal).then(next => {
+    void readFixture(JSON.parse(key), controller.signal, undefined, () => readVenueAccess(null, null)).then(next => {
       if (controller.signal.aborted) return;
       setFailed(false);
       setData(next);
@@ -127,14 +128,22 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
   const opened = group ?? current?.group;
   const pickLine = pick && matchLine(data, pick);
   const status = verifiedSportsStatus(root);
-  const finished = !!root.state.ended || (!!root.schedule.finishedAt && Date.parse(root.schedule.finishedAt) <= Date.now());
+  const finished = confirmedFinish(root, Date.now());
   const start = fixtureStart(root);
+  const dismissList = () => {
+    if (checking) {
+      pending.current?.abort();
+      close();
+    }
+    setListing(false);
+    setLost(false);
+  };
   const inspect = (line: FixtureLine) => {
     setInspection(line.id);
     setCategory(line.category);
     setGroup(line.group);
     setOffset(0);
-    setListing(false);
+    dismissList();
   };
   const row = (line: FixtureLine, inList: boolean) => (
     <BinaryQuestion key={line.id + ':' + line.detail.outcomes.map(o => o.target?.assetId).join(',')} detail={line.detail}
@@ -156,7 +165,8 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
     </>;
   };
   const reset = () => { setPage(0); scroll.current = 0; };
-  return <View style={s.body}>
+  return <View style={s.screen}>
+    <ScrollView contentContainerStyle={s.body} importantForAccessibility={listing ? 'no-hide-descendants' : 'auto'}>
     <Text accessibilityRole="header" style={s.title}>{root.title || root.slug}</Text>
     <View style={s.row}>
       {root.sports.teams.map(team => team.name && <View key={team.id} style={s.row}>
@@ -168,8 +178,10 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
       ? <Text style={s.link}>{[finished ? 'Finished' : 'Live', root.sports.score, root.sports.period].filter(Boolean).join('  ')}</Text>
       : Number.isFinite(start) && <Text style={s.meta}>{new Date(start).toLocaleString()}</Text>}
     {failed && <Text style={s.meta}>Couldn’t refresh every market. Showing the last available lines.</Text>}
+    {data.access && <Text style={s.meta}>{data.access === 'restricted'
+      ? 'Some markets are view only in your location.' : 'Location eligibility unavailable for restricted markets.'}</Text>}
     {!lines.length && <Text style={s.meta}>No markets for this match.</Text>}
-    {(failed || !lines.length || !current) && <Action label="Try again" onPress={retry} />}
+    {(failed || !lines.length || !current || data.access === 'unknown') && <Action label="Try again" onPress={retry} />}
     {inspection && !current && <Text style={s.meta}>Selected line unavailable</Text>}
     {!!lines.length && <>
       <Pressable ref={all} accessibilityRole="button" accessibilityLabel="All markets" style={s.action}
@@ -189,8 +201,11 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
         </View>;
       })}
     </>}
-    {listing && !pick && <ActionTray visible title={failed ? 'Markets' : 'All markets (' + lines.length + ')'}
-      restoreFocusRef={all} onDismiss={() => setListing(false)} scrollable={false}>
+    {lost && !listing && <Text accessibilityLiveRegion="polite" style={s.meta}>This selection is no longer available.</Text>}
+    </ScrollView>
+    <ActionTray visible={listing && !pick} title={failed ? 'Markets' : 'All markets (' + lines.length + ')'}
+      restoreFocusRef={all} onDismiss={dismissList} scrollable={false}>
+      {listing && !pick && <>
       {lost && <Text accessibilityLiveRegion="polite" style={s.meta}>This selection is no longer available.</Text>}
       <TextInput value={query} accessibilityLabel="Find a market in this match" style={[s.action, s.text]}
         placeholder="Team, player or line" placeholderTextColor={semantic.text.dim}
@@ -209,15 +224,16 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
           : <><Text style={s.meta}>No matching lines</Text>
             <Action label="Clear filters" onPress={() => { setQuery(''); setFilter('All'); reset(); }} /></>}
       </ScrollView>
-    </ActionTray>}
-    {lost && !listing && <Text accessibilityLiveRegion="polite" style={s.meta}>This selection is no longer available.</Text>}
+      </>}
+    </ActionTray>
     {checking && <ActivityIndicator accessibilityLabel="Checking selection" />}
     {pick && pickLine && <Ticket line={pickLine} pick={pick} close={close} />}
   </View>;
 }
 
 const s = StyleSheet.create({
-  body: { gap: tokens.spacing.sm },
+  screen: { flex: 1 },
+  body: { padding: tokens.spacing.lg, gap: tokens.spacing.sm },
   title: { fontSize: tokens.fontSize.lg, fontWeight: '700', color: semantic.text.primary },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: tokens.spacing.sm },
   text: { fontSize: tokens.fontSize.md, color: semantic.text.primary },

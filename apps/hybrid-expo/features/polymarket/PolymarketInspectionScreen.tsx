@@ -62,41 +62,45 @@ function Inspection({ target, slug, marketSlug }: {
   if (result && 'fixture' in result && result.fixture && target && 'assetId' in target) {
     return <MatchBrowser request={{ target, slug }} />;
   }
-  if (result?.binary?.grouped) {
-    return <GroupedOutcomeLadder detail={result.binary.grouped} read={read} retry={retry} attempt={attempt} />;
-  }
-  if (result?.binary) {
-    return <BinaryQuestion detail={result.binary} read={read} retry={retry} attempt={attempt} />;
-  }
-  if ((!target && !marketSlug) || result === null || read === 'failed') {
+  return <ScrollView contentContainerStyle={styles.content}>{content()}</ScrollView>;
+
+  function content() {
+    if (result?.binary?.grouped) {
+      return <GroupedOutcomeLadder detail={result.binary.grouped} read={read} retry={retry} attempt={attempt} />;
+    }
+    if (result?.binary) {
+      return <BinaryQuestion detail={result.binary} read={read} retry={retry} attempt={attempt} />;
+    }
+    if ((!target && !marketSlug) || result === null || read === 'failed') {
+      return (
+        <View style={styles.section}>
+          <Text accessibilityRole="header" style={styles.title}>
+            {read === 'failed' ? 'Couldn’t load market' : 'Market unavailable'}
+          </Text>
+          <Text style={styles.secondary}>We couldn’t verify this exact question or outcome. Check the link or try again.</Text>
+          <Pressable accessibilityRole="button" style={styles.retry} onPress={retry}>
+            <Text style={styles.outcome}>Try again</Text>
+          </Pressable>
+        </View>
+      );
+    }
+    if (!result || !('status' in result) || read === 'loading') {
+      return <ActivityIndicator accessibilityLabel="Checking market" color={tokens.colors.accent} />;
+    }
     return (
-      <View style={styles.section}>
-        <Text accessibilityRole="header" style={styles.title}>
-          {read === 'failed' ? 'Couldn’t load market' : 'Market unavailable'}
-        </Text>
-        <Text style={styles.secondary}>We couldn’t verify this exact question or outcome. Check the link or try again.</Text>
-        <Pressable accessibilityRole="button" style={styles.retry} onPress={retry}>
-          <Text style={styles.outcome}>Try again</Text>
-        </Pressable>
+      <View style={styles.section} accessibilityLiveRegion="polite">
+        <Text style={styles.secondary}>{result.status}</Text>
+        <Text accessibilityRole="header" style={styles.title}>{result.eventTitle}</Text>
+        {result.round && <Text style={styles.secondary}>
+          {new Date(result.round.start).toUTCString()} – {new Date(result.round.end).toUTCString()}
+        </Text>}
+        {result.marketTitle !== result.eventTitle && <Text style={styles.question}>{result.marketTitle}</Text>}
+        <Text style={styles.secondary}>{target && 'previewEventId' in target ? 'Outcomes' : 'Outcome'}</Text>
+        <Text style={styles.outcome}>{result.outcome}</Text>
+        <Text style={styles.secondary}>View only</Text>
       </View>
     );
   }
-  if (!result || !('status' in result) || read === 'loading') {
-    return <ActivityIndicator accessibilityLabel="Checking market" color={tokens.colors.accent} />;
-  }
-  return (
-    <View style={styles.section} accessibilityLiveRegion="polite">
-      <Text style={styles.secondary}>{result.status}</Text>
-      <Text accessibilityRole="header" style={styles.title}>{result.eventTitle}</Text>
-      {result.round && <Text style={styles.secondary}>
-        {new Date(result.round.start).toUTCString()} – {new Date(result.round.end).toUTCString()}
-      </Text>}
-      {result.marketTitle !== result.eventTitle && <Text style={styles.question}>{result.marketTitle}</Text>}
-      <Text style={styles.secondary}>{target && 'previewEventId' in target ? 'Outcomes' : 'Outcome'}</Text>
-      <Text style={styles.outcome}>{result.outcome}</Text>
-      <Text style={styles.secondary}>View only</Text>
-    </View>
-  );
 }
 
 export function PolymarketInspectionScreen({ params, marketSlug, fixtureSlug }: {
@@ -142,7 +146,6 @@ export function PolymarketInspectionScreen({ params, marketSlug, fixtureSlug }: 
           onPress={() => router.push({ pathname: '/', params: { openApp: 'polymarket' } })}
         />}
       />
-      <ScrollView contentContainerStyle={styles.content}>
         {isPolymarketPreviewEnabled()
           ? fixtureSlug ? <MatchBrowser key={JSON.stringify([fixtureSlug, owner])} request={{ slug: fixtureSlug }} />
           : <AccessDraftScope><Inspection
@@ -152,7 +155,6 @@ export function PolymarketInspectionScreen({ params, marketSlug, fixtureSlug }: 
               marketSlug={marketSlug}
             /></AccessDraftScope>
           : <Text style={styles.title}>Market unavailable</Text>}
-      </ScrollView>
     </View>
   );
 }

@@ -1,5 +1,6 @@
 import type { PolymarketInspectionTarget as Target } from '../polymarket.navigation';
 import { questionDetail, type BinaryDetail } from './details';
+import { confirmedFinish } from './discoverHome';
 import { matchDetails } from './family';
 import { label, resolveSelection, sortMoneylines, type EventFamily, type Market, type Match } from './model';
 import { matchedSides, searchLabels, searchTerms } from './searchTerms';
@@ -9,7 +10,7 @@ export type FixtureRequest = { slug?: string; id?: string; target?: Target };
 export type FixtureLine = {
   id: string; group: string; category: string; label: string; detail: BinaryDetail; market: Market; event: Match;
 };
-export type FixtureData = { family: EventFamily; lines: FixtureLine[]; selected?: FixtureLine };
+export type FixtureData = { family: EventFamily; lines: FixtureLine[]; selected?: FixtureLine; access?: 'restricted' | 'unknown' };
 
 export function sameContract(a: Target, b: Target) {
   return a.rootEventId === b.rootEventId && a.eventId === b.eventId && a.marketId === b.marketId &&
@@ -39,7 +40,10 @@ export function matchLine(data: FixtureData, target: Target) {
   return line?.detail.outcomes.some(o => o.target && sameContract(o.target, target)) ? line : null;
 }
 
-export async function readFixture(request: FixtureRequest, signal?: AbortSignal, sdk?: Parameters<typeof matchDetails>[1]) {
+export async function readFixture(
+  request: FixtureRequest, signal?: AbortSignal, sdk?: Parameters<typeof matchDetails>[1],
+  checkVenue?: () => Promise<{ venue: string; fresh: boolean }>,
+) {
   const { target, slug } = request;
   const id = target?.eventId ?? request.id;
   if (!id && !slug) return null;
@@ -50,6 +54,14 @@ export async function readFixture(request: FixtureRequest, signal?: AbortSignal,
   if (!source || (id && id !== source.id) || isFastRound(root) || (slug && (target
     ? ![root.slug, source.slug, source.markets.find(m => m.id === target.marketId)?.slug].includes(slug)
     : source.slug !== slug))) return null;
+  if (groups.size && !events.some(e => e.sports.gameId || e.sports.sportsradarMatchId ||
+    e.markets.some(m => m.sports.sportsMarketType || m.sports.gameId))) return null;
+  // A geo-restricted event is not a decision about the current viewer.
+  // Only a fresh, affirmative venue check enables its inert price preview.
+  const restricted = events.some(e => e.state.restricted);
+  const proof = restricted ? await checkVenue?.().catch(() => null) : null;
+  const cleared = proof?.fresh && proof.venue === 'open';
+  const now = Date.now();
   const owners = new Map<Market, Match>();
   for (const event of events) for (const m of event.markets) owners.set(m, event);
   const lines: FixtureLine[] = [];
@@ -62,7 +74,8 @@ export async function readFixture(request: FixtureRequest, signal?: AbortSignal,
       // Sports endDate frequently means kickoff. Closure and acceptingOrders
       // are authoritative for in-play books, separately for every contract.
       detail.deadline = null;
-      detail.active &&= !event.state.restricted && !root.state.restricted &&
+      detail.closed ||= confirmedFinish(root, now) || confirmedFinish(event, now);
+      detail.active &&= !detail.closed && (!!cleared || (!event.state.restricted && !root.state.restricted)) &&
         !(root.version && market.version !== root.version);
       const labels = searchLabels(market);
       const name = label(market);
@@ -79,6 +92,7 @@ export async function readFixture(request: FixtureRequest, signal?: AbortSignal,
     Number(line.group !== 'Winner');
   lines.sort((a, b) => rank(a) - rank(b));
   const data: FixtureData = { family, lines };
+  if (restricted && !cleared) data.access = proof?.venue === 'restricted' ? 'restricted' : 'unknown';
   const selected = target ? matchLine(data, target) : source === root ? lines[0] : lines.find(l => l.event === source);
   if (!selected && (target || source !== root)) return null;
   data.selected = selected ?? undefined;
@@ -93,6 +107,8 @@ export function filterFixture(data: FixtureData, query: string, category: string
   const score = query.match(/\b(\d+)\s*[:-]\s*(\d+)\b/);
   return data.lines.filter(line => {
     if (category !== 'All' && line.category !== category) return false;
+    if (/corner/i.test(line.group) && input.words.includes('total') &&
+      !input.words.some(w => w.startsWith('corner'))) return false;
     if (namedWinner && line.group !== 'Winner') return false;
     if ((input.direction === 'yes' || input.direction === 'no') && entity.length) {
       const own = searchTerms(line.label + ' ' + (line.group === 'Winner' ? '' : line.detail.question)).words;

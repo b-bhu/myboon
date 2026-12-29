@@ -39,6 +39,7 @@ const extras = { ...totals, id: '30', slug: 'corners', markets: [
   market(32, 'Novel', 'novel_line', { acceptingOrders: false }),
   market(33, 'Resolved', 'total_corners', { closed: true, resolutionStatus: 'resolved' }),
   market(34, 'Corners over 6.5', 'total_corners'),
+  market(37, 'Liverpool team total corners 2.5', 'soccer_team_total_corners', { outcomes: ['Over', 'Under'], line: 2.5 }),
   market(35, 'Missing identifier', 'spread', { positionIds: [] }),
 ] };
 
@@ -106,6 +107,7 @@ test('filtering, exact side identity and restriction checks apply across the who
   assert.deepEqual(find('Liverpool No'), ['13']);
   assert.deepEqual(find('Match total under 2.5'), ['21']);
   assert.deepEqual(find('Liverpool team total under 2.5'), ['23']);
+  assert.deepEqual(find('Liverpool team total corners under 2.5'), ['37']);
   assert.deepEqual(find('Everton +1.5'), ['25']);
   assert.deepEqual(find('2-1'), ['24']);
   const target = data.lines.find(l => l.id === '21')!.detail.outcomes[1].target!;
@@ -116,7 +118,25 @@ test('filtering, exact side identity and restriction checks apply across the who
   for (const changes of [{ assetId: '998' }, { side: 'yes' as const }, { rootEventId: '99' }, { version: 'v1' as const }]) {
     assert.equal(await browser.readFixture({ target: { ...target, ...changes } }, undefined, sdk()), null);
   }
+  const childLink = { previewEventId: totals.id, fixtureSlug: totals.slug };
+  assert.equal((await inspectPreview(childLink, sdk()))?.fixture, true);
+  assert.equal((await browser.readFixture({ id: totals.id, slug: totals.slug }, undefined, sdk()))?.selected?.group, 'Goals');
+  const noWinner = { ...root, markets: [total] };
+  assert.equal((await inspectPreview({ previewEventId: '10', fixtureSlug: root.slug }, sdk(noWinner, [])))?.fixture, true);
+  for (const change of [{ gameStatus: 'FT' }, { finishedTimestamp: '2024-05-01T15:00:00Z' }]) {
+    const final = await browser.readFixture({ target }, undefined, sdk({ ...root, ...change }));
+    assert.equal(final?.selected?.detail.closed, true);
+    assert.equal(final?.selected?.detail.active, false);
+  }
+  const unknown = { ...totals, markets: [market(21, 'Novel prop', '')] };
+  const prop = await inspectMarket(target, undefined, sdk(root, [unknown]));
+  assert.equal(prop?.fixture, true);
+  assert.equal(prop?.binary, undefined);
   const restricted = { ...root, restricted: true };
+  for (const proof of [{ venue: 'restricted', fresh: true }, { venue: 'open', fresh: false }, { venue: 'open', fresh: true }]) {
+    const checked = await browser.readFixture({ target }, undefined, sdk(restricted), async () => proof);
+    assert.equal(checked?.selected?.detail.active, proof.fresh && proof.venue === 'open');
+  }
   assert.equal((await browser.readFixture({ target }, undefined, sdk(restricted)))?.selected?.detail.active, false);
   await assert.rejects(browser.readFixture({ target }, undefined, sdk(root, [totals, extras], true)));
   assert.equal((await browser.readFixture({ id: root.id }, undefined, sdk({ ...root, markets: [] }, [])))?.lines.length, 0);
@@ -127,6 +147,8 @@ test('direct price preview preserves the inspected book, list and search, and ne
   let setup = 0;
   let stale = false;
   let replacement = false;
+  let delayed = false;
+  let finish!: () => void;
   const stream = (ids: string[], config: { conditionId: string }) => ({
     ...emptyMarketState(), status: stale ? 'degraded' : 'live',
     books: Object.fromEntries(ids.map(assetId => [assetId, mapOrderbook({ conditionId: config.conditionId,
@@ -143,10 +165,13 @@ test('direct price preview preserves the inspected book, list and search, and ne
     './catalog/selectionHistory': { useSelectionHistory: () => ({ lines: [] }) },
   });
   const { MatchBrowser } = f.load('MatchBrowser.tsx', {
-    ...shared, './BinaryQuestion': binary, './catalog/discoverHome': status,
-    '@/components/ui/ActionTray': { ActionTray: 'Tray' },
-    './catalog/matchBrowser': { ...browser, readFixture: (input: browser.FixtureRequest) =>
-      browser.readFixture(input, undefined, sdk(root, [extras, replacement ? { ...totals, markets: [] } : totals])) },
+    ...shared, './accessReads': {}, './BinaryQuestion': binary, './catalog/discoverHome': status,
+    '@/components/ui/ActionTray': { ActionTray: (props: { visible: boolean }) =>
+      props.visible ? React.createElement('Tray', props) : null },
+    './catalog/matchBrowser': { ...browser, readFixture: async (input: browser.FixtureRequest) => {
+      if (delayed) await new Promise<void>(resolve => { finish = resolve; });
+      return browser.readFixture(input, undefined, sdk(root, [extras, replacement ? { ...totals, markets: [] } : totals]));
+    } },
   });
   let tree!: ReactTestRenderer;
   const render = (key = 'wallet-a') => act(async () => {
@@ -168,7 +193,8 @@ test('direct price preview preserves the inspected book, list and search, and ne
   await press('All markets');
   const query = () => hosts('TextInput')[0].props;
   await act(async () => query().onChangeText('Match total under 2.5'));
-  await act(async () => hosts('ScrollView')[0].props.onScroll({ nativeEvent: { contentOffset: { y: 66 } } }));
+  assert.equal(hosts('ScrollView')[0].findAllByType('Tray' as never).length, 0);
+  await act(async () => hosts('ScrollView')[1].props.onScroll({ nativeEvent: { contentOffset: { y: 66 } } }));
   const tap = 'Buy Under 2.5 44¢ for Match total 2.5';
   await press(tap);
   assert.equal(hosts('Tray').length, 0);
@@ -181,7 +207,13 @@ test('direct price preview preserves the inspected book, list and search, and ne
   sheet.onConfirm();
   await act(async () => sheet.onClose());
   assert.equal(query().value, 'Match total under 2.5');
-  assert.equal(hosts('ScrollView')[0].props.contentOffset.y, 66);
+  assert.equal(hosts('ScrollView')[1].props.contentOffset.y, 66);
+  delayed = true;
+  await press(tap);
+  await act(async () => hosts('Tray')[0].props.onDismiss());
+  await act(async () => { delayed = false; finish(); });
+  assert.equal(hosts('Ticket').length, 0);
+  await press('All markets');
   assert.equal(hosts('Book')[0].props.book.assetId, '132');
   replacement = true;
   await press(tap);
