@@ -109,7 +109,8 @@ export type Citation = {
 export type ItemEvidence = Citation & (
   | { kind: 'history'; text: string }
   | { kind: 'fact' | 'followUp' | 'dispute'; text: string }
-  | { kind: 'cause'; text: string; explicitlyVerified: true; measurementId: string }
+  | { kind: 'cause'; mechanism: 'forced_exits' | 'outage' | 'supply_change'; instrument: string;
+      explicitlyVerified: true; measurementId: string }
   | { kind: 'measurement'; instrument: string; metric: string; value: number;
       unit: string; period: string; from: number; through: number }
 );

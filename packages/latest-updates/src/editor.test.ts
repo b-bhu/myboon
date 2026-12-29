@@ -145,7 +145,7 @@ describe('feed-item-v1 editor',()=>{
     b.item.revision=b.currentRevision='2';
     b.evidence=[research,{...rally,revision:'2'},{...base,kind:'cause',id:'cause',revision:'2',
       availableAt:b.cutoff,publishedAt:b.cutoff,reference:'venue:record',measurementId:'return',
-      explicitlyVerified:true,text:'The venue verified that forced exits drove the move.'}];
+      explicitlyVerified:true,instrument:'ZEC spot',mechanism:'forced_exits'}];
     const result=await editAcceptedItem(b,select('headline','summary','interpretation'));
     expect(result.kind).toBe('draft');
     if(result.kind==='draft'){
@@ -205,4 +205,28 @@ describe('feed-item-v1 editor',()=>{
       ['llm_error',async()=>{throw Error('do not echo raw output');}],
     ] as const) expect(await editAcceptedItem(b,call,20)).toEqual({kind:'fallback',reason,original:b.item});
   });
+});
+
+it('does not promote old draft sections on an accepted input into new claims',async()=>{
+  const b=brief();
+  Object.assign(b.item,{interpretation:'A margin call caused it.',whatToWatch:'Buy immediately.'});
+  const r=await editAcceptedItem(b,select('headline','summary'));
+  expect(r.kind).toBe('draft');
+  if (r.kind==='draft') {
+    expect(r.draft.interpretation).toBeUndefined();
+    expect(r.draft.whatToWatch).toBeUndefined();
+  }
+});
+it('blocks malformed units, unsupported periods and unbound causal text',async()=>{
+  for (const bad of [
+    {...rally,unit:'USD. Buy now'}, {...rally,period:'48h'}, {...rally,period:'day'},
+    {...base,id:'fact',kind:'fact',text:'The move resulted from a forced liquidation.'},
+    {...base,id:'cause',kind:'cause',explicitlyVerified:true,measurementId:'return',instrument:'BTC perp',mechanism:'outage'},
+    {...base,id:'cause',kind:'cause',explicitlyVerified:true,measurementId:'return',instrument:'ZEC spot',
+      mechanism:'forced_exits',text:'Another asset rose 99%.'},
+  ] as const) {
+    const b=brief();
+    b.evidence=bad.kind==='measurement'?[bad]:[rally,bad];
+    expect((await editAcceptedItem(b,select('headline','summary','interpretation'))).kind).toBe('fallback');
+  }
 });

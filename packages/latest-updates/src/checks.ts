@@ -122,11 +122,15 @@ const instant = (t: number) => Number.isSafeInteger(t) && t > 0 && t <= 86400000
 const key = (s: string) => typeof s === 'string' && /^[\w][\w.:/-]{0,180}$/.test(s);
 const clean = (s: string) => typeof s === 'string' && s.trim() !== '' && s.length <= 600 &&
   !/[\u0000-\u001f]|<[^>]*>|https?:\/\/|\b(?:ignore (?:prior|previous|all)|system prompt|buy|sell|go (?:long|short)|should trade|guaranteed profit)\b/i.test(s);
-const causal = /\b(?:because|caused?|drove|driven|spurred|sparked|triggered|fuelled|fueled|led to|due to|resulted in|in response to|thanks to|attributed to)\b/i;
+const causal = /\b(?:because|caused?|drove|driven|spurred|sparked|triggered|fuelled|fueled|led to|due to|result(?:s|ed|ing)? (?:in|from|of)|owing to|because of|stem(?:s|med)? from|catalyst|behind the move|explains?|causing|prompted|in response to|thanks to|attributed to)\b/i;
 const factual = (s: string) => clean(s) && !causal.test(s);
 const self = (b: ItemBrief) => 'item:' + b.item.itemId + ':' + b.item.revision;
 const measured = (e: ItemEvidence): e is Extract<ItemEvidence, {kind:'measurement'}> => e.kind === 'measurement';
-const spans: Record<string, number> = { '1h': 3600000, '4h': 14400000, '24h': 86400000, '7d': 604800000 };
+const mechanisms = {
+  forced_exits: 'forced exits', outage: 'an outage', supply_change: 'a supply change',
+} as const;
+const units = new Set(['%','pp','USD','USDC','USDT','EUR','GBP','JPY','CAD','AUD','CHF','BTC','ETH','tokens','transactions','count']);
+const spans: Record<string, number> = { 'day': 86400000, '1h': 3600000, '4h': 14400000, '24h': 86400000, '7d': 604800000 };
 
 export function validateBrief(b: ItemBrief): ItemEditFailure | null {
   const { item, evidence, cutoff } = b;
@@ -151,13 +155,15 @@ export function validateBrief(b: ItemBrief): ItemEditFailure | null {
     if (e.revision !== item.revision) return 'stale_revision';
     if (measured(e)) {
       if (!b.instruments.includes(e.instrument) || !factual(e.instrument) || !factual(e.metric) ||
-          !/^[\w%./ -]{1,32}$/.test(e.unit) || !Number.isFinite(e.value) ||
+          !units.has(e.unit) || !Number.isFinite(e.value) ||
           !instant(e.from) || e.through !== e.observedAt || e.from > e.through ||
-          !key(e.period) || (e.period === 'instant' && e.from !== e.through) ||
-          (Object.hasOwn(spans,e.period) && e.through-e.from !== spans[e.period])) return 'bad_input';
+          (e.period === 'day' && e.through % spans.day !== 0) ||
+          (e.period === 'instant' ? e.from !== e.through :
+            !Object.hasOwn(spans,e.period) || e.through-e.from !== spans[e.period])) return 'bad_input';
     } else if (e.kind === 'cause') {
-      if (e.explicitlyVerified !== true || !clean(e.text) ||
-          !evidence.some(m => m.id === e.measurementId && measured(m))) return 'bad_input';
+      if (e.explicitlyVerified !== true || 'text' in e || !Object.hasOwn(mechanisms,e.mechanism) ||
+          !evidence.some(m => m.id === e.measurementId && measured(m) &&
+            e.instrument === m.instrument && e.publishedAt >= m.through)) return 'bad_input';
     } else if (!['fact','followUp','dispute'].includes(e.kind) || !factual(e.text)) return 'bad_input';
   }
   return null;
@@ -181,7 +187,8 @@ export function itemOptions(b: ItemBrief): ItemClaim[] {
       case 'followUp': add('whatToWatch',e.text,e.id); break;
       case 'dispute': add('uncertainty',e.text,e.id); break;
       case 'cause':
-        if (!disputed) add('interpretation',e.text,e.id,e.measurementId);
+        if (!disputed) add('interpretation','The source linked the move in ' + e.instrument +
+          ' to ' + mechanisms[e.mechanism] + '.',e.id,e.measurementId);
         break;
       case 'measurement': {
         const peers = b.evidence.filter(measured).filter(p => p.provider === e.provider &&
@@ -235,6 +242,7 @@ export function checkedItemDraft(b: ItemBrief, options: ItemClaim[], answer: unk
     if (measurement && !shown.has(measurement)) return null;
   }
   claims.sort((a,z) => sections.indexOf(a.section)-sections.indexOf(z.section));
-  return { ...b.item, ...parts, headline:parts.headline,summary:parts.summary,
+  const {itemId,revision,entityId,sourceIds,eventAt,recordedAt} = b.item;
+  return { itemId,revision,entityId,sourceIds,eventAt,recordedAt, ...parts, headline:parts.headline,summary:parts.summary,
     promptVersion:'feed-item-v1',cutoff:b.cutoff,claims,cited };
 }
