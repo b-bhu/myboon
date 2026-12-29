@@ -6,6 +6,7 @@ import { ActionTray } from '@/components/ui/ActionTray';
 import { semantic, tokens } from '@/theme';
 import { readVenueAccess } from './accessReads';
 import { BinaryQuestion } from './BinaryQuestion';
+import { TicketRules, useRuleEvidence } from './MarketRules';
 import { confirmedFinish, fixtureStart, verifiedSportsStatus } from './catalog/discoverHome';
 import {
   filterFixture, matchLine, readFixture, sameContract, type FixtureData, type FixtureLine, type FixtureRequest,
@@ -30,8 +31,9 @@ function Ticket({ line, pick, close }: { line: FixtureLine; pick: Target; close:
   const [amount, setAmount] = useState('0');
   const stream = usePolymarketMarketStream([pick.assetId], { conditionId: pick.conditionId });
   const { outcomes } = binarySelection(line.detail, stream, Date.now());
-  const outcome = outcomes.find(o => o.target && sameContract(o.target, pick));
-  const waiting = (stream.status === 'connecting' || stream.status === 'idle') && !stream.closed.length;
+  const evidence = useRuleEvidence(line.detail.rules, false);
+  const outcome = evidence.allow(Date.now()) ? outcomes.find(o => o.target && sameContract(o.target, pick)) : undefined;
+  const waiting = (evidence.read === 'loading' || stream.status === 'connecting' || stream.status === 'idle') && !stream.closed.length;
   const ready = useRef(false);
   useEffect(() => {
     if (outcome?.price != null) ready.current = true;
@@ -42,6 +44,7 @@ function Ticket({ line, pick, close }: { line: FixtureLine; pick: Target; close:
   }
   const quote = buildExecutableBuyQuote(outcome.book, Number(amount));
   return <OrderComposerSheet visible disabled question={line.detail.question} side={pick.side} pickLabel={outcome.label}
+    rules={<TicketRules rules={line.detail.rules} />}
     currentPrice={outcome.price} executableAvgPrice={quote.executable ? quote.averagePrice : null}
     minimumOrderSize={outcome.book?.minOrderSize} availableCash={null} guardrail={preview}
     amount={amount} onAmountChange={setAmount} onClose={close} onConfirm={() => {}} />;

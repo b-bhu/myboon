@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AccessibilityInfo, findNodeHandle, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   buildComposerReview,
   clampLimitPrice,
@@ -22,6 +22,7 @@ import { semantic, tokens } from '@/theme';
 export type ComposerMode = 'market' | 'limit';
 
 export interface OrderComposerSheetProps {
+  rules?: ReactNode;
   visible: boolean;
   side: 'yes' | 'no';
   pickLabel?: string;
@@ -84,6 +85,7 @@ function formatAmountInput(value: number): string {
 }
 
 export function OrderComposerSheet({
+  rules,
   visible,
   side,
   pickLabel,
@@ -107,6 +109,17 @@ export function OrderComposerSheet({
   const { quickAmounts: savedQuickAmounts } = usePolymarketQuickAmounts();
   const quickAmounts = quickAmountsOverride ?? savedQuickAmounts ?? DEFAULT_QUICK_AMOUNTS;
   const [localMode, setMode] = useState<ComposerMode>('market');
+  const [reading, showRules] = useState(false);
+  const rulesButton = useRef<View>(null);
+  const back = () => {
+    if (!reading) return onClose();
+    showRules(false);
+    requestAnimationFrame(() => {
+      const handle = findNodeHandle(rulesButton.current);
+      if (handle != null) AccessibilityInfo.setAccessibilityFocus(handle);
+    });
+  };
+  useEffect(() => { if (!visible) showRules(false); }, [visible]);
   const mode = access?.mode ?? localMode;
   const defaultLimitCents = useMemo(
     () => clampLimitPrice((currentPrice ?? 0.5) * 100),
@@ -170,11 +183,18 @@ export function OrderComposerSheet({
   }
 
   return (
-    <Modal transparent visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal transparent visible={visible} animationType="slide" onRequestClose={back}>
       <View style={styles.backdrop}>
-        <Pressable style={styles.backdropTouch} accessibilityLabel="Close order sheet" onPress={onClose} />
-        <View style={styles.sheet}>
+        <Pressable style={styles.backdropTouch} accessibilityLabel={reading ? 'Close rules' : 'Close order sheet'} onPress={back} />
+        <View style={[styles.sheet, reading && styles.rulesSheet]}>
           <View style={styles.grabber} accessibilityElementsHidden />
+
+          {reading && rules ? <>
+            <Pressable accessibilityRole="button" accessibilityLabel="Back to ticket" style={styles.rulesAction} onPress={back}>
+              <Text style={styles.rulesText}>Back to ticket</Text>
+            </Pressable>
+            <ScrollView>{rules}</ScrollView>
+          </> : <>
 
           {/* Outcome header */}
           <View style={styles.header}>
@@ -187,6 +207,10 @@ export function OrderComposerSheet({
                 <Text style={styles.questionLine} numberOfLines={2}>{question}</Text>
               ) : null}
             </View>
+            {rules && <Pressable accessibilityRole="button" accessibilityLabel="Market rules" ref={rulesButton}
+              style={styles.rulesAction} onPress={() => showRules(true)}>
+              <Text style={styles.rulesText}>Rules</Text>
+            </Pressable>}
             <Text style={styles.currentPrice}>
               {currentPrice !== null ? `${Number((currentPrice * 100).toFixed(2))}¢` : '--'}
             </Text>
@@ -355,6 +379,7 @@ export function OrderComposerSheet({
           {mode === 'limit' ? (
             <Text style={styles.limitNote}>{limitOrderNote}</Text>
           ) : null}
+          </>}
         </View>
       </View>
     </Modal>
@@ -362,6 +387,9 @@ export function OrderComposerSheet({
 }
 
 const styles = StyleSheet.create({
+  rulesSheet: { maxHeight: '86%' },
+  rulesAction: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
+  rulesText: { color: semantic.text.accentDim, fontSize: tokens.fontSize.md, fontWeight: '600' },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(3,31,44,.72)',

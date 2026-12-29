@@ -11,11 +11,14 @@ import { OrderComposerSheet } from './components/OrderComposerSheet';
 import { clampLimitPrice } from './components/orderComposerMath';
 import { accessCopy, accessState, resumeDraft, type AccessDraft, type DraftAccount } from './accessReturn';
 import { readDraft, type RequestedSelection } from './accessReads';
+import { TicketRules } from './MarketRules';
+import type { ContractRules } from './catalog/marketRules';
 import { normalizePolymarketError } from './polymarket.errors';
 import { buildExecutableBuyQuote, getBestAsk } from './orderbookQuote';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 
 type Request = {
+  rules?: ContractRules;
   target: RequestedSelection;
   question: string;
   label: string;
@@ -155,6 +158,7 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
 
   const checked = scope === read?.scope ? read : undefined;
   const result = checked?.value;
+  const rules = result?.rules ?? request.rules;
   const cutoff = [result?.cutoff, request.cutoff, latest.current?.cutoff].reduce<number | null>((min, date) =>
     date == null ? min : Math.min(min ?? date, date), null);
   useEffect(() => {
@@ -240,6 +244,7 @@ export function AccessDraftSheet({ request, close }: { request: Request; close: 
   return (
     <>
       <OrderComposerSheet
+        rules={rules && <TicketRules rules={rules} />}
         visible={visible && !sheet.visible}
         side={request.side} pickLabel={request.label} question={request.question}
         amount={input.amount} onAmountChange={amount => setInput(prev => ({ ...prev, amount }))}
