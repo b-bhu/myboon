@@ -15,7 +15,7 @@ export type Request = {
    | { mode:'investigation'; capabilities:readonly string[] });
 export type Result =
   | { capability:string; status:'available'; evidence:Evidence }
-  | { capability:string; status:Reason; evidence:null };
+  | { capability:string; status:Reason; evidence:null; diagnostic?:'provider_error' };
 type Options=Settings & {
   profile:(entityId:string,cutoff:number)=>Promise<EntityProfile|null>;
   snapshots?:(itemId:string,revision:string,cutoff:number)=>Promise<Snapshot[]>;
@@ -112,12 +112,14 @@ export function createResearch(o:Options,quota=nextAllowed):Research {
         guard();
         if ((quota.get(provider) ?? 0)>o.clock()) return missing(id,'limited');
         quota.set(provider,o.clock()+(sec?150:1000));
-        let limited=false;
+        let limited=false,failed=false;
         const value=await read(t,cutoff,o,signal,ms=>{
           limited=true;
           quota.set(provider,Math.max(quota.get(provider) ?? 0,o.clock()+ms));
-        }).catch(()=>undefined);
+        }).catch(()=>{ failed=true; return undefined; });
         guard();
+        if (failed && !limited && input.mode==='investigation')
+          return {capability:id,status:'unavailable',evidence:null,diagnostic:'provider_error'};
         if (!value) return missing(id,limited?'limited':prev && prev.availableAt<=cutoff?'stale':'unavailable');
         if (!eligible(t,value,cutoff)) return missing(id,value.availableAt>cutoff?'unavailable':'stale');
         // Resolve the submissions index at each cutoff, including amendments.

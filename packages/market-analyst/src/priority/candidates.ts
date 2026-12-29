@@ -14,7 +14,13 @@ export type Evidence = {
 };
 export type Prior = { persistence:number; novel:boolean; unresolved:boolean };
 export type Watch = { id:string; dueAt:number; observation:Evidence; prior:Prior };
+// Retained for the investigation only. Jev receives its existing explicit projection.
+export type Benchmark = {
+  asOf:number; membershipId:string; usable:number; expected:number; moving:number;
+  available:boolean; meanTurnover:number; thresholdPct:number;
+};
 export type Candidate = {
+  benchmark?:Benchmark; availableAt:number;
   key:string; hour:number; representative:Evidence; evidence:Evidence[]; watchIds:string[]; prior:Prior;
 };
 export const compare=(a:string,b:string)=>a<b?-1:a>b?1:0;
@@ -49,6 +55,12 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
   if (!time(hour) || hour%HOUR) throw Error('Invalid priority hour');
   const groups=new Map<string,Candidate>();
   const unique=new Map<string,Evidence>();
+  // Freeze every contributing frame, including duplicate durations and
+  // sparse observations folded into a wave. Keep Jev's projection unchanged.
+  const availability=new Map<string,number>();
+  function contributed(id:string,asOf:number) {
+    availability.set(id,Math.max(availability.get(id) ?? hour,asOf));
+  }
   const pending:{e:Evidence;p?:Prior;watchId?:string}[]=[];
   function include(e:Evidence,p?:Prior,watchId?:string) {
     if (!e.id || !e.subject || !time(e.close) || e.close>hour || (!watchId && e.close<=hour-HOUR) ||
@@ -71,8 +83,9 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
     span.end=Math.max(span.end,e.close);
     spans.set(subject,span);
     const key=createHash('sha256').update(JSON.stringify([subject,span.start])).digest('hex');
-    const entry:Candidate=groups.get(key) ?? {key,hour,representative:e,evidence:[],watchIds:[],
+    const entry:Candidate=groups.get(key) ?? {key,hour,availableAt:hour,representative:e,evidence:[],watchIds:[],
       prior:{persistence:0,novel:true,unresolved:false}};
+    entry.availableAt=Math.max(entry.availableAt,availability.get(e.id) ?? hour);
     if (!old) entry.evidence.push(e);
     if (watchId && !entry.watchIds.includes(watchId)) entry.watchIds.push(watchId);
     if (p) {
@@ -93,11 +106,18 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
   const extra=new Map<string,Set<string>>();
   const waves:Evidence[]=[];
   const individual:{b:Breadth;e:Evidence}[]=[];
+  const benchmarks=new Map<string,Benchmark>();
   for(const b of batches) {
     const byId=new Map(b.observations.map(r=>[r.observation.id,r]));
     for (const e of fromBreadth(b,entityFor)) {
+      contributed(e.id,b.frame.asOf);
       if(e.kind==='asset') {
-        const reason=byId.get(e.id)!.reason;
+        const {reason,observation}=byId.get(e.id)!;
+        const {meanTurnover,thresholdPct}=observation.metrics!;
+        if ((benchmarks.get(e.id)?.asOf ?? Infinity)>b.frame.asOf) benchmarks.set(e.id,{
+          asOf:b.frame.asOf,membershipId:b.membershipId,available:b.available,usable:b.usable,expected:b.expected,
+          moving:e.direction==='up'?b.up:b.down,meanTurnover,thresholdPct,
+        });
         if(reason==='outlier' || reason==='opposing' || strength(e)>=3) include(e,prior.get(e.id));
         else individual.push({b,e});
         continue;
@@ -115,6 +135,7 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
     const wave=covered.get(memberKey(b,e));
     if(!wave) include(e,prior.get(e.id));
     else {
+      contributed(wave.id,b.frame.asOf);
       const refs=extra.get(wave.id) ?? new Set<string>();
       refs.add(e.id);
       for(const ref of e.references) refs.add(ref);
@@ -131,6 +152,8 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
     c.evidence.sort((a,b)=>strength(b)-strength(a) || a.close-b.close || compare(a.id,b.id));
     c.watchIds.sort(compare);
     c.representative=c.evidence[0];
+    const benchmark=benchmarks.get(c.representative.id);
+    if (benchmark) c.benchmark=benchmark;
   }
   return [...groups.values()].sort((a,b)=>compare(a.key,b.key));
 }

@@ -117,3 +117,17 @@ it('monitors malformed, incomplete and zero-total answers without inventing scor
     expect(await decide(c,async()=>answer!,500)).toMatchObject({choice:'monitor',reason:'malformed',score:null});
   }
 });
+
+it('retains exception participation for investigation without changing the wave, key or model input',async()=>{
+  const rows=candidates(hour,[wave(1)],entity);
+  expect(rows).toHaveLength(2);
+  const asset=rows.find(c=>c.representative.kind==='asset')!;
+  expect(asset.benchmark).toMatchObject({moving:10,usable:10,expected:10,available:true,meanTurnover:10});
+  const group=rows.find(c=>c.representative.kind==='wave')!;
+  expect(group.representative.participation).toEqual({moving:10,usable:10,expected:10});
+  const jev=vi.fn(async(_state:unknown)=>yes());
+  await decide(asset,jev,500);
+  await decide({...asset,benchmark:undefined},jev,500);
+  expect(jev.mock.calls[0][0]).toEqual(jev.mock.calls[1][0]);
+  expect(jev.mock.calls[0][0]).toMatchObject({representative:{participation:null}});
+});

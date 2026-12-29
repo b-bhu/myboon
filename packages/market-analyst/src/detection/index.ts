@@ -54,6 +54,13 @@ function valid(target:Target,w:Window) {
     new Set(w.references).size===w.references.length && w.references.every(s=>typeof s==='string' && !!s.trim());
 }
 
+/** Verify a saved shadow citation with the same calendar, decimal and input rules as detection. */
+export function shadowReturn(target:Target,w:Window,cutoff:number):number|null {
+  if (!valid(target,w) || !validSlot(target,w) || w.historical || !time(w.retrievedAt) ||
+      w.retrievedAt>cutoff) return null;
+  return change(w).toNumber();
+}
+
 // Fixed non-overlapping slots. A gap cannot pull in a different time of day,
 // an overlapping return or a sample that was first known after the observation.
 function slots(target:Target,w:Window,policy:Policy) {

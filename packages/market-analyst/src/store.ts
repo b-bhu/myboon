@@ -83,7 +83,7 @@ export async function finish(pool: pg.Pool, target: Target, lease: Lease, result
   });
 }
 
-export async function cite(pool: pg.Pool, id: string) {
+export async function cite(pool: Pick<pg.Pool, 'query'>, id: string) {
   await pool.query(`insert into atlas.market_citations(observation_id,identity,evidence)
     select observation_id,identity,evidence from atlas.market_observations
     where observation_id=$1 on conflict do nothing`,[id]);
