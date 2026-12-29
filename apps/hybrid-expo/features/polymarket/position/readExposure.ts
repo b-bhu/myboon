@@ -1,7 +1,7 @@
 import { PositionFilterType, PositionStatus, type SecureClient } from '@polymarket/client';
 import { sharesAvailable } from '../accountOverview';
 import { client, protocolVersions } from '../catalog/client';
-import { assetId, kickoff, type Match } from '../catalog/model';
+import { assetId, type Match } from '../catalog/model';
 import { isFastRound } from '../catalog/rounds';
 import { fetchOrderbook } from '../catalog/reads';
 import { buildExecutableSellQuote, getBestAsk } from '../orderbookQuote';
@@ -18,7 +18,7 @@ function inspectOnly(event: Match) {
     event.markets.some(line => !!line.sports.sportsMarketType || !!line.sports.gameId);
 }
 
-async function verifyMarket(target: PositionLink, signal: AbortSignal) {
+export async function verifyMarket(target: PositionLink, signal: AbortSignal) {
   const page = await client.listMarkets({
     conditionIds: [target.conditionId], closed: 'any', version: protocolVersions(),
   }, { signal }).firstPage();
@@ -27,22 +27,16 @@ async function verifyMarket(target: PositionLink, signal: AbortSignal) {
   if (!eventId || page.hasMore || page.limitReached || page.items.length !== 1 ||
     market.events.length !== 1 || market.conditionId?.toLowerCase() !== target.conditionId.toLowerCase()) return null;
   const event = await client.fetchEvent({ id: eventId }, { signal });
-  const selected = positionMarket(event, target);
+  const root = event.parentEventId ? await client.fetchEvent({ id: event.parentEventId }, { signal }) : event;
+  const selected = positionMarket(event, target, root, market);
   if (!selected || event.id !== eventId || selected.line.id !== market.id ||
     market.version !== selected.link.version || assetId(market, selected.side) !== selected.link.assetId ||
     market.outcomes[selected.side].label !== selected.label) return null;
-  const directEnd = kickoff(market.state.endDate);
-  const cutoff = Number.isFinite(directEnd) ? Math.min(selected.cutoff ?? directEnd, directEnd) : selected.cutoff;
-  const root = event.parentEventId ? await client.fetchEvent({ id: event.parentEventId }, { signal }) : event;
   if (root.id !== selected.link.rootEventId || root.parentEventId) return null;
   const readOnly = !!selected.link.roundSlug || inspectOnly(event) || inspectOnly(root) ||
     !!market.sports.sportsMarketType || !root.state.active || root.state.closed !== false ||
     root.state.ended === true || root.state.archived === true;
-  const deadline = kickoff(root.schedule.endDate);
-  return {
-    ...selected, readOnly, direct: market,
-    cutoff: Number.isFinite(deadline) ? Math.min(cutoff ?? deadline, deadline) : cutoff,
-  };
+  return { ...selected, readOnly, direct: market };
 }
 
 export async function readExposure(secure: SecureClient, owner: string, target: PositionLink, signal: AbortSignal) {
@@ -53,6 +47,7 @@ export async function readExposure(secure: SecureClient, owner: string, target: 
   if (!sameOwner() || !selected) return null;
   const eventId = [selected.event.id];
   const orders = await fetchOpenOrders(secure).catch(() => null);
+  if (!sameOwner() || orders?.current?.() === false) return null;
   const [held, closed, activity] = await Promise.all([
     secure.listPositions({
       eventId, status: PositionStatus.Open, filterType: PositionFilterType.Tokens, filterAmount: 0,

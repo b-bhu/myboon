@@ -27,6 +27,7 @@ export function OutcomeCards({
   sellQuotes,
   onCollect,
   onCashOut,
+  onOpenPosition,
   redeemingId,
   redeemError,
   actionsDisabled,
@@ -127,8 +128,14 @@ export function OutcomeCards({
             {current.size} {current.outcome} shares · Mark {usd(current.currentValue)}
           </Text>
           <Text style={h.note}>If this outcome settles at $1 per share · {usd(current.size)}</Text>
-          <Text style={h.label}>Estimated cash out · {usd(quote?.estimatedProceeds)}</Text>
-          <Link
+          {onOpenPosition ? <Link accessibilityLabel={['Manage shares', current.title, current.outcome].join(' ')}
+            press={() => {
+              if (live.current !== frame) return;
+              dismiss();
+              onOpenPosition(current);
+            }}>Manage shares</Link> : <>
+            <Text style={h.label}>Estimated cash out · {usd(quote?.estimatedProceeds)}</Text>
+            <Link
             accessibilityLabel={['Cash out', current.title, current.outcome].join(' ')}
             disabled={!canSell}
             press={() => {
@@ -139,6 +146,7 @@ export function OutcomeCards({
           >
             Cash out
           </Link>
+          </>}
         </Tray>
       )}
     </>
