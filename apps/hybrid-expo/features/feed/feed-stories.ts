@@ -80,9 +80,12 @@ export function storyMeta(story: StorySummary, now: Date): string {
 
 /** Story route for a slug; encoding keeps spaces and slashes one segment deep.
  *  A market symbol adds the `?market=` detail deep-link for the story page. */
-export function storyHref(slug: string, marketSymbol?: string | null): `/story/${string}` {
+export function storyHref(slug: string, marketSymbol?: string | null, itemId?: string): `/story/${string}` {
   const path = `/story/${encodeURIComponent(slug)}` as const;
-  return marketSymbol ? `${path}?market=${encodeURIComponent(marketSymbol)}` : path;
+  const params = [];
+  if (marketSymbol) params.push(`market=${encodeURIComponent(marketSymbol)}`);
+  if (itemId) params.push(`itemId=${encodeURIComponent(itemId)}`);
+  return params.length ? `${path}?${params.join('&')}` : path;
 }
 
 /**

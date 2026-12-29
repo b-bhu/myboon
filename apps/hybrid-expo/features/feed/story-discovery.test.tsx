@@ -12,6 +12,7 @@ import { storyKey, useStoryDiscovery } from './use-story-discovery';
 import * as mosaic from './feed-mosaic';
 import * as cache from './story-chart-cache';
 import * as markers from './story-markers';
+import { storyHref } from './feed-stories';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -21,14 +22,14 @@ function row(id: string, eventCount = 1): StorySummary {
     updatedAt: new Date().toISOString(), markets: [], imageKind: null, imageUrl: null, imageAttribution: null,
   };
 }
-type Page = { stories: StorySummary[]; nextCursor: string | null };
-function fixture() {
+type Page = { stories: StorySummary[]; nextCursor: string | null; editionId?: string };
+function fixture(ranked = false) {
   const requests: { signal: AbortSignal; cursor: string | null; resolve: (page: Page) => void; reject: (reason: Error) => void }[] = [];
   const read = (options?: { signal?: AbortSignal; cursor?: string | null }) =>
     new Promise<Page>((resolve, reject) => requests.push({ resolve, reject, signal: options!.signal!, cursor: options!.cursor ?? null }));
   let state!: ReturnType<typeof useStoryDiscovery>;
   function Discovery({ active }: { active: boolean }) {
-    state = useStoryDiscovery(active, { read });
+    state = useStoryDiscovery(active, { read, ranked });
     return null;
   }
   let view!: ReactTestRenderer;
@@ -38,7 +39,8 @@ function fixture() {
       if (view) view.update(<Discovery active={active} />);
       else view = create(<Discovery active={active} />);
     }),
-    resolve: (stories: StorySummary[], nextCursor: string | null = null) => act(async () => requests.at(-1)!.resolve({ stories, nextCursor })),
+    resolve: (stories: StorySummary[], nextCursor: string | null = null, editionId?: string) =>
+      act(async () => requests.at(-1)!.resolve({ stories, nextCursor, editionId })),
     reject: (message: string) => act(async () => requests.at(-1)!.reject(new Error(message))),
     close: () => act(() => view.unmount()),
   };
@@ -133,12 +135,95 @@ test('cursor loops and expired cursors restart from the head, blurred responses 
   }
 });
 
-test('only visible primary sparks refetch on refresh, rejecting old windows and late results', async () => {
+test('a pull aborts the old append and ignores its result, even if delivered after the next edition', async () => {
+  const f = fixture(true);
+  await f.visible(true);
+  await f.resolve([row('x')], 'opaque+one/=', 'one');
+  const old = f.state;
+  await act(() => { void old.more(); void old.more(); });
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.requests[1]!.cursor, 'opaque+one/=');
+  await act(() => { void f.state.refresh(); void f.state.more(); void f.state.refresh(); });
+  assert.equal(f.requests[1]!.signal.aborted, true);
+  assert.equal(f.requests.length, 3);
+  assert.equal(f.requests[2]!.cursor, null);
+  await f.resolve([row('x'), row('y')], 'opaque+two/=', 'two');
+  await act(async () => f.requests[1]!.resolve({ editionId: 'one', stories: [row('late')], nextCursor: null }));
+  await act(() => { void old.more(); });
+  assert.equal(f.requests.length, 3);
+  assert.deepEqual(f.state.rows.map(storyKey), ['x', 'y']);
+  await act(() => { void f.state.more(); });
+  assert.equal(f.requests[3]!.cursor, 'opaque+two/=');
+  await f.resolve([{ ...row('x'), storySlug: 'renamed' }, row('z')], null, 'two');
+  assert.deepEqual(f.state.pageEnds, [2, 3]);
+  assert.deepEqual(f.state.rows.map(storyKey), ['x', 'y', 'z']);
+  assert.equal(f.state.editionId, 'two');
+  await f.close();
+});
+
+test('a rejected cursor or different edition discards every staged row and restarts once', async () => {
+  for (const failure of ['400', '410', 'different-edition', 'legacy', 'loop']) {
+    const f = fixture(true);
+    await f.visible(true);
+    await f.resolve([row('old')], 'a', 'one');
+    await act(() => { void f.state.more(); });
+    if (failure === '400' || failure === '410') await f.reject('Stories request failed (' + failure + ')');
+    else if (failure === 'loop') await f.resolve([row('poison')], 'a', 'one');
+    else await f.resolve([row('poison')], null, failure === 'legacy' ? undefined : 'two');
+    assert.deepEqual(f.requests.map(req => req.cursor), [null, 'a', null]);
+    assert.deepEqual(f.state.rows.map(storyKey), ['old']);
+    await f.resolve([row('fresh')], 'b', 'two');
+    // The old anchor is missing, so the refresh looks one page further.
+    assert.equal(f.requests[3]!.cursor, 'b');
+    await f.reject('Stories request failed (410)');
+    assert.equal(f.requests.length, 4);
+    assert.equal(f.state.failed, 'expired');
+    assert.deepEqual(f.state.rows.map(storyKey), ['old']);
+    await act(() => { void f.state.retry(); });
+    assert.equal(f.requests.at(-1)!.cursor, null);
+    await f.resolve([row('latest')], null, 'three');
+    assert.deepEqual(f.state.rows.map(storyKey), ['latest']);
+    await f.close();
+  }
+});
+
+test('a refresh can follow the visible entity beyond the previously loaded ranked pages', async () => {
+  const f = fixture(true);
+  await f.visible(true);
+  await f.resolve([row('anchor')], null, 'first');
+  await act(() => { void f.state.refresh(); });
+  for (let page = 0; page < 3; page++) {
+    await f.resolve(Array.from({ length: 30 }, (_, i) => row(page + '-' + i)), 'next-' + page, 'second');
+    assert.deepEqual(f.state.rows.map(storyKey), ['anchor']);
+  }
+  await f.resolve([row('anchor')], 'remaining', 'second');
+  assert.deepEqual(f.requests.map(request => request.cursor), [null, null, 'next-0', 'next-1', 'next-2']);
+  assert.deepEqual(f.state.pageEnds, [30, 60, 90, 91]);
+  assert.equal(f.state.rows[90]?.entityId, 'anchor');
+  await f.close();
+});
+
+test('a ranked continuation expiry can restart into a complete recency response without splicing', async () => {
+  const f = fixture(true);
+  await f.visible(true);
+  await f.resolve([row('old')], 'opaque', 'edition');
+  await act(() => { void f.state.more(); });
+  await f.reject('Stories request failed (400)');
+  await f.resolve([row('x', 1), row('y', 200)]);
+  assert.deepEqual(f.requests.map(r => r.cursor), [null, 'opaque', null]);
+  assert.deepEqual(f.state.rows.map(storyKey), ['x', 'y']);
+  assert.equal(f.state.editionId, undefined);
+  assert.equal(f.state.next, null);
+  await f.close();
+});
+
+test('only visible primary sparks refetch and only ranked tile presses carry the selected report', async () => {
   const now = new Date();
   const hour = 3600000;
   const end = Math.floor(now.getTime() / hour) * hour;
   const candles = [2, 1].map(i => ({ timeMs: end - i * hour, close: i, high: i, low: i, open: i, volume: null }));
   const requests: { signal: AbortSignal; symbol: string; resolve: (data: typeof candles) => void }[] = [];
+  const routes: string[] = [];
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': { StyleSheet: { create: (v: unknown) => v }, useWindowDimensions: () => ({ width: 350, fontScale: 1 }), View: 'View', Text: 'Text' },
@@ -148,12 +233,12 @@ test('only visible primary sparks refetch on refresh, rejecting old windows and 
     } } },
     'react-native-reanimated': { default: { View: 'Tile' }, useSharedValue: (value: number) => ({ value }), useAnimatedStyle: () => ({}) },
     'react-native-svg': { default: 'Svg', Path: 'Path' },
-    'expo-router': { useRouter: () => ({}) },
+    'expo-router': { useRouter: () => ({ push: (href: string) => routes.push(href) }) },
     '../stories.api': { fetchStoryMarketCandles: (symbol: string, { signal }: { signal: AbortSignal }) =>
       new Promise(resolve => requests.push({ signal, symbol, resolve })) },
     '../feed-design': { FEED_TOKENS: { colors: {}, type: {} }, monoFontFamily: () => 'mono' },
     '../feed-mosaic': mosaic, '../story-chart-cache': cache, '../story-markers': markers,
-    '../feed-stories': { storyAge: () => 'now', storyCountLabel: () => '1' },
+    '../feed-stories': { storyAge: () => 'now', storyCountLabel: () => '1', storyHref },
     '../use-reduced-motion': { useReducedMotion: () => true },
   };
   const source = readFileSync(new URL('./components/TopicMosaic.tsx', import.meta.url), 'utf8');
@@ -163,6 +248,7 @@ test('only visible primary sparks refetch on refresh, rejecting old windows and 
   const loaded = {} as typeof import('./components/TopicMosaic');
   runInNewContext(outputText, { React, Date, AbortController, exports: loaded, require: (id: string) => id === '@/components/MarketCredit' ? creditFixture() : mocks[id] });
   const story = row('a');
+  story.selectedItemId = 'report';
   story.markets = [{ symbol: 'BTC', displaySymbol: 'BTC', displayName: 'Bitcoin', rank: 1, price: 10, change24hPct: 1, asOf: now.toISOString() }];
   const render = (revision: number, active = true) => <loaded.TopicMosaic now={now} stories={[story]} active={active} revision={revision} />;
   let view!: ReactTestRenderer;
@@ -185,13 +271,21 @@ test('only visible primary sparks refetch on refresh, rejecting old windows and 
   story.markets = [{ ...story.markets[0]!, symbol: 'coin:bitcoin' }];
   await act(() => view.update(render(4)));
   assert.equal(credits().length, 1);
+  view.root.findByType('Tile' as never).props.onAccessibilityTap();
+  const band = mosaic.rankedMosaic([story], 390, 1)[0]!;
+  await act(() => view.update(<loaded.TopicMosaic now={now} band={band} stories={band.items} />));
+  const tile = view.root.findByType('Tile' as never);
+  assert.match(tile.props.accessibilityLabel, /a, Development/);
+  tile.props.onAccessibilityTap();
+  assert.deepEqual(routes, ['/story/a?market=coin%3Abitcoin', '/story/a?market=coin%3Abitcoin&itemId=report']);
   await act(() => view.unmount());
 });
 
 function loadMosaic(read: typeof import('./stories.api').fetchStoriesPage) {
   const mocks: Record<string, unknown> = {
     react: React,
-    'react-native': { FlatList: 'List', View: 'View', Text: 'Text', Pressable: 'Pressable' },
+    'react-native': { FlatList: 'List', View: 'View', Text: 'Text', Pressable: 'Pressable',
+      useWindowDimensions: () => ({ width: 390, fontScale: 1 }) },
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
     './components/TopicMosaic': { TopicMosaic: 'Group', TopicMosaicSkeleton: 'Skeleton' },
     './components/feed-section-state': { FeedSectionState: 'State' },
@@ -240,6 +334,38 @@ test('ranked Stories retries in place, handles empty data and keeps the cached l
   assert.equal(list().props.data[0].items[0].entityId, 'fresh');
   assert.equal(list(), original);
   assert.ok(requests.every(request => request.ranked && request.cursor === null));
+  await act(() => view.unmount());
+});
+
+test('the ranked list follows the first visible entity across refresh, resize and a detail return', async () => {
+  const first = Array.from({ length: 30 }, (_, index) => row(String(index)));
+  const next = first.slice();
+  [next[2], next[9]] = [next[9]!, { ...next[2]!, storySlug: 'renamed' }];
+  const pages = [first, next, first];
+  const loaded = loadMosaic(async () => ({ stories: pages.shift()!, nextCursor: null }));
+  const offsets: number[] = [];
+  let view!: ReactTestRenderer;
+  await act(async () => {
+    view = create(<loaded.StoryMosaicList active ranked />, {
+      createNodeMock: () => ({ scrollToOffset: ({ offset }: { offset: number }) => offsets.push(offset) }),
+    });
+  });
+  const list = () => view.root.findByType('List' as never).props;
+  assert.equal(list().data.length, 13);
+  assert.deepEqual({ ...list().getItemLayout([], 1) }, { index: 1, length: 65, offset: 130 });
+  list().onScroll({ nativeEvent: { contentOffset: { y: 147 } } });
+  await act(async () => list().onRefresh());
+  assert.deepEqual(offsets, [342]);
+  // The tall tile is the first visible one at that offset, despite the
+  // neighboring second-row tile being the one we just restored.
+  await act(() => list().onLayout({ nativeEvent: { layout: { width: 320 } } }));
+  assert.deepEqual(offsets, [342, 370]);
+  const group = list().renderItem({ item: list().data[3], index: 3 }).props;
+  group.onOpen(next[9]);
+  await act(async () => view.update(<loaded.StoryMosaicList active={false} ranked />));
+  await act(async () => view.update(<loaded.StoryMosaicList active ranked />));
+  assert.deepEqual(offsets, [342, 370, 370]);
+  assert.equal(pages.length, 0);
   await act(() => view.unmount());
 });
 
