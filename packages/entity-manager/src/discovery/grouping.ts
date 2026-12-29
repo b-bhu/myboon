@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { DiscoveryCandidate, DiscoveryEvidence, DiscoveryGroup, DiscoveryPair } from '@myboon/shared/stories';
+import type { DiscoveryCandidate, DiscoveryGroup, DiscoveryPair } from '@myboon/shared/stories';
 
 function words(text: string) {
   return new Set(text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
@@ -14,23 +14,17 @@ function similar(a: Set<string>, b: Set<string>) {
   return common === a.size && common === b.size || (common >= 2 && common * 3 >= shorter);
 }
 
-function indexItem<T extends DiscoveryEvidence>(item: T) {
+function indexItem(item: DiscoveryCandidate) {
   return {
     item, headline: words(item.headline), summary: words(item.summary ?? ''),
-    move: 'observation' in item.market && item.market.observation.change24hPct !== null
-      ? item.market.observation.symbol : null,
+    symbol: 'observation' in item.market ? item.market.observation.symbol : null,
   };
 }
 
 function proposed(a: ReturnType<typeof indexItem>, b: ReturnType<typeof indexItem>) {
-  return (a.item.signalId && a.item.signalId === b.item.signalId) || (a.move && a.move === b.move) ||
+  return (a.item.signalId && a.item.signalId === b.item.signalId) || (a.symbol && a.symbol === b.symbol) ||
     similar(a.headline, b.headline) || similar(a.summary, b.summary) ||
     similar(a.headline, b.summary) || similar(a.summary, b.headline);
-}
-
-export function needsRenewalCheck(item: DiscoveryEvidence, older: DiscoveryEvidence[]) {
-  const current = indexItem(item);
-  return older.some(prior => proposed(current, indexItem(prior)));
 }
 
 // Proposals are symmetric and global across entities. Shared sources and observations

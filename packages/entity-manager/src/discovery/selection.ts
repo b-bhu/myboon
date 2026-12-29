@@ -3,7 +3,7 @@ import type {
 } from '@myboon/shared/stories';
 import { JEV_MODEL, type Jev } from '../clients.js';
 import { checkRenewal, compareEvents, PROMPT_VERSION } from './decisions.js';
-import { compareIds, groupEvents, needsRenewalCheck, shortlist } from './grouping.js';
+import { compareIds, groupEvents, shortlist } from './grouping.js';
 import { daysBefore, type DiscoveryRow, type DiscoverySnapshot, utc } from './snapshot.js';
 
 type Input = DiscoverySnapshot & {
@@ -109,9 +109,9 @@ export async function selectDiscoveryCandidates(input: Input): Promise<Discovery
     if (item.occurredAt < start) continue;
     const context = byEntity.get(item.mainEntityId)!.filter(other => other !== item);
     const member: DiscoveryCandidate = { ...item, contextItemIds: context.map(other => other.itemId) };
-    // A possible renewal is checked against all older same-entity incidents.
+    // Recaps can paraphrase an incident without sharing any of its shortlist signals.
     const older = context.filter(other => other.occurredAt < start);
-    if (older.length && needsRenewalCheck(item, older)) {
+    if (older.length) {
       diagnostics.calls++;
       const { decision, newFact } = await checkRenewal(input.jev, item, older);
       diagnostics.renewals.push({ itemId: item.itemId, decision });

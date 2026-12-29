@@ -5,7 +5,8 @@ import { answer, cutoff, fixture, fixtureJev, observations, row } from './fixtur
 import { outcomes, replay } from './replay.js';
 import { selectDiscoveryCandidates as select } from './selection.js';
 
-const distinct: Jev = async (_state, _question, choices) => answer('distinct', choices);
+const distinct: Jev = async (_state, _question, choices) =>
+  answer(choices.includes('same') ? 'distinct' : 'independent', choices);
 const base = { cutoff, reviewed: true, jev: distinct };
 const members = (result: DiscoverySelection) => result.groups.flatMap(group => group.members);
 const ids = (result: DiscoverySelection) => members(result).map(member => member.itemId).sort();
@@ -85,9 +86,27 @@ it('distinguishes invalid or unavailable snapshots from valid empty selections',
   expect(await select({ ...base, rows: [] })).toMatchObject({ status: 'ok', groups: [], diagnostics: { calls: 0 } });
 });
 
+it.each([
+  ['Opal hacked', 'Recap of the Opal breach'],
+  ['Insolvency', 'Recap: Insolvency'],
+])('checks paraphrased recaps of "%s" against older history despite low word overlap', async (prior, current) => {
+  const jev = vi.fn<Jev>(async (_state, _question, choices) => answer('recap', choices));
+  const result = await select({ ...base, jev, rows: [
+    row('old', { main_entity_id: 'opal', title: prior, occurred_at: '2026-12-18T12:00:00Z' }),
+    row('other', { title: 'Excluded from this context', occurred_at: '2026-12-18T12:00:00Z' }),
+    row('today', { main_entity_id: 'opal', title: current }),
+  ] });
+  expect(jev).toHaveBeenCalledTimes(1);
+  expect(jev.mock.calls[0][0]).toMatchObject({ report: { headline: current }, older: [{ headline: prior }] });
+  expect(result.diagnostics.renewals).toEqual([{ itemId: 'today', decision: 'recap' }]);
+  expect(result.diagnostics.exclusions).toEqual([{ itemId: 'today', reason: 'recap' }]);
+  expect(result.groups).toEqual([]);
+});
+
 it.each(['uncertain', 'fact_999', 'timeout', 'independent'])('excludes unresolved or repeated renewals (%s)', async choice => {
   const older = row('old', { title: 'Flood closes the terminal', occurred_at: '2026-12-20T00:00:00Z' });
   const jev = vi.fn<Jev>(async (_state, _question, choices) => {
+    if (choices.includes('independent')) return answer('independent', choices);
     if (choice === 'timeout') throw Error('PRIVATE PROVIDER FAILURE');
     return answer(choice, choices);
   });
@@ -98,7 +117,8 @@ it.each(['uncertain', 'fact_999', 'timeout', 'independent'])('excludes unresolve
   expect(ids(result)).toEqual(['other']);
   expect(result.status).toBe('degraded');
   expect(result.diagnostics.exclusions).toEqual([{ itemId: 'new', reason: 'unresolved_renewal' }]);
-  expect(jev).toHaveBeenCalledTimes(1);
+  expect(jev).toHaveBeenCalledTimes(2);
+  expect(result.diagnostics.renewals).toContainEqual({ itemId: 'other', decision: 'independent' });
   expect(JSON.stringify(result.diagnostics)).not.toContain('PRIVATE');
 });
 

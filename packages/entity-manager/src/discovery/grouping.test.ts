@@ -28,6 +28,17 @@ it('unions shared-source and normalized headline/summary proposals globally and 
   expect(jev.mock.calls[1][0]).toMatchObject({ left: { headline: 'b' }, right: { headline: 'a' } });
 });
 
+it('compares matching symbols in both orders when observations only supply prices', async () => {
+  const result = await select({ ...base, rows: [
+    row('a', { title: 'Crosses $50' }), row('b', { title: 'Rally reaches a peak' }), row('c', { title: 'New high' }),
+  ], observations: ['a', 'b', 'c'].map((itemId, i) => ({
+    itemId, symbol: itemId === 'c' ? 'OTHER' : 'OPL', price: 50 + i, change24hPct: null, asOf: cutoff,
+  })) });
+  expect(result.diagnostics.pairs.map(pair => pair.itemIds)).toEqual([['a', 'b']]);
+  expect(result.diagnostics.calls).toBe(2);
+  expect(result.groups).toHaveLength(3);
+});
+
 it.each(['distinct', 'uncertain'])('keeps one-sided same votes separate on an order flip to %s', async choice => {
   const jev = vi.fn<Jev>().mockImplementationOnce(async (_s, _q, c) => answer('same', c))
     .mockImplementationOnce(async (_s, _q, c) => answer(choice, c));
