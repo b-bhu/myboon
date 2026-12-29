@@ -29,7 +29,7 @@ import { CycleChart, type CyclePoint } from '@/features/polymarket/components/Cy
 import { OrderComposerSheet, type ComposerMode } from '@/features/polymarket/components/OrderComposerSheet';
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { buildExecutableBuyQuote, getBestAsk } from '@/features/polymarket/orderbookQuote';
-import { getMinimumOrderGuardrail } from '@/features/polymarket/minimumOrderSize';
+import { getMinimumOrderGuardrail, limitBuyShares } from '@/features/polymarket/minimumOrderSize';
 import { makePendingOpenOrder } from '@/features/polymarket/pendingOpenOrders';
 import { usePositionSellQuotes } from '@/features/polymarket/positionSellQuotes';
 import {
@@ -490,7 +490,7 @@ function PolymarketUpDownScreen() {
       let size: number;
       if (isLimit) {
         price = params.limitPriceCents / 100;
-        size = spend / price;
+        size = limitBuyShares(spend, price);
       } else {
         if (!quote.executable || quote.limitPrice === null || quote.shares <= 0) {
           Alert.alert('Not filled', 'Price or liquidity changed. Try a smaller amount or refresh the round.');

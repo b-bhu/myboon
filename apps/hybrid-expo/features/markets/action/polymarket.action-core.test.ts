@@ -13,7 +13,6 @@ import type {
   placeBet,
 } from '@/features/polymarket/polymarket.api';
 import type { getPolymarketOrderGuardrail } from '@/features/polymarket/polymarketActivityState';
-import { getMinimumOrderGuardrail } from '@/features/polymarket/minimumOrderSize';
 
 type OrderbookForTests = Awaited<ReturnType<typeof fetchOrderbook>>;
 
@@ -200,12 +199,8 @@ test('validate passes the expected input into the guardrail', () => {
 test('market quote walks the book and reports avg price with shares', async () => {
   const adapter = createPolymarketActionAdapter(polyDeps());
   const quote = await adapter.quote(MARKET_BODY, actionCtx('50'));
-  // buildExecutableBuyQuote floors each level's shares to 2dp and floors the
-  // total again: $50 buys 50 shares at 0.60 plus the remainder at 0.61.
-  const levelShares = Math.floor((30 / 0.6) * 100) / 100;
-  const levelTwoCost = 50 - levelShares * 0.6;
-  const expectedShares =
-    Math.floor((levelShares + Math.floor((levelTwoCost / 0.61) * 100) / 100) * 100) / 100;
+  // First 50 shares at $0.60, then $20 at $0.61, displayed to hundredths.
+  const expectedShares = 82.78;
   assert.equal(quote.unavailableReason, null);
   assert.equal(quote.rows[0]?.key, 'AVG PRICE');
   assert.equal(quote.rows[0]?.value, `${Math.round((50 / expectedShares) * 100)}¢`);
@@ -219,7 +214,7 @@ test('limit quote reports cents limit and implied shares', async () => {
   assert.equal(quote.unavailableReason, null);
   assert.deepEqual(quote.rows, [
     { key: 'LIMIT PRICE', value: '62¢' },
-    { key: 'EST. SHARES', value: formatActionAmount(50 / 0.62, { maxDecimals: 2 }) },
+    { key: 'EST. SHARES', value: formatActionAmount(80.64, { maxDecimals: 2 }) },
   ]);
 });
 
@@ -327,22 +322,10 @@ test('market submit rejects with the minimum order guardrail message', async () 
   const spies = (deps as unknown as {
     __spies: { pendingCalls: Array<unknown>; guardrailCalls: Array<unknown> };
   }).__spies;
-  // $1 against a book priced 0.60 fills 1.66 shares (per-level 2dp floor)
-  // whose cost rounds to $1.00, so the walk average is 0.6024. Below the
-  // fixture's minOrderSize of 5, the guardrail blocks and its required-spend
-  // format is ceiled ($3.02), never understating what the composer needs.
-  const levelShares = Math.floor((1 / 0.6) * 100) / 100;
-  const roundedShares = Math.floor(levelShares * 100) / 100;
-  const roundedCost = Math.round((levelShares * 0.6) * 100) / 100;
-  const guardrail = getMinimumOrderGuardrail({
-    orderSize: roundedShares,
-    minimumOrderSize: 5,
-    executionPrice: roundedCost / roundedShares,
-  });
-  assert.ok(guardrail, 'fixture should trigger the minimum order guardrail');
+  // Five shares at one flat 60-cent level cost exactly $3.00 before fees.
   const result = await adapter.submit(MARKET_BODY, actionCtx('1'));
   assert.equal(result.status, 'rejected');
-  assert.equal(result.message, `${guardrail.title} — ${guardrail.message}`);
+  assert.equal(result.message, 'Below market minimum — This market requires at least 5 shares (about $3.00 at this price).');
   assert.equal(spies.pendingCalls.length, 0);
 });
 
@@ -361,7 +344,7 @@ test('market submit surfaces placeBet failure as rejection message', async () =>
 
 test('limit submit places a GTD bet with expiration and pending order', async () => {
   const placeCalls: Array<Record<string, unknown>> = [];
-  const endDate = '2027-01-01T00:00:00.000Z';
+  const endDate = new Date(Date.now() + 86_400_000).toISOString();
   const deps = polyDeps({
     endDate,
     placeBet: (async (_client: unknown, params: Record<string, unknown>) => {
@@ -377,7 +360,7 @@ test('limit submit places a GTD bet with expiration and pending order', async ()
   assert.deepEqual(placeCalls[0], {
     tokenID: '0xTOKEN',
     price: 0.62,
-    size: 50 / 0.62,
+    size: 80.64,
     side: 'BUY',
     orderType: 'GTD',
     expiration: Math.floor(Date.parse(endDate) / 1000),
@@ -389,6 +372,21 @@ test('limit submit places a GTD bet with expiration and pending order', async ()
   const pending = applied[0] as { id: string; price: string };
   assert.equal(pending.id, 'op-7');
   assert.equal(pending.price, String(0.62));
+});
+
+test('limit submit accepts exactly five shares without a floating point shortfall', async () => {
+  const orders: number[] = [];
+  const adapter = createPolymarketActionAdapter(polyDeps({
+    endDate: new Date(Date.now() + 86_400_000).toISOString(),
+    placeBet: async (_client, params) => {
+      orders.push(params.size!);
+      return { success: true, orderID: 'five' };
+    },
+  }));
+  const order = { mode: 'limit', limitPriceCentsText: '28' } as const;
+  assert.equal((await adapter.submit(order, actionCtx('1.39'))).status, 'rejected');
+  assert.equal((await adapter.submit(order, actionCtx('1.40'))).status, 'submitted');
+  assert.deepEqual(orders, [5]);
 });
 
 test('limit submit rejects when the market lacks a future deadline', async () => {

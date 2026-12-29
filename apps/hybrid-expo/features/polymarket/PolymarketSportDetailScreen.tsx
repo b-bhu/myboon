@@ -42,7 +42,7 @@ import { DetailPositionSheet } from '@/features/polymarket/components/DetailPosi
 import { formatPolymarketTitle } from '@/features/polymarket/formatPolymarketTitle';
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { buildExecutableBuyQuote, getBestAsk } from '@/features/polymarket/orderbookQuote';
-import { getMinimumOrderGuardrail } from '@/features/polymarket/minimumOrderSize';
+import { getMinimumOrderGuardrail, limitBuyShares } from '@/features/polymarket/minimumOrderSize';
 import { usePositionSellQuotes } from '@/features/polymarket/positionSellQuotes';
 import { makePendingOpenOrder, mergeOpenOrders, prunePendingOpenOrders } from '@/features/polymarket/pendingOpenOrders';
 import {
@@ -587,7 +587,7 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
         ? effectiveLimitCents / 100
         : quote.averagePrice;
       const effectiveShares = effectiveLimitCents !== null
-        ? amount / (effectiveLimitCents / 100)
+        ? limitBuyShares(amount, effectiveLimitCents / 100)
         : quote.shares;
       const minimumGuardrail = getMinimumOrderGuardrail({
         orderSize: effectiveShares,
@@ -600,7 +600,7 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
       }
       if (effectiveLimitCents !== null) {
         const limitPrice = effectiveLimitCents / 100;
-        const limitShares = amount / limitPrice;
+        const limitShares = effectiveShares;
         const expirationMs = Date.parse(detail.gameStartTime ?? detail.endDate ?? '');
         if (!Number.isFinite(expirationMs) || expirationMs <= Date.now() + 60_000) {
           throw new Error('Limit orders are unavailable after kickoff. Use a market order instead.');

@@ -1,3 +1,5 @@
+import { numberOf, UNIT, units } from '../orderUnits';
+
 /**
  * Pure math for the shared OrderComposerSheet (Polymarket redesign PRD §6).
  *
@@ -44,7 +46,11 @@ export function buildComposerReview({ amount, executionPrice }: ComposerReviewIn
     };
   }
 
-  const shares = amount / (executionPrice as number);
+  const spend = units(amount);
+  const price = units(executionPrice);
+  // Weighted averages can carry extra decimals. They are display estimates,
+  // never the protected price used to validate the SDK order.
+  const shares = spend && price ? numberOf(spend * UNIT / price) : amount / (executionPrice as number);
   return {
     youPay: amount,
     averagePriceCents: Math.round((executionPrice as number) * 100),

@@ -20,7 +20,7 @@ import type {
 } from '@/features/markets/action/action.contract';
 import { formatActionAmount } from '@/features/markets/action/action.contract';
 import { buildExecutableBuyQuote } from '@/features/polymarket/orderbookQuote';
-import { getMinimumOrderGuardrail } from '@/features/polymarket/minimumOrderSize';
+import { getMinimumOrderGuardrail, limitBuyShares } from '@/features/polymarket/minimumOrderSize';
 import { makePendingOpenOrder } from '@/features/polymarket/pendingOpenOrders';
 import type { OpenOrder } from '@/features/polymarket/polymarket.api';
 import type {
@@ -137,7 +137,7 @@ export function createPolymarketActionAdapter(
         const book = await deps.fetchOrderbook(deps.tokenID);
         if (body.mode === 'limit') {
           const cents = limitCents(body);
-          const shares = cents > 0 ? amount / (cents / 100) : null;
+          const shares = cents > 0 ? limitBuyShares(amount, cents / 100) : null;
           const rows: readonly ActionSummaryRow[] = [
             { key: 'LIMIT PRICE', value: cents > 0 ? `${cents}¢` : '—' },
             {
@@ -199,7 +199,7 @@ export function createPolymarketActionAdapter(
         const effectivePrice =
           effectiveLimitCents !== null ? effectiveLimitCents / 100 : quote.averagePrice;
         const effectiveShares =
-          effectiveLimitCents !== null ? amount / (effectiveLimitCents / 100) : quote.shares;
+          effectiveLimitCents !== null ? limitBuyShares(amount, effectiveLimitCents / 100) : quote.shares;
         const minimumGuardrail = getMinimumOrderGuardrail({
           orderSize: effectiveShares,
           minimumOrderSize: freshBook?.minOrderSize,
@@ -214,7 +214,7 @@ export function createPolymarketActionAdapter(
 
         if (effectiveLimitCents !== null) {
           const limitPrice = effectiveLimitCents / 100;
-          const limitShares = amount / limitPrice;
+          const limitShares = effectiveShares;
           const expirationMs = deps.endDate === null ? NaN : Date.parse(deps.endDate);
           if (!Number.isFinite(expirationMs) || expirationMs <= Date.now() + 60_000) {
             return {

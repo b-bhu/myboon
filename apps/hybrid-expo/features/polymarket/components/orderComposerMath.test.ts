@@ -52,4 +52,11 @@ assert.equal(clampLimitPrice(57.4), 57);
 assert.equal(limitPriceToDollars(57), 0.57);
 assert.equal(limitPriceToDollars(-3), 0.01);
 
+for (const [amount, executionPrice] of [[1.40, 0.28], [2.30, 0.46], [2.80, 0.56]]) {
+  const exact = buildComposerReview({ amount, executionPrice });
+  assert.equal(exact.shares, 5);
+  assert.equal(exact.payoutIfRight, 5);
+  assert.equal(exact.youPay, amount);
+}
+
 console.log('orderComposerMath.test: all assertions passed');

@@ -125,6 +125,8 @@ export interface PlaceBetParams {
   price: number;
   size?: number;
   amount?: number;
+  /** Reviewed fee-inclusive cap for market buys. Defaults to amount for legacy tickets. */
+  maxSpend?: number;
   side: 'BUY' | 'SELL';
   negRisk?: boolean;
   orderType?: 'GTC' | 'GTD' | 'FOK' | 'FAK';
@@ -182,7 +184,7 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
             side: OrderSide.BUY,
             amount: params.amount ?? (params.size ?? 0) * params.price,
             maxPrice: estimatedPrice ?? params.price,
-            maxSpend: params.amount,
+            maxSpend: params.maxSpend ?? params.amount,
             orderType: params.orderType === 'FOK' ? OrderType.FOK : OrderType.FAK,
             builderCode: POLYMARKET_BUILDER_CODE,
           }
