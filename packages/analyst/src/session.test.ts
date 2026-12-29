@@ -102,6 +102,27 @@ const m = (name: string, types: [EntityType, EntityType], o: { main?: boolean; s
   ({ name, types, main: o.main ?? false, search_terms: o.search_terms ?? [] });
 
 describe('#567 shortlist matching (scripted LLM + decision tool, in-memory shortlist)', () => {
+  it('#1688 captures only the marked primary with its own types while keeping broad miss logs', async () => {
+    const saved: unknown[] = [];
+    const logs: EntityMissEntry[] = [];
+    const primary = m('North-Wing', ['organization', 'product'], { main: true, search_terms: ['NW'] });
+    const related = m('Bitcoin', ['asset', 'topic']);
+    const run = (mentions: unknown[], ask: Ask) => runSession(sig('North-Wing accepts Bitcoin'), {
+      llm: kept(mentions), ask, lookup: memLookup(), missLog: (e) => logs.push(e),
+      onPrimaryMiss: (e) => saved.push(e),
+    });
+    const none = scriptedAsk({ pick: { 'North-Wing': 'none', Bitcoin: 'none' } });
+    expect(await run([related, primary], none)).toMatchObject({ decision: 'keep', targets: [] });
+    expect(logs[0].types).toEqual(['organization', 'product', 'asset', 'topic']);
+    expect(await run([related, primary], scriptedAsk({}))).toMatchObject({ targets: [{ entity: 'bitcoin' }] });
+    expect((await run([primary], scriptedAsk({ keep: 'ignore' }))).decision).toBe('ignore');
+    expect((await run([primary], scriptedAsk({ keep: 'invalid' }))).decision).toBe('unclear');
+    for (const mentions of [[], [related], [primary, { ...related, main: true }], [{ ...primary, name: '...' }]]) {
+      await run(mentions, none);
+    }
+    expect(saved).toEqual([{ signal_id: 'sig-1', name: 'North-Wing', types: ['organization', 'product'] }]);
+  });
+
   it('BTC and Bitcoin map to the bitcoin asset with one pick call; alias hits lead the shortlist', async () => {
     const ask = scriptedAsk({});
     const traces: MatchTrace[] = [];

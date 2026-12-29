@@ -28,12 +28,36 @@ export type AnalystConfig = {
   shadow: boolean;
   /** #625 intake filter before the analyst; ANALYST_INTAKE_FILTER_ENABLED, default off. */
   intakeFilter: boolean;
+  /** Undefined keeps the existing V4 sink independent of the staging migration. */
+  entityProposals?: EntityProposalConfig;
 };
+
+export type EntityProposalConfig = { issuerHosts: ReadonlyMap<string, string> };
 
 /** Positive integers only: digits with no leading zero, so '0', '-1', '1.5', '1e3' all fail. */
 const POSITIVE_INT = /^[1-9]\d*$/;
 
 type Env = Record<string, string | undefined>;
+
+/** Exact, operator-verified host -> subject pairs. Never infer authority from a brand name. */
+function proposalConfig(env: Env): EntityProposalConfig | undefined {
+  if (env.ANALYST_ENTITY_PROPOSALS_ENABLED !== 'true') return undefined;
+  const issuerHosts = new Map<string, string>();
+  const raw = env.ANALYST_VERIFIED_ISSUER_HOSTS?.trim();
+  if (raw) {
+    try {
+      const pairs: unknown = JSON.parse(raw);
+      if (!pairs || typeof pairs !== 'object' || Array.isArray(pairs)) throw new Error();
+      for (const [host, name] of Object.entries(pairs)) {
+        if (!/^[a-z0-9.-]+\.[a-z]+$/i.test(host) || typeof name !== 'string' || !name.trim()) throw new Error();
+        issuerHosts.set(host.toLowerCase(), name.trim().toLowerCase());
+      }
+    } catch {
+      throw new AnalystConfigError('ANALYST_VERIFIED_ISSUER_HOSTS must map exact hostnames to issuer names');
+    }
+  }
+  return { issuerHosts };
+}
 
 function requireString(env: Env, key: string): string {
   const value = env[key]?.trim();
@@ -75,5 +99,6 @@ export function parseAnalystConfig(env: Env): AnalystConfig {
     worker: optionalString(env, 'ANALYST_WORKER', `${os.hostname()}:${process.pid}`),
     shadow: env['ANALYST_SHADOW'] === 'true',
     intakeFilter: env['ANALYST_INTAKE_FILTER_ENABLED'] === 'true',
+    entityProposals: proposalConfig(env),
   };
 }

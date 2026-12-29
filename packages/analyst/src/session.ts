@@ -9,7 +9,7 @@
  * mentions (alias hits, always kept), then filled with the most active entities of those types by item
  * count, up to SHORTLIST_CAP. One decision-tool call gets the article, the main subject and the shortlist
  * and picks one candidate or none (a closed choice). One main entity per signal; on none an
- * `entity_miss` line is logged and nothing is created. The analyst never proposes an entity.
+ * `entity_miss` line is logged. #1688 captures the unresolved primary separately for review.
  */
 import {
   ANGLES,
@@ -22,6 +22,7 @@ import {
   type AnalystOutput,
   type EntityType,
 } from '@myboon/contracts';
+import type { PrimaryMiss } from './entity-proposals.js';
 
 /** Analyst version written on every D36 output. */
 export const ANALYST_D36_VERSION = 'analyst-567-v1';
@@ -219,6 +220,8 @@ export type SessionDeps = {
   log?: (e: JevLogEntry) => void;
   /** entity_miss lines; default is one JSON line on stdout. */
   missLog?: (e: EntityMissEntry) => void;
+  /** #1688: one explicitly marked primary, with only its own type candidates. */
+  onPrimaryMiss?: (miss: PrimaryMiss) => void;
   /** Matching trace (dry run); off by default. */
   trace?: (e: MatchTrace) => void;
   /** Every validated mention from turn 1 (dry run); off by default. */
@@ -336,6 +339,12 @@ export async function runSession(signal: SignalInput, deps: SessionDeps): Promis
     deps.trace?.({ signal_id: signal.signal_id, main_subject: mainMention.name, types, alias_hits: aliasHits, shortlist: shortlist.map((c) => c.slug), pick: picked ? { slug: picked.slug, name: picked.name, type: picked.type } : null, confidence });
     if (!picked) {
       missLog({ event: 'entity_miss', signal_id: signal.signal_id, main_subject: mainMention.name, types, shortlist_size: shortlist.length, alias_hits: aliasHits });
+      // Keep the historical first-mention fallback for routing alone. A missing or ambiguous
+      // main flag must never put a related subject in the review queue.
+      if (mentions.filter((m) => m.main).length === 1 && /[\p{L}\p{N}]/u.test(mainMention.name)
+        && !/^(?:unknown|n\/?a|none|unspecified|unidentified)$/i.test(mainMention.name)) {
+        deps.onPrimaryMiss?.({ signal_id: signal.signal_id, name: mainMention.name, types: mainMention.types });
+      }
       return final('keep', NOTHING_TO_ROUTE, []);
     }
     const main = { mention: mainMention.name, entity: picked as Candidate };

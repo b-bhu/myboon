@@ -4,6 +4,7 @@
  * `sslmode=require` URL must not drop the CA or turn verification off.
  */
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { analystPoolConfig, loadAnalystDatabaseCa, SUPABASE_ROOT_CA_PATH } from './db-pool.js';
 
@@ -41,6 +42,6 @@ describe('#391 analyst pool TLS', () => {
   });
 
   it('a file without a PEM certificate is rejected', () => {
-    expect(() => loadAnalystDatabaseCa({ ANALYST_DATABASE_CA_FILE: new URL(import.meta.url).pathname })).toThrow(/PEM/);
+    expect(() => loadAnalystDatabaseCa({ ANALYST_DATABASE_CA_FILE: fileURLToPath(import.meta.url) })).toThrow(/PEM/);
   });
 });

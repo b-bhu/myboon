@@ -16,7 +16,9 @@ import {
   type AnalystHandoff, type AnalystOutput, type EntityType, type SignalMetadata,
 } from '@myboon/contracts';
 
+import type { EntityProposalConfig } from './config.js';
 import type { DecisionCase, Decider } from './deciders.js';
+import { stageEntityMiss, type PrimaryMiss, type ProposalResult } from './entity-proposals.js';
 import { decideIntake, intakeFeatures, intakeReason, LOOKBACK_HOURS, INTAKE_FILTER_REASON_PREFIX, type IntakeVerdict } from './intake-filter.js';
 import { decideTimed } from './process.js';
 import type { Ask, AskInput, AskResult, CandidateLookup, ShortlistCandidate, EntityMissEntry, JevLogEntry, Llm, SignalInput, SessionDeps } from './session.js';
@@ -35,7 +37,7 @@ const ONE_MAIN_ENTITY_REASON = 'one main entity per signal (#567)';
  * atlas.decisions row via PgHandoffSink). The analyst never writes entity items or summaries.
  */
 export interface HandoffSink {
-  save(handoff: AnalystHandoff): Promise<void>;
+  save(handoff: AnalystHandoff, miss?: PrimaryMiss): Promise<void | ProposalResult>;
 }
 
 /** In-memory sink: the first save per signal_id wins, so reprocessing a signal cannot duplicate. */
@@ -65,9 +67,10 @@ export function emStatusFor(h: AnalystHandoff): 'pending' | 'none' {
  * its id. A row the entity manager has touched (pending, claimed, story, ...) is never overwritten.
  */
 export class PgHandoffSink implements HandoffSink {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, private readonly proposals?: EntityProposalConfig) {}
 
-  async save(h: AnalystHandoff): Promise<void> {
+  async save(h: AnalystHandoff, miss?: PrimaryMiss): Promise<void | ProposalResult> {
+    if (this.proposals && miss && h.decision === 'keep' && !h.entity) return stageEntityMiss(this.db, h, miss, this.proposals);
     const targets = h.entity ? [{ entity: h.entity.slug, kind: 'existing', type: h.entity.type, angle: h.entity.angle, note: h.entity.note }] : [];
     const params = [h.schema_version, h.signal_id, h.analyst_version, h.decision, h.reason, JSON.stringify(targets), JSON.stringify(h), h.schema_version, emStatusFor(h)];
     const inserted = await this.db.query(
@@ -344,7 +347,11 @@ export async function processNextD36(db: Db, o: D36Options): Promise<D36Result |
   };
 
   const signal: SignalInput = { signal_id: row.signal_id, text: row.text ?? '', source: row.source, link: row.link };
-  const deps: SessionDeps = { llm: o.llm, ask, lookup: o.lookup, log: logJev, ...(o.missLog ? { missLog: o.missLog } : {}) };
+  let miss: PrimaryMiss | undefined;
+  const deps: SessionDeps = {
+    llm: o.llm, ask, lookup: o.lookup, log: logJev, missLog: o.missLog,
+    onPrimaryMiss: (subject) => { miss = subject; },
+  };
 
   let output: AnalystOutput;
   let handoff: AnalystHandoff;
@@ -355,7 +362,7 @@ export async function processNextD36(db: Db, o: D36Options): Promise<D36Result |
     stage = 'sink';
     const { stale: _stale, ...signalRow } = row;
     handoff = toHandoff(output, signalMetadataFromRow(signalRow), o.dropLog ?? ((e) => { console.log(JSON.stringify(e)); }));
-    await o.sink.save(handoff);
+    await o.sink.save(handoff, miss);
   } catch (e) {
     const outcome = await failClaim(db, claim, { error: asMessage(e), backoffMs: o.backoffMs, maxAttempts: o.maxAttempts });
     signalFailed(classifySignalFailure(e, stage), asMessage(e), outcome);

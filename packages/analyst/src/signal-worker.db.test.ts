@@ -14,6 +14,7 @@ import { createThrowawayDatabase, type ThrowawayDatabase } from '@myboon/atlas-s
 import { ANALYST_OUTPUT_SCHEMA_VERSION, parseAnalystHandoff, parseAnalystOutput, type AnalystHandoff } from '@myboon/contracts';
 
 import { DeciderError, type Decider, type DecisionCase } from './deciders.js';
+import { analystMain } from './runner.js';
 import {
   InMemoryHandoffSink, PgHandoffSink, classifySignalFailure, processNextD36, pgCandidateLookup, toHandoff, emStatusFor, type D36Options,
 } from './signal-worker.js';
@@ -88,7 +89,7 @@ describe.skipIf(ADMIN_URL === '')('#504 D36 analyst worker (local Postgres)', ()
   beforeEach(async () => {
     logs.length = 0;
     sink = new InMemoryHandoffSink();
-    await pool.query('truncate atlas.item_signals, atlas.decisions, atlas.signals cascade');
+    await pool.query('truncate atlas.entity_proposals, atlas.item_signals, atlas.decisions, atlas.signals cascade');
     await pool.query('delete from atlas.entities');
     for (const s of spikeEntities) {
       await pool.query('insert into atlas.entities (slug, name, type, aliases) values ($1, $2, $3, $4)', [s.slug, s.name, s.type, s.aliases]);
@@ -232,6 +233,78 @@ describe.skipIf(ADMIN_URL === '')('#504 D36 analyst worker (local Postgres)', ()
 
   const itemCount = async () => (await pool.query('select count(*)::int n from atlas.entity_items')).rows[0].n;
   const decisionRow = async () => (await pool.query('select decision, summary, reason, targets, handoff, handoff_version, em_status from atlas.decisions where signal_id = $1', [KALSHI.signal_id])).rows[0];
+
+  it('#1688 the real entrypoint preserves V4 misses before the migration and stages only on opt-in', async () => {
+    const run = (enabled?: string) => analystMain({
+      env: { ANALYST_DATABASE_URL: db.url, OLLAMA_API_KEY: 'test', JEV_API_TOKEN: 'test', ANALYST_ENTITY_PROPOSALS_ENABLED: enabled },
+      createPool: (url) => {
+        const p = new Pool({ connectionString: url });
+        p.on('connect', (client) => client.query('set role analyst_worker'));
+        return p;
+      },
+      createLlm: () => async () => JSON.stringify({ summary: 'North Wing', mentions: [
+        { name: 'North Wing', main: true, types: ['organization', 'product'] },
+      ] }),
+      createDeciders: () => ({ primary: scripted('jev', (c) => c.choices.includes('keep') ? 'keep' : 'none'),
+        fallback: scripted('clef', keepAll), shadow: null }),
+      log: () => {},
+    });
+    await pool.query('alter function atlas.save_entity_miss(jsonb, jsonb) rename to uninstalled_miss');
+    try {
+      expect(await run()).toMatchObject({ processed: 1, analysed: 1 });
+      expect(await decisionRow()).toMatchObject({ em_status: 'pending', targets: [] });
+      expect((await pool.query('select 1 from atlas.entity_proposals')).rows).toHaveLength(0);
+    } finally {
+      await pool.query('alter function atlas.uninstalled_miss(jsonb, jsonb) rename to save_entity_miss');
+    }
+    await pool.query(`insert into atlas.signals(signal_id, schema_version, source, source_id, type, text)
+      values ('enabled', 1, 'tokens_xyz', 'opt-in', 'news', 'North Wing')`);
+    expect(await run('true')).toMatchObject({ processed: 1, analysed: 1 });
+    expect((await pool.query('select signal_id from atlas.entity_proposal_evidence')).rows).toEqual([{ signal_id: 'enabled' }]);
+  });
+
+  it('#1688 rolls back a failed observation, retries atomically and never adds a second vote', async () => {
+    const misses: string[] = [];
+    const lines: Record<string, unknown>[] = [];
+    const run = () => processNextD36(analystPool, opts({
+      sink: new PgHandoffSink(analystPool, { issuerHosts: new Map() }), lookup: pgCandidateLookup(analystPool),
+      llm: async () => JSON.stringify({ summary: 'North Wing raised funds.', mentions: [
+        { name: 'Bitcoin', main: false, types: ['asset', 'topic'] },
+        { name: 'North Wing', main: true, types: ['organization', 'product'] },
+      ] }),
+      primary: scripted('jev', (c) => c.choices.includes('keep') ? 'keep' : 'none'),
+      missLog: (e) => misses.push(e.main_subject), failLog: (e) => lines.push(e),
+    }));
+    await pool.query(`update atlas.signals set text = 'North Wing raised funds in Bitcoin.',
+      raw_ids = '{"outlet":"Market Journal"}', link = 'https://journal.example/north-wing'`);
+    await pool.query(`alter table atlas.entity_proposal_evidence add constraint simulated_failure check(false)`);
+    try {
+      expect((await run())?.result).toBe('failed');
+      expect(lines).toEqual([expect.objectContaining({ reason: 'db', dead: false })]);
+      expect(await sig()).toMatchObject({ status: 'received', attempts: 1, claim_token: null });
+      expect(await decisionRow()).toBeUndefined();
+      expect((await pool.query('select id from atlas.entity_proposals')).rows).toEqual([]);
+    } finally {
+      await pool.query('alter table atlas.entity_proposal_evidence drop constraint simulated_failure');
+    }
+    await pool.query('update atlas.signals set next_attempt_at = now()');
+    const retry = await run();
+    expect(retry?.result).toBe('analysed');
+    expect(await decisionRow()).toMatchObject({ em_status: 'pending', targets: [], handoff: retry!.handoff });
+    expect(retry?.handoff?.entity).toBeNull();
+    expect(retry?.handoff).not.toHaveProperty('main_subject');
+    await pool.query("update atlas.signals set status = 'received', next_attempt_at = now()");
+    expect((await run())?.result).toBe('analysed');
+    expect(misses).toEqual(['North Wing', 'North Wing', 'North Wing']);
+    expect((await pool.query(`select e.name, e.norm_name, e.types, e.original_source, e.source_id,
+      p.observations::int, p.independent_sources::int, p.disposition
+      from atlas.entity_proposal_evidence e join atlas.entity_proposals p on p.id = e.proposal_id
+      join atlas.decisions d on d.id = e.decision_id and d.signal_id = e.signal_id`)).rows).toEqual([{
+      name: 'North Wing', norm_name: 'north wing', types: ['organization', 'product'],
+      original_source: 'marketjournal', source_id: 'src-kalshi', observations: 1, independent_sources: 1, disposition: 'collecting',
+    }]);
+    expect(await itemCount()).toBe(0);
+  });
 
   it('#571 keep: the handoff carries the one entity pick and the full signal row, unchanged; no item, no summary', async () => {
     await pool.query(`update atlas.signals set raw_ids = $2::jsonb, excerpt = text, raw_hash = $3 where signal_id = $1`,

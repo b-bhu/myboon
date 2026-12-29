@@ -89,7 +89,7 @@ export async function analystMain(o: AnalystMainOptions): Promise<RunSummary> {
       shadow,
       lookup: pgCandidateLookup(pool),
       missLog: (e) => { log(JSON.stringify(e)); },
-      sink: new PgHandoffSink(pool),
+      sink: new PgHandoffSink(pool, c.entityProposals),
       dropLog: (e) => { log(JSON.stringify(e)); },
       log: (e: JevLogEntry) => { log(JSON.stringify({ event: 'jev_call', ...e })); },
       leaseMs: c.leaseMs,

@@ -3,6 +3,7 @@
  * lifecycle in analystMain when the run throws.
  */
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -11,11 +12,11 @@ import type { Pool } from 'pg';
 import { analystMain } from './runner.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const TSX = join(here, '..', '..', '..', 'node_modules', '.bin', 'tsx');
+const TSX = createRequire(import.meta.url).resolve('tsx/cli');
 const RUN = join(here, 'run.ts');
 
 function runEntry(env: Record<string, string>) {
-  return spawnSync(TSX, [RUN], { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8', timeout: 60_000 });
+  return spawnSync(process.execPath, [TSX, RUN], { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8', timeout: 60_000 });
 }
 
 describe('#512 run.ts gate', () => {
