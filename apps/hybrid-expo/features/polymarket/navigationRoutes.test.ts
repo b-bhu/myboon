@@ -4,6 +4,8 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { navigationFixture } from './navigationSession.fixture';
 import * as navigation from './polymarket.navigation';
+import { createPublicClient } from '@polymarket/client';
+import { inspectRound, parseRoundLink } from './inspection';
 import { isPolymarketPreviewEnabled } from './navigationSession';
 
 test('preview requires explicit enablement and a partial rich link cannot open a legacy ticket', () => {
@@ -88,4 +90,29 @@ test('cold Back returns to Discover, warm Back pops to caller and blur clears tr
   await act(async () => tree.unmount());
   assert.equal(f.hardwareBack(), false);
   assert.deepEqual(events, ['/markets/polymarket', 'pop', 'clear']);
+});
+
+test('an expired carousel window is view-only and a substituted next window is rejected', async () => {
+  const slug = 'btc-updown-12345';
+  const conditionId = '0x' + '1'.repeat(64);
+  const link = { roundSlug: slug, conditionId, upId: '201', downId: '202' };
+  assert.deepEqual(parseRoundLink(link), link);
+  assert.equal(parseRoundLink({ ...link, side: 'yes' }), null);
+  let returned = slug;
+  const sdk = createPublicClient({
+    fetch: async () => Response.json({
+      id: '5', slug: returned, active: true, closed: false,
+      startTime: '2026-01-01T12:00:00Z', endDate: '2026-01-01T13:00:00Z',
+      markets: [{
+        id: '9', version: 'v2', slug, question: 'BTC', outcomes: '["Up","Down"]',
+        conditionId, positionIds: ['201', '202'], clobTokenIds: ['101', '102'],
+        active: true, closed: false, acceptingOrders: true,
+      }],
+    }),
+  });
+  const later = new Date('2026-01-01T13:01:00Z');
+  assert.equal((await inspectRound(link, sdk, later))?.status, 'Ended');
+  assert.equal(await inspectRound({ ...link, upId: '101' }, sdk, later), null);
+  returned = 'btc-updown-23456';
+  assert.equal(await inspectRound(link, sdk, later), null);
 });

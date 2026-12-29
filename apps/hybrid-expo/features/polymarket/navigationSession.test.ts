@@ -18,7 +18,7 @@ function match(sport: string, home: string, away: string): FeedItemMatch {
 
 const search = 'Search markets, teams, and leagues';
 
-async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<FeedResponse>) {
+async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<FeedResponse>, hourly?: object) {
   session.resetNavigationSession();
   const f = navigationFixture();
   const routes: unknown[] = [];
@@ -44,7 +44,7 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
     '@/features/discovery/DiscoveryStateCard': { DiscoveryStateCard: 'StateCard' },
     '@/features/polymarket/polymarket.api': {
       fetchFeaturedMarkets: fetchFeed ?? (async () => ({ items, categories: ['Sports'] })),
-      fetchUpDownRounds: async () => ({ btc: { hourly: null } }),
+      fetchUpDownRounds: async () => ({ btc: { hourly: hourly ?? null } }),
       fetchUpDownHistory: async () => null,
     },
     './usePolymarketMarketStream': { usePolymarketMarketStream: () => ({ prices: {}, closed: [] }) },
@@ -206,6 +206,12 @@ test('a remounted destination keeps its own date, filters and anchor, ignoring s
       anchorId: 'liv', anchorIndex: 2, anchorOffset: 30, scrollY: 130, carouselId: 'btc',
     };
     await act(async () => nav.update(fields));
+    await act(async () => nav.update({ league: null }));
+    await act(async () => nav.enterLeague('nba'));
+    await act(async () => { nav.back(); });
+    assert.equal(nav.state.scrollY, fields.scrollY);
+    assert.equal(nav.state.anchorId, fields.anchorId);
+    await act(async () => nav.update({ league: 'epl' }));
     const oldUpdate = nav.update;
     await act(async () => nav.select('Crypto'));
     assert.deepEqual(nav.state.filters, []);
@@ -225,4 +231,27 @@ test('a remounted destination keeps its own date, filters and anchor, ignoring s
     await act(async () => tree.unmount());
     session.resetNavigationSession();
   }
+});
+
+test('a league entered directly from Discover returns to its original card', async t => {
+  const ui = await mount(t);
+  await ui.press(/^Premier League,/);
+  assert.equal(ui.activeTab(), 'Sports');
+  await ui.androidBack();
+  assert.equal(ui.activeTab(), 'Discover');
+  assert.match(ui.focused.at(-1) ?? '', /^Premier League,/);
+});
+
+test('the BTC card forwards the displayed round and both assets without selecting a side', async t => {
+  const hourly = {
+    slug: 'btc-updown-12345', conditionId: '0x' + '1'.repeat(64), clobTokenIds: ['20', '21'],
+    endDate: new Date(Date.now() + 3600000).toISOString(), closed: false,
+    currentPrice: 100, priceToBeat: 99, upPrice: .4, downPrice: .6,
+  };
+  const ui = await mount(t, true, undefined, hourly);
+  await ui.press(/^Bitcoin one tap/);
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.routes)), [{
+    pathname: '/markets/polymarket/inspect',
+    params: { roundSlug: hourly.slug, conditionId: hourly.conditionId, upId: '20', downId: '21' },
+  }]);
 });

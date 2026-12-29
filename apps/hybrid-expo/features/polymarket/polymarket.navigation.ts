@@ -17,7 +17,7 @@ const inspectionKeys = [
 ] as const;
 
 // A partial or unsupported selection must never drop into a legacy moneyline.
-const unsupportedKeys = ['requestedEventId', 'tokenId', 'positionId', 'outcome', 'roundId'];
+const unsupportedKeys = ['requestedEventId', 'tokenId', 'positionId', 'outcome', 'outcomeIndex', 'roundId'];
 
 export function hasInspectionParams(params: Record<string, unknown>) {
   return [...inspectionKeys, ...unsupportedKeys].some(key => params[key] !== undefined);

@@ -446,9 +446,13 @@ function FeaturedMarketCard({
   );
 }
 
-function LeagueCard({ sport, label, count, onPress }: { sport: string; label: string; count: number; onPress: () => void }) {
+function LeagueCard({ sport, label, count, onPress, triggerRef }: {
+  sport: string; label: string; count: number; onPress: () => void;
+  triggerRef?: (node: View | null) => void;
+}) {
   return (
     <Pressable
+      ref={triggerRef}
       accessibilityRole="button"
       accessibilityLabel={`${label}, ${count} markets`}
       onPress={onPress}
@@ -697,7 +701,7 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const session = useNavigationSession(preview ? walletKey : undefined);
-  const { state, destination, select, update } = session;
+  const { state, destination, select, enterLeague } = session;
   const [feed, setFeed] = useState<FeedResponse | null>(null);
   const [hourly, setRound] = useState<UpDownRound | null>(null);
   const [chart, setHistory] = useState<UpDownHistory | null>(null);
@@ -720,7 +724,6 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const pollInFlight = useRef(false);
   const generation = useRef<symbol | null>(null);
   const searchRef = useRef<View>(null);
-  const leaguesRef = useRef<View>(null);
   const dismissSheet = useCallback(() => {
     if (searchOpen) setSearchOpen(false);
     else if (leagueOpen) {
@@ -729,7 +732,7 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
     } else return false;
     return true;
   }, [searchOpen, leagueOpen]);
-  const { remember, tabs, onBack } = useBrowseBack(preview, session, dismissSheet);
+  const { remember, tabs, onBack, leaguesRef, leagueCards, leagueInvoker } = useBrowseBack(preview, session, dismissSheet);
   useFocusEffect(useCallback(() => {
     if (!preview) return;
     return () => {
@@ -860,15 +863,15 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
 
   const selectLeague = useCallback((sport: string) => {
     if (preview) {
-      update({ league: sport, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Sports');
-      select('Sports');
+      leagueInvoker.current = leagueOpen ? null : sport;
+      enterLeague(sport);
     } else {
       setSelectedLeague(sport);
       setActiveCategory('Sports');
     }
     setLeagueOpen(false);
     setLeagueQuery('');
-  }, [preview, select, update]);
+  }, [preview, enterLeague, leagueInvoker, leagueOpen]);
 
   const selectCategory = useCallback((category: CategoryTab) => {
     setActiveCategory(category);
@@ -881,10 +884,11 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   }, [loadDiscover]);
 
   const openSearchEvent = useCallback((event: PolymarketSearchEvent) => {
+    if (preview) remember(searchRef);
     setSearchOpen(false);
     const slug = event.kind === 'sports' ? event.slug : event.detailSlug;
     router.push(getPolymarketMarketHref(slug));
-  }, [router]);
+  }, [preview, remember, router]);
 
   const featuredCount = (round ? 1 : 0) + featuredItems.length;
 
@@ -951,7 +955,13 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
                 width={featuredWidth}
                 onPress={trigger => {
                   remember(trigger);
-                  router.push('/markets/polymarket/updown');
+                  router.push({
+                    pathname: '/markets/polymarket/inspect',
+                    params: {
+                      roundSlug: round.slug, conditionId: round.conditionId ?? '',
+                      upId: round.clobTokenIds[0], downId: round.clobTokenIds[1],
+                    },
+                  });
                 }}
               />
             )}
@@ -973,7 +983,17 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
             onAction={() => setLeagueOpen(true)}
           />
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.horizontalRail}>
-            {leagues.map(league => <LeagueCard key={league.sport} {...league} onPress={() => selectLeague(league.sport)} />)}
+            {leagues.map(league => (
+              <LeagueCard
+                key={league.sport}
+                {...league}
+                triggerRef={node => {
+                  if (node) leagueCards.current.set(league.sport, node);
+                  else leagueCards.current.delete(league.sport);
+                }}
+                onPress={() => selectLeague(league.sport)}
+              />
+            ))}
           </ScrollView>
         </View>
       ) });

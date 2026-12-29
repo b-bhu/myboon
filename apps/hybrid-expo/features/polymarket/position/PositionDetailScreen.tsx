@@ -1,5 +1,5 @@
 import { useDetailBack } from '@/features/polymarket/useDetailBack';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -10,10 +10,10 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { AppTopBar, AppTopBarIconButton, AppTopBarTitle } from '@/components/AppTopBar';
-import { fetchMarketPositions, fetchActivity, placeBet } from '@/features/polymarket/polymarket.api';
+import { fetchActivity, placeBet } from '@/features/polymarket/polymarket.api';
 import type { ActivityItem, PortfolioPosition } from '@/features/polymarket/polymarket.api';
 import { getPolymarketMarketHref } from '@/features/polymarket/polymarket.navigation';
 import { formatPolymarketTitle } from '@/features/polymarket/formatPolymarketTitle';
@@ -23,11 +23,10 @@ import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { semantic, tokens } from '@/theme';
 import { isPolymarketTradeEvent, usePolymarketUserStream } from '@/features/polymarket/usePolymarketUserStream';
 import { SellForm } from './SellForm';
+import { readLinkedPosition, type PositionLink } from './positionLink';
 
 interface PositionDetailScreenProps {
-  conditionId: string;
-  slug: string;
-  outcomeIndex: number;
+  target: PositionLink | null;
 }
 
 function formatUsd(value: number | null | undefined): string {
@@ -46,7 +45,15 @@ function formatDate(timestamp: number): string {
   return `${month} ${day} \u00B7 ${time}`;
 }
 
-export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: PositionDetailScreenProps) {
+export function PositionDetailScreen({ target }: PositionDetailScreenProps) {
+  const { tradingAddress, client } = usePolymarketWallet();
+  // Reset the form synchronously on navigation, disconnect or account change,
+  // including the legacy path where DetailSession is disabled.
+  const key = JSON.stringify([target, tradingAddress, client?.account.wallet]);
+  return <PositionDetail key={key} target={target} />;
+}
+
+function PositionDetail({ target }: PositionDetailScreenProps) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const goBack = useDetailBack();
@@ -60,39 +67,59 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
   const [submitting, setSubmitting] = useState(false);
   const [sellStatus, setSellStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [sellMessage, setSellMessage] = useState('');
+  const request = useRef(0);
+  const active = useRef(false);
+  const selectedAsset = useRef<string | null>(null);
+  const returnTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadData = useCallback(async () => {
-    if (!poly.client) return;
+    const id = ++request.current;
+    if (!active.current) return;
     try {
-      const [positions, allActivity] = await Promise.all([
-        fetchMarketPositions(poly.client, slug),
+      if (!target || !poly.client || !poly.tradingAddress) return;
+      const [match, allActivity] = await Promise.all([
+        readLinkedPosition(poly.client, target, poly.tradingAddress),
         fetchActivity(poly.client),
       ]);
-      // Find the specific position by conditionId + outcomeIndex
-      const match = positions.find(
-        (p) => p.conditionId === conditionId && p.outcomeIndex === outcomeIndex
-      ) ?? positions.find((p) => p.conditionId === conditionId) ?? null;
+      if (id !== request.current) return;
+      if (!match || (selectedAsset.current && match.asset !== selectedAsset.current)) {
+        setPosition(null);
+        setActivity([]);
+        return;
+      }
+      selectedAsset.current = match.asset;
       setPosition(match);
-      // Filter activity to this market's slug
-      setActivity(allActivity.filter((a) => a.slug === slug));
+      setActivity(allActivity.filter(a => a.asset === match.asset));
     } catch {
+      if (id !== request.current) return;
       setPosition(null);
       setActivity([]);
+    } finally {
+      if (id === request.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [poly.client, slug, conditionId, outcomeIndex]);
+  }, [poly.client, poly.tradingAddress, target]);
 
   usePolymarketUserStream(
-    poly.client,
+    target ? poly.client : null,
     (event) => {
       if (isPolymarketTradeEvent(event)) void loadData();
     },
     loadData,
   );
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    active.current = true;
     setLoading(true);
-    loadData().finally(() => setLoading(false));
-  }, [loadData]);
+    void loadData();
+    return () => {
+      active.current = false;
+      ++request.current;
+      if (returnTimer.current) clearTimeout(returnTimer.current);
+    };
+  }, [loadData]));
 
   const {
     quotes: sellQuotes,
@@ -104,11 +131,10 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     await loadData();
-    setRefreshing(false);
   }, [loadData]);
 
   async function handleSell(shares: number, price: number, mode: 'limit' | 'market') {
-    if (!position || !poly.polygonAddress || submitting) return;
+    if (!active.current || !position || !poly.polygonAddress || submitting) return;
 
     const tokenID = position.asset;
     if (!tokenID) {
@@ -119,8 +145,10 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
 
     // Ensure wallet can sign
     if (!poly.canSignLocally) {
+      const id = request.current;
       try {
         await poly.enable();
+        if (!active.current || id !== request.current) return;
       } catch (err: any) {
         setSellStatus('error');
         setSellMessage(err.message || 'Failed to enable wallet');
@@ -142,7 +170,9 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
       }
       const orderPrice = mode === 'market' ? marketQuote!.limitPrice! : price;
 
-      if (!poly.client) throw new Error('Wallet session not ready');
+      if (!poly.client || poly.client.account.wallet.toLowerCase() !== position.proxyWallet.toLowerCase()) {
+        throw new Error('Wallet session not ready');
+      }
       const result = await placeBet(poly.client, {
         tokenID,
         price: orderPrice,
@@ -150,6 +180,7 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
         side: 'SELL',
         orderType: mode === 'market' ? 'FOK' : 'GTC',
       });
+      if (!active.current) return;
       if (!result.success) throw new Error(result.error || 'Order failed');
 
       setSellStatus('success');
@@ -158,7 +189,7 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
 
       if (soldAll) {
         // Full sell — go back to profile after brief confirmation
-        setTimeout(() => router.back(), 1200);
+        returnTimer.current = setTimeout(goBack, 1200);
       } else {
         // Partial sell — refresh position data
         void loadData();
@@ -187,12 +218,12 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <Header onBack={goBack} title="Position" />
         <View style={styles.center}>
-          <Text style={styles.emptyText}>Position not found</Text>
+          <Text style={styles.emptyText}>Position unavailable</Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Retry loading position"
             style={styles.retryBtn}
-            onPress={() => { setLoading(true); loadData().finally(() => setLoading(false)); }}>
+            onPress={() => { setLoading(true); void loadData(); }}>
             <Text style={styles.retryBtnText}>Retry</Text>
           </Pressable>
         </View>
@@ -204,6 +235,7 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
   const pctPnl = sellQuote?.percentPnl ?? null;
   const isUp = (pnl ?? 0) >= 0;
   const sellPrice = sellQuote?.averagePrice ?? sellQuote?.bestBid ?? null;
+  const slug = target?.slug || position.slug || position.eventSlug;
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
@@ -304,7 +336,7 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
       </ScrollView>
 
       {/* Bottom dock */}
-      <View style={[styles.bottomDock, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+      {slug ? <View style={[styles.bottomDock, { paddingBottom: Math.max(insets.bottom, 16) }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="View market"
@@ -316,7 +348,7 @@ export function PositionDetailScreen({ conditionId, slug, outcomeIndex }: Positi
           <MaterialIcons name="show-chart" size={14} color={tokens.colors.primary} />
           <Text style={styles.viewMarketText}>View Market</Text>
         </Pressable>
-      </View>
+      </View> : null}
     </View>
   );
 }

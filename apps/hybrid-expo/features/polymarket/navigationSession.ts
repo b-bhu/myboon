@@ -35,6 +35,7 @@ const empty: BrowseState = {
 type Session = {
   wallet: string | null | undefined;
   destination: Destination;
+  leagueReturn?: { origin: Destination; sports: BrowseState };
   pages: Partial<Record<Destination, BrowseState>>;
 };
 
@@ -64,7 +65,7 @@ export function useNavigationSession(walletKey: string | null | undefined) {
     () => walletKey !== undefined && session.wallet === walletKey ? session : initial,
     [walletKey],
   );
-  const { destination, pages } = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const { destination, pages, leagueReturn } = useSyncExternalStore(subscribe, snapshot, snapshot);
   useLayoutEffect(() => {
     if (walletKey !== undefined && walletKey !== session.wallet) {
       publish({ ...initial, wallet: walletKey });
@@ -84,9 +85,24 @@ export function useNavigationSession(walletKey: string | null | undefined) {
     publish({ ...session, pages: { ...session.pages, [page]: { ...old, ...patch } } });
   }, [destination, walletKey]);
 
+  const enterLeague = useCallback((league: string) => {
+    if (walletKey === undefined || walletKey !== session.wallet) return;
+    const sports = session.pages.Sports ?? empty;
+    const leagueReturn = session.destination === 'Sports' && session.leagueReturn
+      ? session.leagueReturn
+      : { origin: session.destination, sports };
+    publish({
+      ...session, destination: 'Sports', leagueReturn,
+      pages: { ...session.pages, Sports: { ...empty, league } },
+    });
+  }, [walletKey]);
+
   const back = useCallback(() => {
     if (walletKey === undefined || walletKey !== session.wallet) return false;
-    if (session.pages[session.destination]?.league) {
+    if (session.destination === 'Sports' && session.leagueReturn) {
+      const { origin, sports } = session.leagueReturn;
+      publish({ ...session, destination: origin, leagueReturn: undefined, pages: { ...session.pages, Sports: sports } });
+    } else if (session.pages[session.destination]?.league) {
       update({ league: null, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, session.destination);
     } else if (session.destination !== 'Discover') {
       select('Discover');
@@ -95,5 +111,5 @@ export function useNavigationSession(walletKey: string | null | undefined) {
     }
     return true;
   }, [walletKey, select, update]);
-  return { destination, state: pages[destination] ?? empty, select, update, back };
+  return { destination, state: pages[destination] ?? empty, select, update, back, enterLeague, leagueOrigin: leagueReturn?.origin ?? null };
 }

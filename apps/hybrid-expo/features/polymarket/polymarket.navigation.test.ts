@@ -5,6 +5,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { inspectMarket, type InspectedMarket } from './inspection';
 import { navigationFixture } from './navigationSession.fixture';
+import { parsePositionLink, readLinkedPosition } from './position/positionLink';
 import {
   getPolymarketInspectionHref, getPolymarketMarketHref, hasInspectionParams,
   parseInspectionTarget, type PolymarketInspectionTarget,
@@ -93,11 +94,12 @@ test('rich link carries only the verified identity and malformed selections cann
   });
   assert.equal(hasInspectionParams({ slug: 'match', sport: 'epl' }), false);
   assert.equal(hasInspectionParams({ side: '' }), true);
+  assert.equal(hasInspectionParams({ slug: 'fixture', outcomeIndex: '0' }), true);
   assert.equal(parseInspectionTarget({ side: 'yes' }), null);
   for (const delta of [
     { assetId: '' }, { side: ['yes', 'no'] }, { side: 'Under' }, { version: undefined },
     { conditionId: '0xbad' }, { marketId: 'abc' }, { eventId: '11/12' },
-    { positionId: '202' }, { tokenId: '102' }, { roundSlug: ['bad'] },
+    { positionId: '202' }, { tokenId: '102' }, { roundSlug: ['bad'] }, { outcomeIndex: '1' },
   ]) {
     const params = { ...target, ...delta };
     assert.equal(hasInspectionParams(params), true);
@@ -201,5 +203,75 @@ test('mounted inspection ignores a stale result and returns to the same Story by
   await act(() => { tree = create(screen(target)); });
   await act(() => { assert.ok(f.hardwareBack()); });
   assert.deepEqual(stack, ['/markets/polymarket']);
+  await act(() => tree.unmount());
+});
+
+test('Wallet position links require a single exact account row, including across SDK pages', async () => {
+  const base = { conditionId: target.conditionId, slug: 'fixture' };
+  assert.equal(parsePositionLink(target), 'inspection');
+  assert.equal(parsePositionLink({ ...base, side: 'no' }), 'inspection');
+  for (const outcomeIndex of ['', '0x1', '1other', '01', '1.0', '-1', '2', ['0', '1']]) {
+    assert.equal(parsePositionLink({ ...base, outcomeIndex }), null);
+  }
+  const explicit = parsePositionLink({ ...base, outcomeIndex: '1' });
+  assert.ok(explicit && explicit !== 'inspection');
+  const yes = { ...base, wallet: 'account', outcomeIndex: 0, outcome: 'Over', assetId: '100' };
+  const no = { ...yes, outcomeIndex: 1, outcome: 'Under', assetId: '200' };
+  const sdk = (...rows: object[]) => ({
+    account: { wallet: 'account' },
+    async *listPositions() {
+      for (const row of rows) yield { items: [row] };
+    },
+  } as unknown as Parameters<typeof readLinkedPosition>[0]);
+  assert.equal((await readLinkedPosition(sdk(yes, no), explicit, 'account'))?.asset, '200');
+  assert.equal((await readLinkedPosition(sdk(no), base, 'account'))?.outcome, 'Under');
+  assert.equal(await readLinkedPosition(sdk(yes), explicit, 'account'), null);
+  assert.equal(await readLinkedPosition(sdk(yes, no), base, 'account'), null);
+  assert.equal(await readLinkedPosition(sdk(no, no), explicit, 'account'), null);
+  assert.equal(await readLinkedPosition(sdk(no), explicit, 'another'), null);
+  assert.equal(await readLinkedPosition(sdk({ ...no, wallet: 'other' }), explicit, 'account'), null);
+  assert.equal(await readLinkedPosition(sdk({ ...yes, outcomeIndex: undefined }),
+    { ...base, outcomeIndex: 0 }, 'account'), null);
+  assert.equal(await readLinkedPosition(sdk(no), { ...base, slug: 'other' }, 'account'), null);
+});
+
+test('changing account discards pending position loads and unavailable rows offer only Back and retry', async () => {
+  const f = navigationFixture();
+  const { useDetailBack } = f.load('useDetailBack.ts', {
+    './navigationSession': { isPolymarketPreviewEnabled: () => true },
+  });
+  const pending: ((row: object | null) => void)[] = [];
+  let back = 0;
+  f.router.back = () => { back++; };
+  let wallet = { tradingAddress: 'one', client: { account: { wallet: 'one' } } };
+  const { PositionDetailScreen } = f.load('position/PositionDetailScreen.tsx', {
+    '@/features/polymarket/useDetailBack': { useDetailBack },
+    '@/features/polymarket/polymarket.api': { fetchActivity: async () => [] },
+    '@/features/polymarket/polymarket.navigation': { getPolymarketMarketHref },
+    '@/features/polymarket/formatPolymarketTitle': { formatPolymarketTitle: () => 'Match' },
+    '@/features/polymarket/positionSellQuotes': {
+      usePositionSellQuotes: () => ({ quotes: {}, booksByAsset: {} }),
+      getPositionSellQuote: () => null,
+    },
+    '@/hooks/useOddsFormat': { useOddsFormat: () => ({ formatOdds: () => '--' }) },
+    '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => wallet },
+    '@/features/polymarket/usePolymarketUserStream': { usePolymarketUserStream() {} },
+    './SellForm': { SellForm: 'SellForm' },
+    './positionLink': { readLinkedPosition: () => new Promise(resolve => pending.push(resolve)) },
+  });
+  const show = () => React.createElement(PositionDetailScreen, { target });
+  let tree!: ReactTestRenderer;
+  await act(() => { tree = create(show()); });
+  wallet = { tradingAddress: 'two', client: { account: { wallet: 'two' } } };
+  await act(() => tree.update(show()));
+  await act(async () => pending[1](null));
+  await act(async () => pending[0]({ outcome: 'Previous', asset: '100', size: 5 }));
+  assert.match(JSON.stringify(tree.toJSON()), /Position unavailable/);
+  assert.doesNotMatch(JSON.stringify(tree.toJSON()), /SellForm|Previous/);
+  await act(() => tree.root.findByProps({ accessibilityLabel: 'Retry loading position' }).props.onPress());
+  await act(async () => pending[2]({ outcome: 'Under', asset: '200', size: 4 }));
+  assert.ok(tree.root.findAllByProps({ children: 'UNDER' }).length);
+  await act(() => { f.hardwareBack(); });
+  assert.equal(back, 1);
   await act(() => tree.unmount());
 });

@@ -18,20 +18,40 @@ export function useBrowseBack(
   const router = useRouter();
   const returnTarget = useRef<RefObject<View | null> | null>(null);
   const tabs = useRef(new Map<Destination, View>());
-  const { back, state: { league }, destination } = session;
+  const leaguesRef = useRef<View>(null);
+  const leagueCards = useRef(new Map<string, View>());
+  const leagueInvoker = useRef<string | null>(null);
+  const pendingFocus = useRef<{ tab: Destination; returnToLeagues: boolean } | null>(null);
+  const { back, state: { league }, destination, leagueOrigin } = session;
   const onBack = useCallback(() => {
     if (dismissSheet()) return true;
-    if (back()) {
-      const target = tabs.current.get(league ? destination : 'Discover');
-      const tag = findNodeHandle(target ?? null);
-      if (tag) requestAnimationFrame(() => AccessibilityInfo.setAccessibilityFocus(tag));
-    } else if (router.canGoBack()) {
+    pendingFocus.current = {
+      tab: league ? leagueOrigin ?? destination : 'Discover',
+      returnToLeagues: Boolean(league),
+    };
+    if (back()) return true;
+    pendingFocus.current = null;
+    if (router.canGoBack()) {
       router.back();
     } else {
       router.replace('/');
     }
     return true;
-  }, [back, destination, dismissSheet, league, router]);
+  }, [back, destination, dismissSheet, league, leagueOrigin, router]);
+
+  // A league drill-down remounts the list. Resolve the invoking card from the
+  // restored page after commit, never from the old native view.
+  useEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending || pending.tab !== destination) return;
+    pendingFocus.current = null;
+    const card = leagueInvoker.current;
+    const target = pending.returnToLeagues
+      ? (card && leagueCards.current.get(card)) || leaguesRef.current
+      : null;
+    const tag = findNodeHandle(target ?? tabs.current.get(destination) ?? null);
+    if (tag) requestAnimationFrame(() => AccessibilityInfo.setAccessibilityFocus(tag));
+  }, [destination, league]);
 
   // Rebind the handler without treating a sheet change as the screen gaining focus.
   useFocusEffect(useCallback(() => {
@@ -49,10 +69,10 @@ export function useBrowseBack(
     });
   }, [enabled]));
 
-  const remember = (target: RefObject<View | null>) => {
+  const remember = useCallback((target: RefObject<View | null>) => {
     returnTarget.current = target;
-  };
-  return { onBack, tabs, remember };
+  }, []);
+  return { onBack, tabs, remember, leaguesRef, leagueCards, leagueInvoker };
 }
 
 export function BrowseHeader({

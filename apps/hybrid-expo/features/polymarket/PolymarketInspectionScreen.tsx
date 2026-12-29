@@ -7,12 +7,12 @@ import { AppTopBar, AppTopBarTitle } from '@/components/AppTopBar';
 import { POLYMARKET_REQUIREMENT } from '@/features/chain/chain.contract';
 import { useChainSigner } from '@/features/chain/useChainSigner';
 import { semantic, tokens } from '@/theme';
-import { inspectMarket, type InspectedMarket } from './inspection';
+import { inspectMarket, inspectRound, parseRoundLink, type InspectedMarket, type RoundLink } from './inspection';
 import { isPolymarketPreviewEnabled, resetNavigationSession } from './navigationSession';
 import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
 
 function Inspection({ target, slug, retry }: {
-  target: PolymarketInspectionTarget | null;
+  target: PolymarketInspectionTarget | RoundLink | null;
   slug?: string;
   retry: () => void;
 }) {
@@ -22,7 +22,8 @@ function Inspection({ target, slug, retry }: {
     let active = true;
     setResult(undefined);
     if (target) {
-      void inspectMarket(target, slug).catch(() => null).then(market => {
+      const request = 'upId' in target ? inspectRound(target) : inspectMarket(target, slug);
+      void request.catch(() => null).then(market => {
         if (active) setResult(market);
       });
     }
@@ -82,7 +83,9 @@ export function PolymarketInspectionScreen({ params }: { params: Record<string, 
   }, [back]));
 
   const { slug } = params;
-  const target = slug === undefined || typeof slug === 'string' ? parseInspectionTarget(params) : null;
+  const target = params.upId !== undefined || params.downId !== undefined
+    ? parseRoundLink(params)
+    : slug === undefined || typeof slug === 'string' ? parseInspectionTarget(params) : null;
   return (
     <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <AppTopBar

@@ -54,3 +54,45 @@ export async function inspectMarket(
     ...(fast ? { round: { start, end } } : {}),
   };
 }
+
+// A carousel card identifies a window, not a selection. Verify both outcomes
+// against that exact slug and never jump to today's active window on rollover.
+export type RoundLink = { roundSlug: string; conditionId: string; upId: string; downId: string };
+
+export function parseRoundLink(params: Record<string, unknown>): RoundLink | null {
+  const { roundSlug, conditionId, upId, downId } = params;
+  if (Object.keys(params).length !== 4
+    || typeof roundSlug !== 'string' || !/^[a-z0-9_-]+$/i.test(roundSlug)
+    || typeof conditionId !== 'string' || !/^0x[0-9a-f]{64}$/i.test(conditionId)
+    || typeof upId !== 'string' || !/^[1-9][0-9]{0,77}$/.test(upId)
+    || typeof downId !== 'string' || !/^[1-9][0-9]{0,77}$/.test(downId)
+    || upId === downId) return null;
+  return { roundSlug, conditionId, upId, downId };
+}
+
+export async function inspectRound(
+  link: RoundLink,
+  sdk: Pick<typeof client, 'fetchEvent'> = client,
+  now = new Date(),
+): Promise<InspectedMarket | null> {
+  const event = await sdk.fetchEvent({ slug: link.roundSlug });
+  if (event.slug !== link.roundSlug || !isFastRound(event) || event.markets.length !== 1) return null;
+  const market = event.markets[0];
+  if (market.conditionId?.toLowerCase() !== link.conditionId.toLowerCase()) return null;
+  const up = (['yes', 'no'] as const).find(side => assetId(market, side) === link.upId);
+  const down = (['yes', 'no'] as const).find(side => assetId(market, side) === link.downId);
+  if (!up || !down || !/^(up|higher)$/i.test(market.outcomes[up].label)
+    || !/^(down|lower)$/i.test(market.outcomes[down].label)) return null;
+  const start = kickoff(event.schedule.startTime);
+  const end = kickoff(event.schedule.endDate);
+  if (!(start < end)) return null;
+  const closed = [event.state, market.state].some(state => state.closed || state.archived);
+  return {
+    eventTitle: event.title || link.roundSlug,
+    marketTitle: market.question || label(market),
+    outcome: [market.outcomes[up].label, market.outcomes[down].label].join(' / '),
+    status: closed ? 'Closed' : now.getTime() >= end ? 'Ended' : now.getTime() < start ? 'Upcoming'
+      : event.state.active && event.state.closed === false && open(market) ? 'Open' : 'Trading unavailable',
+    round: { start, end },
+  };
+}
