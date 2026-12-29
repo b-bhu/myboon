@@ -108,14 +108,23 @@ function useRounds(series: FastSeries, past: boolean, enabled: boolean) {
   const [page, setPage] = useState<RoundPage>();
   const [status, setStatus] = useState<'pending' | 'ready' | 'failed' | 'moreFailed'>('pending');
   const request = useRef<AbortController | null>(null);
+  const depth = useRef(1);
   const load = useCallback(async (previous?: RoundPage) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setStatus('pending');
     try {
-      const result = await fetchRoundPage(series, past, controller.signal, previous);
+      let result = await fetchRoundPage(series, past, controller.signal, previous);
+      // Re-read the pages already expanded using the new first page's
+      // cursor and anchor. Publish the entire refresh together.
+      let count = previous ? depth.current + 1 : 1;
+      while (!controller.signal.aborted && result.cursor && count < depth.current) {
+        result = await fetchRoundPage(series, past, controller.signal, result);
+        count++;
+      }
       if (controller.signal.aborted) return;
+      depth.current = count;
       setPage(result);
       setStatus('ready');
     } catch {
@@ -148,7 +157,9 @@ function Schedule({ series, unverified, header }: {
   useFocusedAppStateInterval(() => {
     const at = Date.now();
     setNow(at);
-    if (upcoming.status === 'ready' && outdated(upcoming.page, at)) void upcoming.load();
+    const page = upcoming.page;
+    const opened = page?.rows.some(row => row.scheduled && page.anchor < row.start && row.start <= at);
+    if (upcoming.status === 'ready' && (opened || outdated(page, at))) void upcoming.load();
   }, 1000, { runImmediately: true });
   useFocusEffect(useCallback(() => () => setOpen(false), []));
   const stale = unverified || upcoming.failed || (pending && !!upcoming.page) || outdated(upcoming.page);

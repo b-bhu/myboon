@@ -40,11 +40,14 @@ export function verifiedWindow(event: Match, series: FastSeries): RoundWindow | 
   const a = numeric(market.outcomes[up].price);
   const b = numeric(market.outcomes[down].price);
   const result = resolved ? a === 1 && b === 0 ? 'Up' : a === 0 && b === 1 ? 'Down' : undefined : undefined;
-  const active = source.active === true && source.closed === false && !source.archived &&
+  // A published future window may have its book switched off until start.
+  // A schedule alone is never evidence that the round is live.
+  const scheduled = source.active === true && source.closed === false && !source.archived &&
     event.state.active === true && event.state.closed === false && !event.state.archived && !event.state.ended &&
+    market.state.closed === false && !market.state.archived &&
     !resolved && !market.resolution.umaResolutionStatus && !market.state.closedTime &&
-    !(kickoff(market.state.endDate) < end) && open(market);
-  return { id: event.id, start, end, link, active, result };
+    !(kickoff(market.state.endDate) < end);
+  return { id: event.id, start, end, link, scheduled, active: scheduled && open(market), result };
 }
 
 type Cursor = Parameters<ReturnType<typeof listCatalogEvents>['from']>[0];

@@ -7,7 +7,7 @@ import { inspectMarket, inspectRound } from '../inspection';
 import { navigationFixture } from '../navigationSession.fixture';
 import { client } from './client';
 import * as config from './config';
-import { fetchFastSeries, fetchRoundPage, type RoundPage } from './crypto';
+import { fetchFastSeries, fetchRoundPage, verifiedWindow, type RoundPage } from './crypto';
 import * as rounds from './rounds';
 import { fastPairs, roundClock, roundState, type FastSeries, type RoundWindow } from './rounds';
 
@@ -93,6 +93,20 @@ test('actual adjacent windows retain the original cursor time, UTC gap and rollo
   assert.equal(urls[1].searchParams.get('end_date_min'), new Date(start).toISOString());
 });
 
+test('a scheduled round counts down before orders open and cannot become live without fresh eligibility', async () => {
+  const sdk = createPublicClient({ fetch: async () => Response.json({ events: [
+    event(1, { acceptingOrders: false }), event(1, { acceptingOrders: true }), event(2, { closed: true }),
+  ] }) });
+  const events = (await sdk.listEvents().firstPage()).items;
+  const [waiting, live, closed] = events.map(row => verifiedWindow(row, directory[0])!);
+  assert.equal(roundState(waiting, start), 'Upcoming');
+  assert.equal(roundClock(waiting, start), 'Starts in 05:00');
+  assert.equal(roundState(waiting, start + step), 'Unavailable');
+  assert.equal(roundState(waiting, start + step + 1), 'Unavailable');
+  assert.equal(roundState(live, start + step), 'Live');
+  assert.equal(roundState(closed, start), 'Unavailable');
+});
+
 test('a terminal price alone is not a result and a dated link and position retain the original Down asset', async t => {
   const { sdk, urls } = setup(t);
   const page = await fetchRoundPage(directory[0], true, new AbortController().signal, undefined, start);
@@ -118,7 +132,7 @@ type Pending = {
 };
 function windowAt(id: string, offset = 0): RoundWindow {
   return {
-    id, start: start + offset, end: start + offset + step, active: true,
+    id, start: start + offset, end: start + offset + step, scheduled: true, active: true,
     link: { roundSlug: id, conditionId: '0x' + '1'.repeat(64), upId: '401', downId: '301' },
   };
 }
@@ -196,6 +210,26 @@ test('a preserved interval never accepts the previous pair’s late read and uns
   assert.equal(ui.reads[2].series.asset, 'SOL');
   assert.equal(ui.reads[2].series.interval, '4h');
   assert.equal(ui.routes.length, 0);
+});
+
+test('the minute refresh keeps expanded upcoming rows and walks the fresh cursor', async t => {
+  const ui = await mount(t, { seriesSlug: directory[0].slug });
+  const first = windowAt('first');
+  const later = windowAt('later', step * 3);
+  await act(async () => ui.reads[0].resolve({ rows: [first], anchor: start, cursor: 'one' as RoundPage['cursor'] }));
+  await ui.press('Rounds');
+  await ui.press('Show later rounds');
+  await ui.result(1, first, later);
+  assert.match(ui.visible(), /12:15 – 12:20 UTC/);
+  await ui.advance(61_000);
+  assert.equal(ui.reads[2].previous, undefined);
+  await act(async () => ui.reads[2].resolve({
+    rows: [first], anchor: start + 61_000, cursor: 'new' as RoundPage['cursor'],
+  }));
+  assert.equal(ui.reads[3].previous?.cursor, 'new');
+  assert.match(ui.visible(), /12:15 – 12:20 UTC/);
+  await ui.result(3, first, later);
+  assert.match(ui.visible(), /12:15 – 12:20 UTC/);
 });
 
 test('series re-entry resolves the current window, stale indicators disappear and a past result opens only its fixed link', async t => {

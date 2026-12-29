@@ -12,13 +12,14 @@ export const fastPairs = (Object.keys(fastAssets) as FastAsset[]).flatMap(asset 
 export type FastSeries = typeof fastPairs[number] & { id: number };
 export type RoundWindow = {
   id: string; start: number; end: number; link: RoundLink;
-  active: boolean; result?: string;
+  scheduled: boolean; active: boolean; result?: string;
 };
 
 export function roundState(row: RoundWindow, now: number) {
   if (now >= row.end) return row.result ? row.result + ' won' : 'Awaiting result';
-  if (!row.active) return 'Unavailable';
-  return now < row.start ? 'Upcoming' : 'Live';
+  if (!row.scheduled) return 'Unavailable';
+  if (now < row.start) return 'Upcoming';
+  return row.active ? 'Live' : 'Unavailable';
 }
 
 export function roundClock(row: RoundWindow, now: number) {
