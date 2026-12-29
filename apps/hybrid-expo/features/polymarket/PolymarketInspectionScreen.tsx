@@ -11,6 +11,7 @@ import { semantic, tokens } from '@/theme';
 import { AccessDraftScope } from './AccessDraftSheet';
 import { MatchBrowser } from './MatchBrowser';
 import { BinaryQuestion } from './BinaryQuestion';
+import { FixedRoundDetail } from './FixedRoundDetail';
 import { GroupedOutcomeLadder } from './components/EventOutcomeLadder';
 import { fetchBinaryDetail, sameBinaryTargets, type BinaryDetail } from './catalog/details';
 import {
@@ -146,15 +147,17 @@ export function PolymarketInspectionScreen({ params, marketSlug, fixtureSlug }: 
           onPress={() => router.push({ pathname: '/', params: { openApp: 'polymarket' } })}
         />}
       />
-        {isPolymarketPreviewEnabled()
-          ? fixtureSlug ? <MatchBrowser key={JSON.stringify([fixtureSlug, owner])} request={{ slug: fixtureSlug }} />
+      {!isPolymarketPreviewEnabled() ? <Text style={styles.title}>Market unavailable</Text>
+        : target && 'roundSlug' in target && target.roundSlug
+          ? <FixedRoundDetail key={JSON.stringify([target, slug, owner])} target={target}
+              slug={typeof slug === 'string' ? slug : undefined} />
+          : fixtureSlug ? <MatchBrowser key={JSON.stringify([fixtureSlug, owner])} request={{ slug: fixtureSlug }} />
           : <AccessDraftScope><Inspection
               key={JSON.stringify([target, slug, owner, marketSlug])}
               target={target}
               slug={typeof slug === 'string' ? slug : undefined}
               marketSlug={marketSlug}
-            /></AccessDraftScope>
-          : <Text style={styles.title}>Market unavailable</Text>}
+            /></AccessDraftScope>}
     </View>
   );
 }
