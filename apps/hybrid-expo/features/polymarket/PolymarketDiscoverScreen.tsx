@@ -51,6 +51,7 @@ import {
 import { getPolymarketMarketHref, sportForMarketSlug } from '@/features/polymarket/polymarket.navigation';
 import { SportsHub } from './SportsHub';
 import { PoliticsHub } from './PoliticsHub';
+import { WorldHub } from './WorldHub';
 import { CryptoHub } from './CryptoHub';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 import type {
@@ -1221,6 +1222,8 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
             <MoreDirectory session={session} model={pins} bottom={insets.bottom} open={openFinder} />
           ) : destination === 'Crypto' ? (
             <CryptoHub session={session} bottom={insets.bottom} remember={remember} />
+          ) : destination === 'World' ? (
+            <WorldHub session={session} bottom={insets.bottom} remember={remember} />
           ) : destination === 'Politics' ? (
             <PoliticsHub session={session} bottom={insets.bottom} remember={remember}
               calendarRef={calendarRef} calendar={() => { setCalendar(true); setAllMarkets(false); setSearchOpen(true); }} />

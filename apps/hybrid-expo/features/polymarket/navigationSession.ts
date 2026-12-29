@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useSyncExternalStore } from 'react';
+import type { WorldView } from './catalog/worldStories';
 
 import type { Category } from './catalog/moreDirectory';
 
@@ -16,6 +17,7 @@ export interface BrowseState {
   category?: Category;
   categoryPages?: number;
   politicsCalendar?: boolean;
+  world?: WorldView;
   competitionKickoff?: number;
   localDate: string | null;
   segment: string | null;
@@ -123,7 +125,13 @@ export function useNavigationSession(walletKey: string | null | undefined) {
   const back = useCallback(() => {
     if (walletKey === undefined || walletKey !== session.wallet) return false;
     const current = session.pages.Sports;
-    if (session.destination === 'More' && session.pages.More?.category) {
+    const world = session.pages.World?.world;
+    const story = world?.trail?.at(-1);
+    if (session.destination === 'World' && story) {
+      update({ world: { ...world, trail: world?.trail?.slice(0, -1) }, ...story.origin }, 'World');
+    } else if (session.destination === 'World' && world?.tab && world.tab !== 'Overview') {
+      update({ world: { ...world, tab: 'Overview' }, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'World');
+    } else if (session.destination === 'More' && session.pages.More?.category) {
       publish(withCategory(session));
     } else if (session.destination === 'Politics' && session.pages.Politics?.politicsCalendar) {
       update({ politicsCalendar: false, scrollY: 0, anchorId: null, anchorIndex: 0, anchorOffset: 0 }, 'Politics');
