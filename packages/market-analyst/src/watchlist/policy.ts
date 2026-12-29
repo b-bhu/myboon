@@ -16,9 +16,16 @@ const monitor=(reason:string):Finding=>({decision:'monitor',reason});
 const dismiss=(reason:string):Finding=>({decision:'dismiss',reason});
 const publish=(reason:string):Finding=>({decision:'publish',reason});
 
+// Schedule the last UTC close strictly before the immutable deadline. A
+// close exactly at expiry gives a real worker no time to collect or assess.
+export const finalClose=(expiresAt:number)=>Math.floor((expiresAt-1)/HOUR)*HOUR;
 export function nextDue(firstCutoff:number,at:number) {
   const next=(Math.floor(firstCutoff/HOUR)+1)*HOUR;
-  return at<next ? next : at<firstCutoff+4*HOUR ? firstCutoff+4*HOUR : firstCutoff+DAY;
+  if (at<next) return next;
+  if (at<firstCutoff+4*HOUR) return firstCutoff+4*HOUR;
+  const deadline=firstCutoff+DAY;
+  const last=finalClose(deadline);
+  return at<last ? last : deadline;
 }
 
 function cited(r:Resolved,w:Window) {

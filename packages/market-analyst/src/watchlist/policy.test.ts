@@ -46,7 +46,10 @@ it('anchors every checkpoint to the original detection even when a trigger arriv
   expect(nextDue(first,first)).toBe(hour+HOUR);
   expect(nextDue(first,hour+HOUR)).toBe(first+4*HOUR);
   expect(nextDue(first,hour+3*HOUR)).toBe(first+4*HOUR);
-  expect(nextDue(first,first+4*HOUR)).toBe(first+DAY);
+  expect(nextDue(first,first+4*HOUR)).toBe(hour+DAY);
+  expect(nextDue(first,hour+DAY)).toBe(first+DAY);
+  expect(nextDue(hour,hour+4*HOUR)).toBe(hour+23*HOUR);
+  expect(nextDue(hour,hour+23*HOUR)).toBe(hour+DAY);
   expect(nextDue(first,first+DAY)).toBe(first+DAY);
 });
 

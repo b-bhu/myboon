@@ -2,13 +2,20 @@ import type pg from 'pg';
 import { isDeepStrictEqual } from 'node:util';
 import type { Report } from '../investigation/index.js';
 import { DAY, HOUR } from '../windows.js';
-import { evaluate, nextDue } from './policy.js';
-import { append, clearLease, eventId, instant, locked, owns, participation, recorded, save,
+import { evaluate, finalClose, nextDue } from './policy.js';
+import { append, clearLease, eventId, instant, leased, locked, owns, participation, recorded, save,
   type Current, type DB, type Lease, type Receipt, type State } from './store.js';
 
 export type EvidenceKey={observationId:string;version:number;reopens?:string};
 export type Outcome={status:'applied'|'replayed'|'suppressed';receipt:Receipt}|
   {status:'stale'|'missing'|'not_due'};
+
+// The scheduler runs expiry before admission. A pending final assessment
+// may use the boundary instant, but no earlier slot may publish late.
+export function expired(s:State,now:number) {
+  return now>s.expires_ms || (now===s.expires_ms &&
+    (s.disposition!=='monitor' || s.last_hour_ms>=finalClose(s.expires_ms)));
+}
 
 export async function expire(db:DB,{state:s,report}:Current,now:number) {
   const id=eventId('expired',s.observation_id);
@@ -24,14 +31,14 @@ export async function expireWatches(pool:pg.Pool,now:number) {
   instant(now);
   const {rows}=await pool.query(`select observation_id from atlas.market_watches
     where disposition='monitor' and expires_ms<=$1 order by expires_ms,observation_id`,[now]);
-  const expired:Receipt[]=[];
+  const receipts:Receipt[]=[];
   for (const {observation_id:id} of rows) {
     const receipt=await locked(pool,id,async(db,row)=>{
-      if (row?.state.disposition==='monitor' && row.state.expires_ms<=now) return expire(db,row,now);
+      if (row?.state.disposition==='monitor' && expired(row.state,now)) return expire(db,row,now);
     });
-    if (receipt) expired.push(receipt);
+    if (receipt) receipts.push(receipt);
   }
-  return expired;
+  return receipts;
 }
 
 function advance(s:State,hour:number,now:number,cutoff:number) {
@@ -55,6 +62,7 @@ export async function skip(db:DB,current:Current,hour:number,now:number,reason:s
   const receipt=await append(db,next,report ?? current.report,
     {id,kind:report?'suppressed':'deferred',reason,previousId:s.decision_id,at:now,reviewHour:hour});
   await save(db,next,s);
+  if (next.disposition==='monitor' && expired(next,now)) return expire(db,{state:next,report:current.report},now);
   return receipt;
 }
 
@@ -81,7 +89,7 @@ export async function recordDecision(pool:pg.Pool,key:EvidenceKey,now:number,lea
     const saved=await recorded(db,id);
     if (saved) return saved.at<=now ? {status:'replayed',receipt:saved} : {status:'stale'};
     const s=current?.state;
-    if (current && now>=current.state.expires_ms) {
+    if (current && expired(current.state,now)) {
       if (current.state.disposition==='monitor') return {status:'applied',receipt:await expire(db,current,now)};
       return {status:'stale'};
     }
@@ -102,8 +110,10 @@ export async function recordDecision(pool:pg.Pool,key:EvidenceKey,now:number,lea
         r.cutoff<reviewAt(s) || !isDeepStrictEqual(current.report.observation,r.observation) ||
         (r.entityId!==null && r.entityId!==s.entity_id))) return {status:'stale'};
     const deadline=r.firstCutoff+DAY;
-    const proof=now<deadline ? await participation(db,r) : undefined;
-    let finding=now>=deadline ? {decision:'dismiss' as const,reason:'deadline'} : evaluate(r,proof);
+    const inTime=now<deadline || (now===deadline && !!current && r.hour>=finalClose(deadline));
+    const proof=inTime ? await participation(db,r) : undefined;
+    let finding=inTime ? evaluate(r,proof) : {decision:'dismiss' as const,reason:'deadline'};
+    if (now===deadline && finding.decision==='monitor') finding={decision:'dismiss',reason:'deadline'};
     if (current && s) {
       if (finding.reason==='timeout' || (s.disposition==='dismiss' && finding.decision!=='publish') ||
           (s.disposition==='publish' && (r.kind==='internal' || finding.reason==='contradiction')))
@@ -134,6 +144,6 @@ export function reviewAt(s:State) {
   return Math.min(s.trigger_ms ?? Infinity,s.due_ms ?? Infinity);
 }
 export function due(s:State,hour:number,now:number) {
-  return s.last_hour_ms<hour && reviewAt(s)<=now && s.expires_ms>now &&
-    (s.lease_until_ms ?? 0)<=now && hour<=now && now<hour+HOUR;
+  return s.last_hour_ms<hour && reviewAt(s)<=now && !expired(s,now) &&
+    !leased(s,now) && hour<=now && now<hour+HOUR;
 }

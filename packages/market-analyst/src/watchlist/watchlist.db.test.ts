@@ -63,6 +63,7 @@ describe.skipIf(!url)('market watch receipts',()=>{
     await admin.query('insert into atlas.assets values ($1)',[assetId]);
     await admin.query(`insert into atlas.entities(id,name,slug,type,primary_asset_id,created_at,updated_at)
       values ($1,'Example','example','asset',$2,$3,$3)`,[entityId,assetId,new Date(first-DAY)]);
+    now=hour; // Permit both aligned and delayed initial assessments of this close.
     await capture(110);
     investigate=createInvestigator(pool,{clock,registry:[instrument],references:[ref],
       fetchImpl:async()=>{throw Error('No provider in replay');}});
@@ -229,6 +230,11 @@ describe.skipIf(!url)('market watch receipts',()=>{
     const current=await next();
     expect((await events()).some(e=>e.reason==='abandoned')).toBe(true);
     expect(await recordDecision(pool,current.report,now,current.lease)).toMatchObject({
+      receipt:{decision:'monitor',dueAt:hour+DAY,expiresAt:deadline}});
+    now=hour+DAY+1000;
+    await capture(110,0.02);
+    const last=await next();
+    expect(await recordDecision(pool,last.report,now+1000,last.lease)).toMatchObject({
       receipt:{decision:'monitor',dueAt:deadline,expiresAt:deadline}});
     expect(await dueWatches(pool,deadline-1)).toHaveLength(0);
     now=deadline;
@@ -262,9 +268,92 @@ describe.skipIf(!url)('market watch receipts',()=>{
     expect(await dueWatches(pool,now)).toHaveLength(1);
     await capture(108);
     const subsequent=await next();
-    expect(await recordDecision(pool,subsequent.report,deadline,subsequent.lease)).toMatchObject({
+    expect(await recordDecision(pool,subsequent.report,deadline,subsequent.lease)).toEqual({status:'stale'});
+    expect(await recordDecision(pool,subsequent.report,deadline+1,subsequent.lease)).toMatchObject({
       receipt:{decision:'dismiss',reason:'deadline',expiresAt:deadline,eligible:false}});
     expect((await events()).filter(e=>e.eligible)).toHaveLength(0);
+  });
+
+  async function pendingFinal(detectedAt:number) {
+    now=detectedAt;
+    const original=await start();
+    const decision=await recordDecision(pool,original,now);
+    expect(decision).toMatchObject({receipt:{decision:'monitor',detectedAt}});
+    for (const step of [1,4]) {
+      now=detectedAt+step*HOUR;
+      await capture(110,0.02);
+      const {lease,report}=await next();
+      const result=await recordDecision(pool,report,now,lease);
+      expect(result).toMatchObject({receipt:{decision:'monitor',reason:'participation',expiresAt:detectedAt+DAY}});
+    }
+  }
+
+  it('permits one scheduled final slot at the exact deadline without a material trigger',async()=>{
+    await pendingFinal(first);
+    now=deadline-1;
+    await capture(110,2);
+    now=deadline;
+    expect(await dueWatches(pool,now)).toHaveLength(1);
+    expect((await prioritizeDue()).outcomes[0].slot).toBe(1);
+    const leases=(await Promise.all([claim(),claim()])).filter(l=>l!==null);
+    expect(leases).toHaveLength(1);
+    expect(await expireWatches(pool,now)).toEqual([]);
+    const report=await assess();
+    expect(report).toMatchObject({version:4,cutoff:deadline,followUp:{window:{close:hour+DAY,retrievedAt:deadline-1}}});
+    const result=await recordDecision(pool,report,now,leases[0]);
+    expect(result).toMatchObject({status:'applied',receipt:{decision:'publish',reason:'persistent',
+      eligible:true,detectedAt:first,expiresAt:deadline,evidenceVersion:4}});
+    expect(await claim()).toBeNull();
+    expect((await events()).filter(e=>e.eligible)).toHaveLength(1);
+  });
+
+  it.each([hour,first])('allows collection and processing time in the last complete slot for %i',async detected=>{
+    await pendingFinal(detected);
+    const close=detected===hour?hour+23*HOUR:hour+DAY;
+    expect(await dueWatches(pool,close-1)).toEqual([]);
+    now=close+5000;
+    await capture(109);
+    expect(await dueWatches(pool,now)).toHaveLength(1);
+    const {lease,report}=await next();
+    now+=5000;
+    expect(await recordDecision(pool,report,now,lease)).toMatchObject({status:'applied',
+      receipt:{decision:'publish',eligible:true,cutoff:close+5000,at:now,expiresAt:detected+DAY}});
+  });
+
+  it('dismisses an unresolved final review once and never uses measurements first available after expiry',async()=>{
+    await pendingFinal(first);
+    now=deadline+1;
+    await capture(111);
+    now=deadline;
+    const {lease,report}=await next();
+    expect(report).toMatchObject({followUp:null});
+    expect(await recordDecision(pool,report,now,lease)).toMatchObject({status:'applied',
+      receipt:{decision:'dismiss',reason:'deadline',eligible:false,expiresAt:deadline}});
+    now+=1;
+    expect(await trigger()).toBe('expired');
+    expect(await expireWatches(pool,now)).toEqual([]);
+    expect((await events()).filter(e=>e.eligible)).toHaveLength(0);
+  });
+
+  it('does not publish a valid final result when processing finishes after the deadline',async()=>{
+    await pendingFinal(first);
+    now=deadline-1000;
+    await capture(109);
+    const {lease,report}=await next();
+    expect(report).toMatchObject({followUp:{window:{price:109}}});
+    now=deadline+1;
+    expect(await recordDecision(pool,report,now,lease)).toMatchObject({
+      receipt:{decision:'dismiss',reason:'deadline',eligible:false,expiresAt:deadline}});
+    expect((await events()).some(e=>e.eligible)).toBe(false);
+  });
+
+  it('expires a final slot suppressed by capacity instead of scheduling another vote',async()=>{
+    await pendingFinal(first);
+    now=deadline;
+    expect((await prioritizeDue(0)).outcomes[0].reason).toBe('capacity');
+    expect(await dueWatches(pool,now)).toEqual([]);
+    expect((await events()).filter(e=>e.kind==='expired')).toHaveLength(1);
+    expect((await events()).some(e=>e.eligible)).toBe(false);
   });
 
   it('shares frozen priority capacity and logs a single suppressed check on a retry',async()=>{

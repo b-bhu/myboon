@@ -4,7 +4,7 @@ import { time } from '../../../entity-manager/src/market-evidence/anchors.js';
 import { detect } from '../detection/index.js';
 import type { Report } from '../investigation/index.js';
 import { DAY, type Window } from '../windows.js';
-import { POLICY, type Decision, type Participation } from './policy.js';
+import { finalClose, POLICY, type Decision, type Participation } from './policy.js';
 
 export type Lease={observationId:string;hour:number;version:number;token:string;until:number};
 export type Receipt={
@@ -48,9 +48,15 @@ export async function locked<T>(pool:pg.Pool,id:string,action:(db:DB,current:Cur
 export function clearLease(s:State):State {
   return {...s,lease:null,lease_hour_ms:null,lease_until_ms:null};
 }
+// At the exact cutoff only the holder of the final slot can finish. Do
+// not reclaim that same token while it can still commit.
+export function leased(s:State,now:number) {
+  return s.lease!==null && s.lease_until_ms!==null && (s.lease_until_ms>now ||
+    (s.lease_until_ms===now && now===s.expires_ms && (s.lease_hour_ms ?? 0)>=finalClose(s.expires_ms)));
+}
 export function owns(s:State,l:Lease,now:number) {
   return l.observationId===s.observation_id && l.token===s.lease && l.hour===s.lease_hour_ms &&
-    l.version===s.version && l.until===s.lease_until_ms && l.until>now;
+    l.version===s.version && l.until===s.lease_until_ms && leased(s,now);
 }
 export async function save(db:DB,next:State,previous?:State) {
   if (!previous) {

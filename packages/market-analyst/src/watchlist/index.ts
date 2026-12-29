@@ -6,8 +6,8 @@ import { POLICY as PRIORITY, type Candidate, type Watch } from '../priority/cand
 import { prioritize, type Cycle } from '../priority/queue.js';
 import { HOUR, MINUTE } from '../windows.js';
 import { continuation } from './policy.js';
-import { due, expire, expireWatches, reviewAt, skip } from './state.js';
-import { append, eventId, instant, locked, owns, recorded, save, type Current, type Lease } from './store.js';
+import { due, expire, expired, expireWatches, reviewAt, skip } from './state.js';
+import { append, eventId, instant, leased, locked, owns, recorded, save, type Current, type Lease } from './store.js';
 
 export { POLICY, evaluate } from './policy.js';
 export { expireWatches, recordDecision, type Outcome, type EvidenceKey } from './state.js';
@@ -25,7 +25,7 @@ export async function signalWindow(pool:pg.Pool,input:{observationId:string;clos
   return locked(pool,observationId,async(db,row)=>{
     if (!row || row.report.kind!=='entity') return 'unavailable';
     const {state:s,report:r}=row;
-    if (now>=s.expires_ms) {
+    if (expired(s,now)) {
       if (s.disposition==='monitor') await expire(db,row,now);
       return 'expired';
     }
@@ -36,10 +36,11 @@ export async function signalWindow(pool:pg.Pool,input:{observationId:string;clos
     if (!verified || verified.window.retrievedAt<=r.cutoff) return 'unavailable';
     const change=continuation(r,verified.window,now);
     if (change==='unverified' || (s.disposition==='dismiss' && change!=='sustained')) return 'immaterial';
-    const next={...s,trigger_ms:now,trigger_close_ms:close};
+    // At the boundary a final review is already due. Never extend the trigger.
+    const next=now===s.expires_ms?s:{...s,trigger_ms:now,trigger_close_ms:close};
     await append(db,next,r,{id,kind:'signal',reason:change,at:now,reviewHour:bucket(now),
       windowId:verified.window.id,previousId:s.decision_id});
-    await save(db,next,s);
+    if (next!==s) await save(db,next,s);
     return 'queued';
   });
 }
@@ -50,11 +51,11 @@ export async function dueWatches(pool:pg.Pool,now:number):Promise<Watch[]> {
   const {rows}=await pool.query<Current>(`select to_jsonb(w) as state,r.report
     from atlas.market_watches w join atlas.market_investigations r
       on r.observation_id=w.observation_id and r.version=w.version
-    where (w.due_ms<=$1 or w.trigger_ms<=$1) and w.expires_ms>$1
-      and (w.lease is null or w.lease_until_ms<=$1) and w.last_hour_ms<$2 order by w.observation_id`,[now,hour]);
+    where (w.due_ms<=$1 or w.trigger_ms<=$1) and w.expires_ms>=$1
+      and w.last_hour_ms<$2 order by w.observation_id`,[now,hour]);
   // #1709 buckets by UTC close. Actual sub-hour eligibility is checked above
   // and again against the stored vote timestamp when the lease is issued.
-  return rows.map(({state:s,report})=>({
+  return rows.filter(({state})=>due(state,hour,now)).map(({state:s,report})=>({
     id:s.observation_id,dueAt:hour,observation:report.observation,
     prior:{persistence:s.version,novel:s.trigger_ms!==null,unresolved:s.disposition==='monitor'},
   }));
@@ -69,18 +70,30 @@ async function closeMissed(pool:pg.Pool,hour:number,now:number) {
     join atlas.market_watches w on c#>>'{representative,id}'=w.observation_id
     where y.version=$1 and y.hour_ms>=$2 and y.hour_ms<$3 and o.outcome='investigate'
       and c->>'key'=o.candidate_key and c->'watchIds' ? w.observation_id
-      and w.last_hour_ms<y.hour_ms and w.expires_ms>$4
+      and w.last_hour_ms<y.hour_ms and w.expires_ms>=$4
     group by w.observation_id,y.hour_ms order by y.hour_ms,w.observation_id`,
     [PRIORITY,hour-24*HOUR,hour,now]);
   for (const row of rows) {
     await locked(pool,row.observation_id,async(db,current)=>{
       if (!current || current.state.last_hour_ms>=Number(row.hour_ms) ||
-          (current.state.lease_until_ms ?? 0)>now) return;
+          leased(current.state,now)) return;
       await skip(db,current,Number(row.hour_ms),now,'abandoned');
     });
   }
 }
 
+/**
+ * #1713 must collect completed windows, submit verified signals, then run
+ * priority once per UTC bucket. #1709 freezes its first candidate set. Wait
+ * for any four-hour review's exact firstCutoff + 4h within that bucket,
+ * without waiting past an earlier watch's expiry. A frozen batch cannot
+ * accept a late trigger. Keep it pending only until the next eligible close.
+ *
+ * The final opportunity starts at the last completed UTC close strictly
+ * before expiry. For an aligned first cutoff this is
+ * hour 23, otherwise hour 24. Its assessment can finish at the exact original
+ * deadline. Later measurements and late commits can never publish.
+ */
 export async function priorityWithWatches(pool:pg.Pool,cycle:Omit<Cycle,'due'>,
     options:Parameters<typeof prioritize>[2]) {
   const now=options.clock();
@@ -109,7 +122,9 @@ export async function claimWatch(pool:pg.Pool,input:{observationId:string;hour:n
   const {observationId,hour}=input;
   if (bucket(now)!==hour) return null;
   return locked(pool,observationId,async(db,row)=>{
-    if (!row || !due(row.state,hour,now)) return null;
+    if (!row) return null;
+    if (row.state.disposition==='monitor' && expired(row.state,now)) await expire(db,row,now);
+    if (!due(row.state,hour,now)) return null;
     const {state:s,report:r}=row;
     const {rows}=await db.query<{candidate:Candidate;cutoff:string}>(`
       select c as candidate,(select min(v.started_at) from atlas.market_priority_votes v
@@ -134,7 +149,9 @@ export async function claimWatch(pool:pg.Pool,input:{observationId:string;hour:n
 export async function deferWatch(pool:pg.Pool,lease:Lease,now:number,reason:'timeout'|'unavailable') {
   instant(now);
   return locked(pool,lease.observationId,async(db,row)=>{
-    if (!row || !owns(row.state,lease,now)) return null;
+    if (!row) return null;
+    if (row.state.disposition==='monitor' && expired(row.state,now)) return expire(db,row,now);
+    if (!owns(row.state,lease,now)) return null;
     return skip(db,row,lease.hour,now,reason);
   });
 }
