@@ -10,7 +10,7 @@ import { recheckMarketBuy, type BuyContext } from './marketBuy';
 import { CheckAction, OperationConfirm, useOperations } from './OperationConfirm';
 import { orderIntent, type OperationOwner, type OperationAttempt, type DispatchContext } from './operationGuard';
 import { approveTrading, matchesOwner, recoverApproval, recoverOrder } from './operationRecovery';
-import { missingPermissions, missingSalePermissions, type PermissionScope } from './tradePermissions';
+import { missingBuyPermissions, missingSalePermissions, type PermissionScope } from './tradePermissions';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
 import { units } from './orderUnits';
 import { fetchOrderbook, postReviewedOrder } from './polymarket.api';
@@ -25,10 +25,10 @@ type Buy = Account & {
 };
 
 function status({ client, owner }: Account) {
-  return async (row: OperationAttempt) => {
-    const valid = () => matchesOwner(client, owner);
+  return async (row: OperationAttempt, current: () => boolean) => {
+    const valid = () => current() && matchesOwner(client, owner);
     if (row.kind !== 'setup') return recoverOrder(client, owner, row, valid);
-    return recoverApproval(client, owner, row);
+    return recoverApproval(client, owner, row, current);
   };
 }
 
@@ -85,19 +85,19 @@ type Setup = Account & { scope: PermissionScope; target: PolymarketInspectionTar
   verifySale?: () => Promise<boolean> };
 export function SetupConfirmation({ client, owner, refresh, scope, target, verifySale }: Setup) {
   const { signer, wallet } = owner;
-  const check = verifySale ? missingSalePermissions : missingPermissions;
+  const check = verifySale ? missingSalePermissions : missingBuyPermissions;
   const [read, set] = useState<{
     client: SecureClient; signer: string; wallet: string; scope: PermissionScope;
-    check: typeof check; grants?: Awaited<ReturnType<typeof missingPermissions>>;
+    check: typeof check; grants?: Awaited<ReturnType<typeof check>>;
   }>();
   const [revision, retry] = useState(0);
   useEffect(() => {
     let active = true;
-    const account = { signer, wallet };
+    const account = { signer, wallet, scope };
     if (matchesOwner(client, account)) {
       void check(wallet, scope).then(grants => {
-        if (active && matchesOwner(client, account)) set({ ...account, client, scope, check, grants });
-      }).catch(() => { if (active) set({ ...account, client, scope, check }); });
+        if (active && matchesOwner(client, account)) set({ ...account, client, check, grants });
+      }).catch(() => { if (active) set({ ...account, client, check }); });
     }
     return () => { active = false; };
   }, [client, signer, wallet, scope, revision, check]);
@@ -118,15 +118,15 @@ export function SetupConfirmation({ client, owner, refresh, scope, target, verif
     <Text style={styles.text}>Token {grant.token}</Text>
     <Text style={styles.text}>{grant.standard === 'erc20' ? 'Spender ' : 'Operator '}{grant.spender}</Text>
     <Text style={styles.text}>Approves this permission only. No order will be placed.</Text>
-    <OperationConfirm intent={{ owner, kind: 'setup', subject: grant.subject }}
+    <OperationConfirm intent={{ owner, kind: 'setup', subject: grant.subject, target }}
       reviewKey={JSON.stringify([target, grant.subject])} label="Hold to approve"
       secondaryText={grant.label} eligible={matchesOwner(client, owner)}
       dispatch={attempt => approveTrading(client, owner, grant.subject, attempt, async () => {
         if (verifySale) return grant.standard === 'erc1155' && await verifySale();
         const fresh = await readDraft(target, client, wallet);
-        return fresh?.permissionScope === scope && sameTarget(fresh.target, target) && fresh.access.fresh &&
+        return grant.standard === 'erc20' && fresh?.permissionScope === scope && sameTarget(fresh.target, target) && fresh.access.fresh &&
           fresh.access.venue === 'open' && fresh.access.approved === false;
-      })} verify={status({ client, owner })} onResolved={refresh} />
+      }, target)} verify={status({ client, owner })} onResolved={refresh} />
   </View>;
 }
 
