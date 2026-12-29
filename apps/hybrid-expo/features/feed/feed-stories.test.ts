@@ -113,6 +113,8 @@ test('storyHref encodes the slug into the story route', () => {
 test('storyHref appends the encoded market param only when a symbol is given', () => {
   assert.equal(storyHref('bitcoin', 'BTC'), '/story/bitcoin?market=BTC');
   assert.equal(storyHref('bitcoin', 'xyz:CL'), '/story/bitcoin?market=xyz%3ACL');
+  assert.equal(storyHref('bitcoin', 'xyz:CL', 'report+1'), '/story/bitcoin?market=xyz%3ACL&itemId=report%2B1');
+  assert.equal(storyHref('bitcoin', null, 'exact'), '/story/bitcoin?itemId=exact');
   assert.equal(storyHref('us-iran', null), '/story/us-iran');
   assert.equal(storyHref('us-iran', ''), '/story/us-iran');
 });
