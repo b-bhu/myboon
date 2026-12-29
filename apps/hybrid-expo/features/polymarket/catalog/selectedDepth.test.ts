@@ -196,3 +196,42 @@ test('real ticket uses the selected book, rejects stale levels and keeps cancel 
   cancel.onPress();
   assert.equal(cancelled, 1);
 });
+
+test('quiet and untimed reads keep the venue watermark and protect newer tick changes', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: 100_000 });
+  let input!: ReadableStreamDefaultController<unknown>;
+  const stream = new ReadableStream({ start(controller) { input = controller; } });
+  t.mock.method(client, 'subscribe', async () => ({ [Symbol.asyncIterator]: () => stream.values(), close: async () => {} }));
+  let rest: unknown[] = [];
+  t.mock.method(client, 'fetchOrderBooks', async () => rest);
+  let state!: MarketState;
+  const stop = watchMarket([target.assetId], next => { state = next; }, { conditionId: target.conditionId });
+  t.after(stop);
+  const flush = async (...events: object[]) => {
+    events.forEach(event => input.enqueue(event));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    t.mock.timers.tick(125);
+  };
+  const snapshot = (timestamp: number, tickSize = '0.01') => ({ type: 'book', payload: { ...wire, timestamp, tickSize } });
+  const tick = (timestamp: number, newTickSize: string) =>
+    ({ type: 'tick_size_change', payload: { ...target, timestamp, newTickSize } });
+  const current = () => state.books[target.assetId];
+  await flush(snapshot(1100));
+  rest = [{ ...wire, minOrderSize: '8' }];
+  t.mock.timers.tick(15_000);
+  await flush();
+  assert.equal(state.priceTimes?.['101'], undefined);
+  await flush(snapshot(1000));
+  assert.equal(current().minOrderSize, 8);
+  await flush(tick(1400, '0.01'), tick(1200, '0.001'), snapshot(1300, '0.001'));
+  assert.equal(current().tickSize, 0.01);
+  assert.ok(estimateDepth({ ...target, book: current() }, 'BUY', 10, 0.505)?.message);
+  rest = [{ ...wire, timestamp: 1600, tickSize: '0.005' }];
+  t.mock.timers.tick(10_000);
+  await flush({ type: 'price_change', payload: { conditionId: target.conditionId,
+    priceChanges: [{ assetId: '101', price: '0.5', size: '8', side: 'SELL' }] } });
+  t.mock.timers.tick(10_000);
+  await flush();
+  await flush(snapshot(1500));
+  assert.equal(current().tickSize, 0.005);
+});

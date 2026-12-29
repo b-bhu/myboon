@@ -48,6 +48,7 @@ export async function fetchLivePrices(tokenIds: string[]): Promise<Record<string
 }
 
 type Book = {
+  timestamp?: number | null;
   assetId?: string;
   conditionId?: string;
   tickSize?: string | number | null;
@@ -66,6 +67,7 @@ export function mapOrderbook(book: Book): Orderbook {
   const minimum = Number(book.minOrderSize);
   const tick = Number(book.tickSize);
   const snapshot: Orderbook = {
+    ...(book.timestamp != null && Number.isFinite(book.timestamp) && { snapshotTime: book.timestamp }),
     ...(book.assetId && { assetId: book.assetId }),
     ...(book.conditionId && { conditionId: book.conditionId }),
     ...(tick > 0 && tick < 1 && { tickSize: tick }),

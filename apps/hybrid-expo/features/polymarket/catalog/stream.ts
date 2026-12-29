@@ -72,6 +72,11 @@ export function watchMarket(
   const sequences = new Map<string, Sequence>();
   const conditions = new Map<string, string>();
   const priceTimes: Record<string, number> = {};
+  // Retain venue watermarks for the life of the subscription. Untimed
+  // fallbacks may replace the displayed quote but cannot reset ordering.
+  const bookTime = new Map<string, number>();
+  const tickTime = new Map<string, number>();
+  const tickReceived = new Map<string, number>();
   const metadata = new Map<string, number>();
   const confirmed = new Map<string, number>();
   const updated = new Map<string, number>();
@@ -120,14 +125,23 @@ export function watchMarket(
       for (const id of ids) {
         if (!active.has(id)) continue;
         const book = depth[id];
+        const at = book?.snapshotTime;
+        if (at != null && at < (bookTime.get(id) ?? 0)) continue;
+        const current = state.books[id];
+        const preserveTick = (at != null && at < (tickTime.get(id) ?? 0)) ||
+          (at == null && (tickReceived.get(id) ?? -1) >= now);
+        if (book && preserveTick) book.tickSize = current?.tickSize;
+        if (at != null && book && !book.invalid) {
+          bookTime.set(id, at);
+          if (book.tickSize && !preserveTick) tickTime.set(id, at);
+        }
         // The subscription can deliver a newer book while REST is in flight.
         // WS snapshots sometimes omit the minimum, which REST can still fill.
         if ((updated.get(id) ?? -1) >= now || (book && now - (confirmed.get(id) ?? 0) < QUIET_MS)) {
-          const current = state.books[id];
           if (current && book && current.conditionId === book.conditionId && !book.invalid && now >= (metadata.get(id) ?? 0)) {
             state.books[id] = {
               ...current, minOrderSize: book.minOrderSize,
-              ...(!current.tickSize && book.tickSize && { tickSize: book.tickSize }),
+              ...(book.tickSize && { tickSize: book.tickSize }),
             };
             metadata.set(id, now);
           }
@@ -139,7 +153,8 @@ export function watchMarket(
           state.books[id] = book;
           metadata.set(id, now);
         }
-        delete priceTimes[id];
+        if (at != null) priceTimes[id] = at;
+        else delete priceTimes[id];
         state.prices[id] = price;
         confirmed.set(id, Date.now());
       }
@@ -195,13 +210,16 @@ export function watchMarket(
       }
       const previous = sequences.get(id);
       const timestamp = event.payload.timestamp;
-      if (timestamp != null && priceTimes[id] > timestamp) return;
+      if (timestamp != null && (bookTime.get(id) ?? 0) > timestamp) return;
       if (sequence && previous?.epoch === sequence.epoch && sequence.value < previous.value) return;
       if (sequence) sequences.set(id, sequence);
       else sequences.delete(id);
       const same = conditions.get(id) === conditionId;
       conditions.set(id, conditionId);
-      if (timestamp != null) priceTimes[id] = timestamp;
+      if (timestamp != null) {
+        priceTimes[id] = timestamp;
+        bookTime.set(id, timestamp);
+      }
       else delete priceTimes[id];
       const book = mapOrderbook(event.payload);
       if (books) {
@@ -209,7 +227,12 @@ export function watchMarket(
         const compatible = prior?.conditionId === conditionId && (same || !previous);
         if (book.minOrderSize != null) metadata.set(id, now);
         else if (compatible && now - (metadata.get(id) ?? 0) < STALE_MS) book.minOrderSize = prior.minOrderSize;
-        if (compatible && !book.tickSize && prior.tickSize) book.tickSize = prior.tickSize;
+        if (timestamp != null && timestamp < (tickTime.get(id) ?? 0)) {
+          book.tickSize = compatible ? prior.tickSize : undefined;
+        } else if (book.tickSize) {
+          if (timestamp != null) tickTime.set(id, timestamp);
+          tickReceived.set(id, now);
+        } else if (compatible && prior.tickSize) book.tickSize = prior.tickSize;
         if (event.payload.timestamp != null) lastTrade.set(id, event.payload.timestamp);
         state.books[id] = book;
       }
@@ -236,6 +259,10 @@ export function watchMarket(
       const tickSize = Number(newTickSize);
       const current = state.books[id];
       if (!current || current.conditionId !== conditionId || !(tickSize > 0 && tickSize < 1)) return;
+      const at = event.payload.timestamp;
+      if (at != null && at < (tickTime.get(id) ?? 0)) return;
+      if (at != null) tickTime.set(id, at);
+      tickReceived.set(id, now);
       state.books[id] = { ...current, tickSize };
       schedule();
       return;
@@ -245,7 +272,7 @@ export function watchMarket(
       const { assetId: id, sequence } = change;
       if (!active.has(id) || conditions.get(id) !== event.payload.conditionId) continue;
       const time = event.payload.timestamp;
-      if (time != null && time < priceTimes[id]) continue;
+      if (time != null && time < (bookTime.get(id) ?? 0)) continue;
       if (!(Number(change.price) > 0 && Number(change.price) < 1 && Number(change.size) >= 0 &&
         Number.isFinite(Number(change.size)))) {
         retryConnection();
@@ -262,7 +289,10 @@ export function watchMarket(
       }
       if (sequence) sequences.set(id, sequence);
       else sequences.delete(id);
-      if (time != null) priceTimes[id] = time;
+      if (time != null) {
+        priceTimes[id] = time;
+        bookTime.set(id, time);
+      }
       else delete priceTimes[id];
       if (books) {
         const current = state.books[id];
