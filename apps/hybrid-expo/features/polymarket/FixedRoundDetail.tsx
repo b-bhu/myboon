@@ -25,6 +25,7 @@ import type { PolymarketInspectionTarget } from './polymarket.navigation';
 import { ownedPositionHref } from './position/positionLink';
 import { useRoundClock, useRoundRead } from './useFixedRound';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
+import { MarketOrders } from './OrderManager';
 
 type Target = RoundLink | PolymarketInspectionTarget;
 const price = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
@@ -89,8 +90,6 @@ function RoundAccount({ owner, client, initial, scope }: {
       press={() => router.push(ownedPositionHref({ conditionId: link.conditionId, asset: p.asset, proxyWallet: owner }))} />)}
     {orders.failed && <Link label="Retry orders" press={orders.retry} />}
     {orders.value?.map(o => <Text key={o.id} style={s.meta}>{name(o.asset)}   {o.side}   {orders.checked ? o.status : 'Checking status'}</Text>)}
-    {!!orders.value?.length && <Link label="Review orders in Profile"
-      press={() => router.push({ pathname: '/', params: { openApp: 'polymarket' } })} />}
   </View>;
 }
 
@@ -262,6 +261,7 @@ function Round({ initial, selected }: { initial: FixedRound; selected: string })
       </Pressable>
       {rules && <MarketRules evidence={evidence} stale={reference.failed} />}
       <Holdings initial={initial} scope={scope} />
+      <MarketOrders conditions={[initial.row.link.conditionId]} label="Review round orders" />
     </ScrollView>
     {phase === 'during' && <Pressable accessibilityRole="button" ref={trigger}
       accessibilityLabel={'Buy ' + side + (quote.resting ? ' Limit' : quote.price == null ? ' unavailable' : ' ' + percent(quote.price) + '¢')}

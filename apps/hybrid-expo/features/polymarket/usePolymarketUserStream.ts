@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SecureClient } from '@polymarket/client';
 import type { OpenOrder } from './polymarket.api';
+import { noteOrderChange } from './orderLifecycle';
 
 type UserStreamEvent = {
   topic?: string;
@@ -104,10 +105,10 @@ function eventNumber(value: unknown): number {
 function terminalOrder(payload: Record<string, unknown>, current?: OpenOrder) {
   const status = typeof payload.status === 'string' ? payload.status.toUpperCase() : '';
   if (payload.orderEventType === 'CANCELLATION' || /^(?:CANCEL(?:L)?ED(?:_|$)|INVALID$|EXPIRED$)/.test(status)) return true;
-  // A GTD can match partially and rest. Require a complete cumulative size.
+  // Resting orders can match partially. Require a complete cumulative size.
   const size = Number(current?.original_size ?? payload.originalSize);
   if (size > 0 && size === Number(payload.sizeMatched)) return true;
-  return status === 'MATCHED' && (current?.order_type ?? payload.orderType) !== 'GTD' && !!current;
+  return status === 'MATCHED' && !!current && ['FOK', 'FAK'].includes(current.order_type);
 }
 
 /** Remember terminal evidence before dropping rows from the two detail lists. */
@@ -116,11 +117,17 @@ export function terminalOrderIds(rawEvent: unknown, known: OpenOrder[]) {
   const { type, payload } = rawEvent as UserStreamEvent;
   if (type === 'order' && payload && typeof payload.id === 'string') {
     const current = known.find(row => row.id === payload.id);
+    if (current && !sameStreamOrder(payload, current)) return [];
     return terminalOrder(payload, current) ? [payload.id] : [];
   }
   if (type !== 'trade' || !known.length) return [];
   const remaining = new Set(applyPolymarketUserEvent(known, rawEvent).map(row => row.id));
   return known.filter(row => !remaining.has(row.id)).map(row => row.id);
+}
+
+function sameStreamOrder(payload: Record<string, unknown>, current: OpenOrder) {
+  return (!payload.assetId || payload.assetId === current.asset_id) &&
+    (!payload.side || payload.side === current.side);
 }
 
 /** Apply user-stream order/trade events immediately; REST remains the resync authority. */
@@ -135,10 +142,11 @@ export function applyPolymarketUserEvent(openOrders: OpenOrder[], rawEvent: unkn
     if (!id) return openOrders;
     const status = typeof payload.status === 'string' ? payload.status : 'live';
     const current = openOrders.find((order) => order.id === id);
+    if (current && !sameStreamOrder(payload, current)) return openOrders;
     if (terminalOrder(payload, current)) {
       return openOrders.filter((order) => order.id !== id);
     }
-    if (!current && status === 'MATCHED' && payload.orderType !== 'GTD') return openOrders;
+    if (!current && status === 'MATCHED' && payload.orderType !== 'GTD' && payload.orderType !== 'GTC') return openOrders;
     // Delayed updates must not recreate a completed order. Placement events
     // and the authoritative REST refresh introduce new open rows.
     if (!current && payload.orderEventType === 'UPDATE') return openOrders;
@@ -288,6 +296,7 @@ async function runUserStream(client: SecureClient, session: UserStreamSession): 
       for await (const event of session.handle) {
         if (session.stopped) break;
         session.recovery = recordUserStreamStable(session.recovery);
+        if (process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW === '1') noteOrderChange(client, event);
         session.listeners.forEach((listener) => listener.onEvent(event));
       }
       if (!session.stopped) throw new Error('Polymarket user stream ended.');

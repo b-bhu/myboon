@@ -42,6 +42,7 @@ export function submitBuy({ client, owner, quote, context, amount, limitInput }:
       readDraft(review.target, client, owner.wallet), fetchOrderbook(review.target.assetId),
     ]);
     if (!attempt.current() || !matchesOwner(client, owner) || !read || !read.access.fresh ||
+        (read.access.current && !read.access.current()) ||
         read.access.venue !== 'open' || !read.access.approved) return false;
     const { rules, target, cutoff } = read;
     const fresh: BuyContext = {

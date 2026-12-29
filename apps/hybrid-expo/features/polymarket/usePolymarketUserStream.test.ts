@@ -113,9 +113,13 @@ test('terminal order updates remove a partial and a delayed update cannot put it
     type: 'order', payload: { ...payload, orderEventType: 'PLACEMENT', status: 'LIVE' },
   });
   assert.equal(live.length, 1);
+  assert.equal(applyPolymarketUserEvent(live, {
+    type: 'order', payload: { ...payload, orderEventType: 'UPDATE', status: 'MATCHED' },
+  })[0].size_matched, '3', 'a partial GTC can still rest');
   for (const status of ['CANCELED', 'CANCELED_MARKET_RESOLVED', 'INVALID', 'MATCHED']) {
     const closed = applyPolymarketUserEvent(live, {
-      type: 'order', payload: { ...payload, orderEventType: 'UPDATE', status },
+      type: 'order', payload: { ...payload, orderEventType: 'UPDATE', status,
+        sizeMatched: status === 'MATCHED' ? '10' : '3' },
     });
     assert.deepEqual(closed, []);
     assert.deepEqual(applyPolymarketUserEvent(closed, {

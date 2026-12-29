@@ -40,6 +40,8 @@ import { AccountBreakdown, PolymarketAccountTop, PolymarketAppTop } from './Poly
 import { projectAccountOverview } from '@/features/polymarket/accountOverview';
 import { isPolymarketPreviewEnabled } from '@/features/polymarket/navigationSession';
 import { operationsEnabled, ProfileOperations } from '@/features/polymarket/TradingConfirmation';
+import { OrderManager, useOrderLabels } from '@/features/polymarket/OrderManager';
+import { disposition, type OrderSnapshot } from '@/features/polymarket/orderLifecycle';
 import {
   buildPolymarketActivityItems,
 } from '@/features/polymarket/polymarketActivityState';
@@ -302,7 +304,17 @@ export function PolymarketAppView({
     ? positions.filter(position => account.freeShares.get(position.asset) === position.size)
     : positions, [preview, account, positions]);
 
+  const [review, selectOrder] = useState<{ client: typeof poly.client; key: string; id: string }>();
+  const orderReady = preview && !suspended && !!portfolio && !!poly.client && !!walletAddress &&
+    !!deposit && accountState === 'ready';
+  const reviewOrder = useCallback((id: string) => {
+    if (orderReady) selectOrder({ key: walletScopedKey, client: poly.client, id });
+  }, [orderReady, walletScopedKey, poly.client]);
+  useLayoutEffect(() => {
+    if (!orderReady || review?.key !== walletScopedKey || review?.client !== poly.client) selectOrder(undefined);
+  }, [review, orderReady, walletScopedKey, poly.client]);
   const cashOut = usePolymarketCashOut({
+    reviewCancel: preview ? reviewOrder : undefined,
     poly,
     loadPortfolio,
     actionsDisabled: !legacyActions || locked,
@@ -349,14 +361,23 @@ export function PolymarketAppView({
     lockedShares: preview ? account.lockedShares : undefined,
   });
 
+  const closedOrders = (openOrders as OrderSnapshot).closedOrders ?? [];
+  const labels = useOrderLabels(preview && activeTab === 'orders' ? sortedOrders :
+    preview && activeTab === 'history' ? closedOrders : []);
+  const historyOrders = closedOrders.map(order => ({
+    key: 'order-' + order.id, title: labels?.get(order.id)?.title ?? order.market,
+    titleAccent: labels?.get(order.id)?.label ?? order.outcome,
+    subtitle: order.side + '  ' + order.size_matched + ' of ' + order.original_size + ' filled',
+    value: disposition(order), onPress: () => reviewOrder(order.id),
+  }));
   const { orderRows, reservedTotal } = buildPolymarketOrdersTab({
     sortedOrders,
     cancellingId: cashOut.cancellingId,
     cancelError: cashOut.cancelError,
-    actionsDisabled: !legacyActions || actionsDisabled || unsafe,
-    onCancel: async id => {
-      if (legacyActions) await cashOut.handleCancel(id);
-    },
+    actionsDisabled: preview ? !orderReady : !legacyActions || actionsDisabled || unsafe,
+    onReview: preview ? reviewOrder : undefined,
+    labels,
+    onCancel: cashOut.handleCancel,
     reservedCash: preview ? account.reservedCash : undefined,
   });
 
@@ -418,7 +439,9 @@ export function PolymarketAppView({
         empty: ready
           ? { title: 'No open orders', message: 'Limit orders waiting to match will appear here.' }
           : null,
-        above: null,
+        above: preview && !ordersFresh ? <Text style={polyStyles.freshNote} accessibilityRole="button" onPress={onRefresh}>
+          {pending ? 'Checking open orders…' : 'Orders may be incomplete. Retry'}
+        </Text> : null,
         below: (
           <>
             {reservedNote}
@@ -426,8 +449,8 @@ export function PolymarketAppView({
           </>
         ),
       },
-      history: preview && warning && !visibleActivity.length && !closedItems.length ? unavailableTab : {
-        ...build([{
+      history: preview && warning && !visibleActivity.length && !closedItems.length && !historyOrders.length ? unavailableTab : {
+        ...build([...(historyOrders.length ? [{ key: 'closedOrders', label: 'Recent orders', rows: historyOrders }] : []), {
           key: 'history',
           label: 'Recent market activity',
           rows: buildPolymarketHistoryRows({
@@ -445,7 +468,7 @@ export function PolymarketAppView({
     };
   }, [
     portfolioVisible, portfolioLoading, portfolio, preview, ordersFresh, accountWarning, redeemableRows, positionRows, orderRows,
-    closedItems, visibleActivity, openOrders, activityFreshness,
+    closedItems, visibleActivity, openOrders, activityFreshness, historyOrders,
     realtimeStatus, showingLabel, reservedNote, handleOpenMarket, warning, pending, onRefresh,
   ]);
 
@@ -521,6 +544,10 @@ export function PolymarketAppView({
       </ScrollView>
       )}
 
+      {orderReady && review && review.client === poly.client && review.key === walletScopedKey &&
+        poly.client && deposit && walletAddress && <OrderManager client={poly.client}
+          owner={{ signer: walletAddress, wallet: deposit }} orderId={review.id}
+          close={() => selectOrder(undefined)} changed={() => void loadPortfolio()} />}
       {preview && portfolioVisible && !suspended && (
         <AccountBreakdown
           account={account} trigger={breakdownTrigger} visible={breakdownOpen}

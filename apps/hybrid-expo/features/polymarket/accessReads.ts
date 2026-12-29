@@ -47,7 +47,7 @@ export async function resolveDraftSelection(request: RequestedSelection, sdk = c
 }
 
 export async function readVenueAccess(secure: SecureClient | null, wallet: string | null,
-  scope?: PermissionScope): Promise<AccessEvidence> {
+  scope?: PermissionScope): Promise<AccessEvidence & { current?(): boolean }> {
   const denied = (venue: AccessEvidence['venue']): AccessEvidence => ({
     venue, fresh: true, availableCash: null, approved: null,
   });
@@ -63,13 +63,14 @@ export async function readVenueAccess(secure: SecureClient | null, wallet: strin
   if (closeOnly !== false) return denied(closeOnly === true ? 'close-only' : 'unknown');
   if (!scope) return denied('open');
   if ((await missingBuyPermissions(wallet, scope)).length) return { ...denied('open'), approved: false };
-  const [portfolio, orders, cash] = await Promise.all([
-    fetchPortfolio(secure), fetchOpenOrders(secure), fetchClobBalance(secure),
-  ]);
+  const orders = await fetchOpenOrders(secure);
+  const [portfolio, cash] = await Promise.all([fetchPortfolio(secure), fetchClobBalance(secure)]);
+  if (orders.current && !orders.current()) throw Error('Orders changed');
   const projection = projectAccountOverview({
     wallet, portfolio, openOrders: orders, cashBalance: cash?.balance ?? null, fresh: true,
   });
-  return { venue: 'open', fresh: true, approved: true, availableCash: projection.spendableCash };
+  return { venue: 'open', fresh: true, approved: true, availableCash: projection.spendableCash,
+    ...(orders.current && { current: orders.current }) };
 }
 
 export async function readDraft(
@@ -100,5 +101,6 @@ export async function readDraft(
   } : null;
   const exposure = secure && wallet && access.venue === 'open' && access.approved
     ? await readBuyExposure(secure, wallet, event, selected.target).catch(() => null) : null;
+  if (access.current && !access.current()) throw Error('Orders changed');
   return { ...selected, permissionScope, access, fees, exposure };
 }

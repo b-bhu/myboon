@@ -1,5 +1,6 @@
 import { resolveCashOutNow } from '@myboon/shared/wallet-summary';
 import type { OpenOrder, PortfolioData } from './polymarket.api';
+import type { OrderSnapshot } from './orderLifecycle';
 
 type AccountInput = {
   wallet: string | null;
@@ -49,11 +50,17 @@ function commitments(orders: readonly OpenOrder[] | null) {
   return { buys, sales };
 }
 
+function verified(orders: readonly OpenOrder[] | null) {
+  const snapshot = orders as OrderSnapshot | null;
+  return !!snapshot && !snapshot.incomplete && (!snapshot.current || snapshot.current()) &&
+    !snapshot.some(row => row.unverified || row.cancelPending);
+}
+
 /** One verified SDK holding, even when the Wallet display list was truncated. */
 export function sharesAvailable(asset: string, held: string, orders: readonly OpenOrder[] | null) {
   const size = units(held);
   const holds = commitments(orders);
-  if (!asset || size === null || !holds) return null;
+  if (!asset || size === null || !holds || !verified(orders)) return null;
   const locked = holds.sales.get(asset) ?? 0n;
   return locked <= size ? { free: fromUnits(size - locked), locked: fromUnits(locked) } : null;
 }
@@ -94,7 +101,7 @@ export function projectAccountOverview(input: AccountInput) {
   const complete = summary?.totalsPartial === false && total !== null && readyToCollect !== null &&
     heldValue !== null && readyToCollect <= heldValue + 1e-6 && heldPnl !== null && holds !== null && availableCash !== null &&
     (!current || (amount(summary.openValue) !== null && balance !== null && holds.buys <= balance));
-  const spendableCash = complete && fresh ? availableCash : null;
+  const spendableCash = complete && fresh && verified(openOrders) ? availableCash : null;
   if (spendableCash !== null && account && holds) {
     const winners = new Set(account.redeemablePositions.map(row => row.asset));
     for (const row of account.openOutcomes ?? account.positions) {

@@ -260,7 +260,9 @@ test('market submit places FOK bet, adds pending order and updates balance', asy
 
   const applied = spies.pendingCalls[0](([] as unknown) as Array<unknown>);
   assert.equal(applied.length, 1);
-  const pending = applied[0] as { id: string; asset_id: string; price: string; outcome: string };
+  const pending = applied[0] as { id: string; asset_id: string; price: string; outcome: string; order_type: string; expiration?: number };
+  assert.equal(pending.order_type, 'FOK');
+  assert.equal(pending.expiration, undefined);
   assert.equal(pending.id, 'op-1');
   assert.equal(pending.asset_id, '0xTOKEN');
   assert.equal(pending.price, String(0.61));
@@ -369,7 +371,9 @@ test('limit submit places a GTD bet with expiration and pending order', async ()
     __spies: { pendingCalls: Array<(prev: Array<unknown>) => Array<unknown>> };
   }).__spies;
   const applied = spies.pendingCalls[0](([] as unknown) as Array<unknown>);
-  const pending = applied[0] as { id: string; price: string };
+  const pending = applied[0] as { id: string; price: string; order_type: string; expiration?: number };
+  assert.equal(pending.order_type, 'GTD');
+  assert.equal(pending.expiration, Math.floor(Date.parse(endDate) / 1000));
   assert.equal(pending.id, 'op-7');
   assert.equal(pending.price, String(0.62));
 });

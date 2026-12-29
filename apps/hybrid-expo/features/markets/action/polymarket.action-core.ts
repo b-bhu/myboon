@@ -234,6 +234,8 @@ export function createPolymarketActionAdapter(
           if (!resultLimit.success) throw new Error(resultLimit.error || 'Order failed');
           const pendingLimit = makePendingOpenOrder({
             id: resultLimit.orderID ?? resultLimit.operationId,
+            orderType: 'GTD',
+            expiration: Math.floor(expirationMs / 1_000),
             slug: deps.slug,
             tokenID: deps.tokenID,
             price: limitPrice,
@@ -279,6 +281,7 @@ export function createPolymarketActionAdapter(
 
         const pendingOrder = makePendingOpenOrder({
           id: result.orderID ?? result.operationId,
+          orderType: 'FOK',
           slug: deps.slug,
           tokenID: deps.tokenID,
           price: result.executionPrice ?? result.estimatedPrice ?? quote.limitPrice,
