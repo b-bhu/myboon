@@ -41,7 +41,10 @@ async function admission(db:pg.PoolClient,input:Request) {
   // A delayed worker cannot include evidence that arrived after the original
   // queue decision. An earlier requested cutoff must never move forward.
   const cutoff=Math.min(input.asOf,Number(started));
-  if (cutoff<(candidate.benchmark?.asOf ?? input.hour)) return {status:'not_admitted'} as const;
+  // Only the first vote is a safe lower bound for pre-#1710 candidates
+  // that did not store the availability of all contributing frames.
+  const availableAt=candidate.availableAt ?? Number(started);
+  if (!time(availableAt) || cutoff<availableAt) return {status:'not_admitted'} as const;
   const {close}=candidate.representative;
   if (close<=input.hour-HOUR) {
     // A due watch must not jump ahead of its pending first assessment.
@@ -86,10 +89,20 @@ export function createInvestigator(pool:pg.Pool,options:Options) {
     const local=profiles.getStore();
     return local?.entityId===id && local.cutoff===cutoff ? local.profile : null;
   }});
-  async function investigate(db:pg.PoolClient,head:Header,input:Request):Promise<Report> {
-    const {cutoff,observation,hour,candidateKey}=head;
-    const internal=(reason:Reason):Report=>({...head,kind:'internal',entityId:null,
-      reason,missing:[reason],nextChecks:['verify_identity_and_window']});
+  async function prepare(db:pg.PoolClient,candidate:Candidate,input:Request) {
+    const {hour,observationId,entityId}=input;
+    const {key:candidateKey,representative:observation,evidence}=candidate;
+    if (isEntityId(observation.subject) && observation.subject!==entityId)
+      throw Error('Conflicting investigation entity');
+    const {cutoff,firstCutoff,version,historical,saved,benchmark}=await reserve(db,candidate,input);
+    if (saved) return {status:'complete',report:saved} as const;
+    if (input.historical && !historical) return {status:'pending_live'} as const;
+    const head:Header={benchmark,historical,hour,candidateKey,observationId,observationIds:evidence.map(e=>e.id),
+      observation,cutoff,firstCutoff,version,policy:VERSION,priorityPolicy:POLICY,catalyst:'unknown',
+      investigationId:fingerprint([VERSION,observationId])};
+    const internal=(reason:Reason):{status:'internal';report:Report}=>({status:'internal',report:{
+      ...head,kind:'internal',entityId:null,reason,missing:[reason],nextChecks:['verify_identity_and_window'],
+    }});
     const resolved=await resolve(db,observation,cutoff,options);
     if (resolved.reason) return internal(resolved.reason);
     const {rows:[{context}]}=await db.query<{context:Context}>(
@@ -100,9 +113,15 @@ export function createInvestigator(pool:pg.Pool,options:Options) {
       select report from atlas.market_investigations where observation_id=$1 and version<$2
         and report->>'kind'='entity' order by version desc limit 1`,[head.observationId,head.version])).rows[0]?.report;
     if (prior && prior.entityId!==context.entityId) return internal('ambiguous_entity');
+    return {status:'research' as const,head,move:resolved.move,context,prior};
+  }
+  type Prepared=Awaited<ReturnType<typeof prepare>>;
+  async function investigate(db:pg.PoolClient,prepared:Extract<Prepared,{status:'research'}>):Promise<Report> {
+    const {head,move,context,prior}=prepared;
+    const {cutoff}=head;
     const profile=approvedMachineProfile(context.approved,context.entityId,new Date(cutoff));
     const result=await profiles.run({entityId:context.entityId,cutoff,profile},()=>
-      collect(db,resolved.move,context,profile,cutoff,options,research,head.historical));
+      collect(db,move,context,profile,cutoff,options,research,head.historical));
     // An expired quote does not resolve an earlier contradiction. Keep its
     // cited measurements even if the provider is unavailable on reassessment.
     if (prior?.contradictions.length) {
@@ -133,20 +152,22 @@ export function createInvestigator(pool:pg.Pool,options:Options) {
       if (!held) return {status:'busy'};
       const admitted=await admission(db,input);
       if (admitted.status!=='ready') return admitted;
-      const {key,representative:observation,evidence}=admitted.candidate;
-      if (isEntityId(observation.subject) && observation.subject!==entityId)
-        throw Error('Conflicting investigation entity');
-      const {cutoff,firstCutoff,version,historical,saved,benchmark}=await reserve(db,admitted.candidate,
-        {...input,asOf:admitted.cutoff});
-      if (saved) return {status:'complete',report:saved};
-      if (input.historical && !historical) return {status:'pending_live'};
-      const head:Header={benchmark,historical,hour,candidateKey:key,observationId,observationIds:evidence.map(e=>e.id),
-        observation,cutoff,firstCutoff,version,policy:VERSION,priorityPolicy:POLICY,catalyst:'unknown',
-        investigationId:fingerprint([VERSION,observationId])};
-      const report=await investigate(db,head,input);
+      // The restricted context read needs a reservation to resolve asset/
+      // subjects. A conflicting UUID must not pin a cutoff or retrieval mode.
+      let prepared:Prepared;
+      await db.query('begin');
+      try {
+        prepared=await prepare(db,admitted.candidate,{...input,asOf:admitted.cutoff});
+        await db.query('commit');
+      } catch (error) {
+        await db.query('rollback');
+        throw error;
+      }
+      if (prepared.status==='complete' || prepared.status==='pending_live') return prepared;
+      const report=prepared.status==='internal' ? prepared.report : await investigate(db,prepared);
       if (lost) throw Error('Investigation session lost');
       const result=await db.query(`update atlas.market_investigations set report=$3
-        where hour_ms=$1 and candidate_key=$2 and report is null`,[hour,key,report]);
+        where hour_ms=$1 and candidate_key=$2 and report is null`,[hour,admitted.candidate.key,report]);
       if (result.rowCount!==1) throw Error('Investigation version already completed');
       return {status:'complete',report};
     } finally { db.release(true); }

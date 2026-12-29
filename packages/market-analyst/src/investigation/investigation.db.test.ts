@@ -5,7 +5,7 @@ import type { Instrument } from '../../../entity-manager/src/market-evidence/anc
 import { captureItemMarketEvidence } from '../../../entity-manager/src/market-evidence/capture.js';
 import { instrumentKey } from '../windows.js';
 import { breadth, type Reference } from '../breadth/index.js';
-import { detect, SHADOW } from '../detection/index.js';
+import { detect, detectionId, SHADOW } from '../detection/index.js';
 import { hour, yes } from '../priority/fixtures.js';
 import type { Evidence } from '../priority/candidates.js';
 import { prioritize } from '../priority/queue.js';
@@ -144,6 +144,87 @@ describe.skipIf(!url)('admitted investigations on PostgreSQL',()=>{
     expect(await run({...input,asOf:asOf+HOUR})).toEqual(first);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(await pool.query("update atlas.market_investigations set report='{}'")).toMatchObject({rowCount:0});
+  });
+
+  it('rolls back a conflicting fallback request before a valid live attempt freezes the slot',async()=>{
+    await approve([filing]);
+    const {input}=await admit(5,null);
+    const investigate=createInvestigator(pool,options);
+    const pending=async()=>(await pool.query(
+      'select version,historical from atlas.market_investigations where report is null')).rows;
+    await expect(investigate({...input,entityId:otherId,historical:true})).rejects.toThrow('Conflicting investigation entity');
+    expect(await pending()).toEqual([]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    let duringResearch:unknown;
+    fetchImpl.mockImplementation(async()=>{
+      duringResearch=await pending();
+      return response(asOf-1);
+    });
+    expect(await investigate(input)).toMatchObject({status:'complete',report:{version:1,historical:false,
+      entityId,research:[{capability:'filings',status:'available'}]}});
+    expect(duringResearch).toEqual([{version:'1',historical:false}]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  async function fourHourMove() {
+    const bars=(await pool.query('select evidence from atlas.market_observations where duration=4')).rows;
+    return detect(target,bars.map(r=>r.evidence),asOf).find(w=>w.close===hour)!;
+  }
+  it('requires both overlapping durations to be available even if the representative arrived first',async()=>{
+    const moves=[detect(target,windows,asOf).find(w=>w.close===hour)!,await fourHourMove()]
+      .sort((a,b)=>a.id<b.id?-1:1);
+    const batches=moves.map((observation,i)=>{
+      const knownAt=asOf+i*1000;
+      return breadth({...ref,id:target.cohort,members:[ref],version:'test'},
+        {close:hour,asOf:knownAt,duration:observation.duration,session:null,policy:SHADOW},[{observation,knownAt}]);
+    });
+    const {outcomes}=await prioritize(pool,{hour,batches,entityFor:()=>entityId},
+      {clock:()=>asOf+2000,jev:async()=>yes()});
+    const candidate=outcomes[0].candidate;
+    expect(candidate).toMatchObject({representative:{id:moves[0].id},availableAt:asOf+1000});
+    const input={hour,entityId,observationId:candidate.representative.id,asOf};
+    expect(await createInvestigator(pool,options)(input)).toEqual({status:'not_admitted'});
+    expect((await pool.query('select * from atlas.market_investigations')).rowCount).toBe(0);
+    await expect(pool.query(`insert into atlas.market_investigations
+      (hour_ms,candidate_key,observation_id,version,cutoff_ms,historical) values($1,$2,$3,1,$4,false)`,
+      [hour,candidate.key,input.observationId,asOf])).rejects.toMatchObject({code:'42501'});
+    expect(await run({...input,asOf:asOf+1000})).toMatchObject({kind:'entity',cutoff:asOf+1000,
+      observationIds:moves.map(m=>m.id)});
+  });
+
+  it.each([false,true])('bounds a wave by all contributing frames, sparse addition %s',async sparse=>{
+    const first=detect(target,windows,asOf).find(w=>w.close===hour)!;
+    const members=[ref,...Array.from({length:9},(_,i)=>{
+      const id='20000000-0000-4000-8000-'+String(i+10).padStart(12,'0');
+      const [t]=resolveTargets([{assetId:id,cohort:target.cohort}],
+        [{...perp,assetId:id,instrumentId:'TEST'+i}]).targets;
+      return {...ref,target:t,underlyingId:'member'+i};
+    })];
+    const cohort={...ref,id:target.cohort,members,version:'test'};
+    const samples=members.map(({target:t})=>{
+      const windowId=[t.key,first.duration,hour].join('|');
+      const observation={...first,id:detectionId(SHADOW,windowId),windowId,instrument:t.key,assetId:t.instrument.assetId};
+      return {observation,knownAt:asOf};
+    });
+    const frame={close:hour,asOf,duration:first.duration,session:null,policy:SHADOW} as const;
+    const wave=breadth(cohort,frame,samples);
+    const batches=[wave];
+    const latest=sparse?asOf+1000:asOf;
+    if (sparse) {
+      const move=await fourHourMove();
+      batches.push(breadth(cohort,{...frame,asOf:latest,duration:4},[{observation:move,knownAt:latest}]));
+    }
+    const {outcomes}=await prioritize(pool,{hour,batches,entityFor:()=>null},{clock:()=>latest+100,jev:async()=>yes()});
+    expect(outcomes).toHaveLength(1);
+    const candidate=outcomes[0].candidate;
+    expect(candidate.representative.kind).toBe('wave');
+    if (sparse) expect(candidate.representative.references).toContain(batches[1].observations[0].observation.id);
+    const input={hour,observationId:candidate.representative.id,entityId:null,asOf:latest-1};
+    expect(await createInvestigator(pool,options)(input)).toEqual({status:'not_admitted'});
+    expect((await pool.query('select * from atlas.market_investigations')).rowCount).toBe(0);
+    expect(await run({...input,asOf:latest})).toMatchObject({kind:'internal',reason:'unmapped_wave',cutoff:latest,
+      observation:{participation:{moving:10,expected:10,usable:10}}});
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   async function stories() {

@@ -25,11 +25,13 @@ create policy investigation_start on atlas.market_investigations for insert to m
   with check (cutoff_ms <= extract(epoch from clock_timestamp()) * 1000 and exists (
     select 1 from atlas.market_priority_outcomes o join atlas.market_priority_cycles y using(hour_ms)
     cross join lateral jsonb_array_elements(y.candidates) c
+    cross join lateral (select min(v.started_at) as first_vote from atlas.market_priority_votes v
+      where v.hour_ms=o.hour_ms and v.candidate_key=o.candidate_key) votes
     where o.hour_ms = market_investigations.hour_ms and o.candidate_key = market_investigations.candidate_key
       and o.outcome = 'investigate' and o.slot is not null and y.version='shadow-priority-v1'
       and c->>'key'=o.candidate_key and c#>>'{representative,id}'=market_investigations.observation_id
-      and market_investigations.cutoff_ms<=(select min(v.started_at) from atlas.market_priority_votes v
-        where v.hour_ms=o.hour_ms and v.candidate_key=o.candidate_key)));
+      and market_investigations.cutoff_ms between coalesce((c->>'availableAt')::bigint,votes.first_vote)
+        and votes.first_vote));
 create policy investigation_finish on atlas.market_investigations for update to market_analyst_worker
   using (report is null) with check (report is not null);
 

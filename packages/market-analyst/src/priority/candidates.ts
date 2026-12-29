@@ -20,7 +20,7 @@ export type Benchmark = {
   available:boolean; meanTurnover:number; thresholdPct:number;
 };
 export type Candidate = {
-  benchmark?:Benchmark;
+  benchmark?:Benchmark; availableAt:number;
   key:string; hour:number; representative:Evidence; evidence:Evidence[]; watchIds:string[]; prior:Prior;
 };
 export const compare=(a:string,b:string)=>a<b?-1:a>b?1:0;
@@ -55,6 +55,12 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
   if (!time(hour) || hour%HOUR) throw Error('Invalid priority hour');
   const groups=new Map<string,Candidate>();
   const unique=new Map<string,Evidence>();
+  // Freeze every contributing frame, including duplicate durations and
+  // sparse observations folded into a wave. Keep Jev's projection unchanged.
+  const availability=new Map<string,number>();
+  function contributed(id:string,asOf:number) {
+    availability.set(id,Math.max(availability.get(id) ?? hour,asOf));
+  }
   const pending:{e:Evidence;p?:Prior;watchId?:string}[]=[];
   function include(e:Evidence,p?:Prior,watchId?:string) {
     if (!e.id || !e.subject || !time(e.close) || e.close>hour || (!watchId && e.close<=hour-HOUR) ||
@@ -77,8 +83,9 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
     span.end=Math.max(span.end,e.close);
     spans.set(subject,span);
     const key=createHash('sha256').update(JSON.stringify([subject,span.start])).digest('hex');
-    const entry:Candidate=groups.get(key) ?? {key,hour,representative:e,evidence:[],watchIds:[],
+    const entry:Candidate=groups.get(key) ?? {key,hour,availableAt:hour,representative:e,evidence:[],watchIds:[],
       prior:{persistence:0,novel:true,unresolved:false}};
+    entry.availableAt=Math.max(entry.availableAt,availability.get(e.id) ?? hour);
     if (!old) entry.evidence.push(e);
     if (watchId && !entry.watchIds.includes(watchId)) entry.watchIds.push(watchId);
     if (p) {
@@ -103,6 +110,7 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
   for(const b of batches) {
     const byId=new Map(b.observations.map(r=>[r.observation.id,r]));
     for (const e of fromBreadth(b,entityFor)) {
+      contributed(e.id,b.frame.asOf);
       if(e.kind==='asset') {
         const {reason,observation}=byId.get(e.id)!;
         const {meanTurnover,thresholdPct}=observation.metrics!;
@@ -127,6 +135,7 @@ export function candidates(hour:number, batches:readonly Breadth[], entityFor:(a
     const wave=covered.get(memberKey(b,e));
     if(!wave) include(e,prior.get(e.id));
     else {
+      contributed(wave.id,b.frame.asOf);
       const refs=extra.get(wave.id) ?? new Set<string>();
       refs.add(e.id);
       for(const ref of e.references) refs.add(ref);
