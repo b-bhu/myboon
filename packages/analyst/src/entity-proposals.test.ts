@@ -43,8 +43,10 @@ describe('#1688 primary miss evidence', () => {
 
   it('requires a direct primary disclosure of a material event', () => {
     expect(evidence({})).toMatchObject({ exception_category: 'major_exploit', primary_reference: report().link });
-    expect(evidence({ link: 'https://www.sec.gov/Archives/edgar/data/12345/s1.htm',
+    expect(evidence({ link: 'https://www.sec.gov/Archives/edgar/data/12345/000012345626000012/northwing-s1.htm',
       raw_ids: { outlet: 'SEC' }, text: 'North Wing files for an IPO.' }).exception_category).toBe('confirmed_ipo');
+    expect(evidence({ link: 'https://security.northwing.example/ipo', text: 'North Wing confirms IPO at $21 per share.' })
+      .exception_category).toBe('confirmed_ipo');
     expect(evidence({ link: 'https://www.sec.gov/enforcement-litigation/abc',
       raw_ids: { outlet: 'SEC' }, text: 'SEC charges North Wing with fraud' }).exception_category).toBe('formal_regulatory_action');
   });
@@ -52,6 +54,13 @@ describe('#1688 primary miss evidence', () => {
   it('does not fast-track predictions, rumors, indirect mentions or unverifiable citations', () => {
     for (const overrides of [
       { text: 'North Wing confirms a major exploit at a rival' },
+      { text: 'North Wing confirms a major exploit of its competitor.' },
+      { text: 'North Wing confirms a major exploit of its bridge partner.' },
+      { text: 'North Wing confirms IPO on hold indefinitely.', link: 'https://security.northwing.example/ipo' },
+      { text: 'North Wing confirms IPO at risk of cancellation.', link: 'https://security.northwing.example/ipo' },
+      { text: 'North Wing confirms IPO. Details subsequently withdrawn.', link: 'https://security.northwing.example/ipo' },
+      { text: 'North Wing files for an IPO.', raw_ids: { outlet: 'Daily' }, link: 'https://www.sec.gov/Archives/edgar/data/54321/index.json' },
+      { text: 'North Wing confirms IPO.', link: 'https://www.sec.gov/Archives/edgar/data/12345/000012345626000012/northwing-10k.htm' },
       { text: 'North Wing discloses a major exploit. Unconfirmed rumors.' },
       { text: 'North Wing may suffer a major exploit' },
       { text: 'North Wing confirms a minor exploit' },

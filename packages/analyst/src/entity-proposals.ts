@@ -25,15 +25,22 @@ function webUrl(value: string | null | undefined): URL | null {
   return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url : null;
 }
 
+function publisherKey(value: string | undefined): string | null {
+  const key = value?.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  return key && !/^(?:na|unknown|none|anonymous|unspecified|tokensxyz|coingecko|x|twitter)$/.test(key) ? key : null;
+}
+
 // Scout's source is the feed and source_id is normally the URL. Neither identifies the publisher.
 function publisher(signal: SignalMetadata): string | null {
   const ids = signal.raw_ids;
-  const repost = /^(?:rt|repost(?:ed)?(?: from)?)\s+@(\w+)\b/i.exec(signal.text?.trim() ?? '');
-  const original = ids.original_source ?? ids.syndicated_from ?? repost?.[1];
-  if (!original && (ids.repost_of || ids.syndicated || ids.mirror_of || ids.original_url)) return null;
-  const value = original ?? (signal.type === 'post' ? ids.handle : ids.outlet);
-  const key = value?.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-  return key && !/^(?:na|unknown|none|anonymous|unspecified|tokensxyz|coingecko|x|twitter)$/.test(key) ? key : null;
+  const text = (signal.text || signal.excerpt || '').trim();
+  const repost = /^(?:rt|repost(?:ed)?(?: from)?)\s+@(\w+)\b/i.exec(text);
+  const via = [...text.matchAll(/\bvia\s+@(\w+)\b/gi)].map(m => m[1]);
+  const sources = [ids.original_source, ids.syndicated_from, repost?.[1], ...via]
+    .filter(value => value !== undefined).map(publisherKey);
+  if (sources.length) return new Set(sources).size === 1 ? sources[0] : null;
+  if (ids.repost_of || ids.syndicated || ids.mirror_of || ids.original_url) return null;
+  return publisherKey(signal.type === 'post' ? ids.handle : ids.outlet);
 }
 
 /** Different hosts can carry the same wire story. Match on any durable document identifier,
@@ -78,20 +85,26 @@ function consequentialReport(s: SignalMetadata, subject: string, origin: string 
   if (!text.startsWith(name + ' ')) return null;
   const claim = text.slice(name.length + 1);
   const issuer = config.issuerHosts.get(link.hostname) === name && origin === name.replace(/[^\p{L}\p{N}]+/gu, '');
-  const filing = sec && /^\/archives\/edgar\/data\/\d+\/.+/.test(path);
+  // A company index, manifest or unrelated report is not a registration statement.
+  const filing = sec && /^\/archives\/edgar\/data\/\d{1,10}\/\d{18}\/[a-z0-9_-]*(?:[sf][-_]?1|424b[1-5])(?:a|[-_]\d+)?\.html?$/.test(path);
+  // Match the entire assertion. An arbitrary continuation can negate the event or
+  // change the affected subject ("IPO on hold", "exploit of its competitor").
   if ((filing || (issuer && /\b(?:ipo|initial-public-offering)\b/.test(path))) &&
-      /^(?:announces|confirms|prices|completes|files for) (?:its |an )?(?:ipo|initial public offering)(?:[.!]|$| (?:at|on|priced|raising) )/.test(claim)) {
+      /^(?:announces|confirms|prices|completes|files for) (?:its |an )?(?:ipo|initial public offering)(?: (?:priced )?at \$\d+(?:\.\d+)?(?: per share)?)?[.!]?$/.test(claim)) {
     return 'confirmed_ipo';
   }
   if (issuer && /\b(?:incident|postmortem|post-mortem|exploit)\b/.test(path) &&
-      /^(?:confirms|discloses|reports|suffered) (?:a )?major exploit(?:[.!]|$| (?:of its|on its|affecting its|draining|costing) )/.test(claim)) {
+      /^(?:confirms|discloses|reports|suffered) (?:a )?major exploit(?: (?:of|on|affecting) its (?:bridge|protocol|contract|smart contract|network|platform|vault|wallet|exchange))?[.!]?$/.test(claim)) {
     return 'major_exploit';
   }
   return null;
 }
 
 export function proposalEvidence(s: SignalMetadata, subject: string, config: EntityProposalConfig) {
-  const links = [s.raw_ids.original_url, s.raw_ids.canonical_url, s.link, s.source_id]
+  // The post permalink and the article it cites are separate document keys.
+  const citations = (s.text || s.excerpt || '').match(/https?:\/\/[^\s<>"']+/gi) ?? [];
+  const links = [s.raw_ids.original_url, s.raw_ids.canonical_url, s.link, s.source_id,
+    ...citations.map(url => url.replace(/[.,!?;:)\]}]+$/, ''))]
     .map((link) => canonicalUrl(webUrl(link)?.href)).filter((link): link is string => !!link);
   const origin = publisher(s);
   const category = consequentialReport(s, subject, origin, config);

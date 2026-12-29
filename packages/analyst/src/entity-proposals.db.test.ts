@@ -38,8 +38,8 @@ describe.skipIf(!ADMIN_URL)('#1688 entity proposals (isolated Postgres)', () => 
   const seed = async (id: string, raw: Partial<SignalMetadata> = {}, miss: Partial<PrimaryMiss> = {}) => {
     const { rows } = await admin.query<SignalRow>(
       'insert into atlas.signals(signal_id, schema_version, source, source_id, type, text, link, raw_ids, occurred_at) ' +
-      "values ($1, 1, 'tokens_xyz', $1, 'news', $2, $3, $4, '2026-12-01T00:00Z') returning " + SIGNAL_METADATA_COLUMNS,
-      [id, raw.text ?? 'News article ' + id, raw.link ?? 'https://journal.example/' + id, raw.raw_ids ?? { outlet: id }],
+      "values ($1, 1, 'tokens_xyz', $1, $5, $2, $3, $4, '2026-12-01T00:00Z') returning " + SIGNAL_METADATA_COLUMNS,
+      [id, raw.text ?? 'News article ' + id, raw.link ?? 'https://journal.example/' + id, raw.raw_ids ?? { outlet: id }, raw.type ?? 'news'],
     );
     const handoff = parseAnalystHandoff({
       schema_version: 1, analyst_version: 'test', decision: 'keep', reason: 'No match', entity: null,
@@ -86,6 +86,22 @@ describe.skipIf(!ADMIN_URL)('#1688 entity proposals (isolated Postgres)', () => 
       excerpt: 'North Wing breaks ground!' });
     expect(Date.parse(stored.evidence[0].source_time)).toBe(Date.parse('2026-12-01T00:00:00Z'));
     expect(stored.evidence[1].original_source).toBeNull();
+  });
+
+  it('counts rewritten posts citing one original document or one via attribution only once', async () => {
+    await observe('wire', { type: 'post', raw_ids: { handle: '@WireNews' },
+      text: 'North Wing starts trading https://wire.example/article' });
+    const rewrite = await observe('rewrite', { type: 'post', raw_ids: { handle: '@AnotherDesk' },
+      text: 'North Wing trading begins https://wire.example/article via @WireNews' });
+    expect(rewrite).toMatchObject({ independent_sources: 1, observations: 2, disposition: 'collecting' });
+    await observe('via', { type: 'post', raw_ids: { handle: '@DailyNews' },
+      text: 'Company makes debut via @WireNews.' });
+    const cited = await observe('link', { type: 'post', raw_ids: { handle: '@Third' },
+      text: 'Investors can now trade North Wing https://www.wire.example/article?utm_source=social.' });
+    expect(cited).toMatchObject({ independent_sources: 1, observations: 4, disposition: 'collecting' });
+    const [stored] = await queue();
+    expect(stored.evidence[1]).toMatchObject({ original_source: 'wirenews',
+      document_keys: expect.arrayContaining(['url:wire.example/article']) });
   });
 
   it('serializes normalized variants and simultaneous retries onto a single review record', async () => {
@@ -175,6 +191,57 @@ describe.skipIf(!ADMIN_URL)('#1688 entity proposals (isolated Postgres)', () => 
     await sink.save(protectedRow.handoff);
     await expect(protectedRow.save()).rejects.toThrow('missing proposal result');
     expect((await queue())[0].evidence).toHaveLength(2);
+  });
+
+  const rerun = async (id: string) => (await service.query(
+    "select id from atlas.admin_rerun_signal('operator', $1, 'reconsider')", [id])).rows[0].id;
+  const undo = (id: string) => service.query("select * from atlas.admin_undo('operator', $1, 'restore')", [id]);
+
+  it('withdraws support on #978 undo and lets the same decision identify a different primary on a fresh rerun', async () => {
+    const first = await observe('first');
+    const next = await seed('next');
+    await sink.save({ ...next.handoff, decision: 'ignore' });
+    const action = await rerun('next');
+    expect(await next.save()).toMatchObject({ id: first.id, independent_sources: 2, disposition: 'awaiting_approval' });
+    const previous = (await queue())[0].evidence[1];
+    await undo(action);
+    const [restored] = await queue();
+    expect(restored).toMatchObject({ disposition: 'collecting', qualifying_rule: null, qualified_at: null,
+      evidence: [expect.objectContaining({ signal_id: 'first' })],
+      withdrawn_evidence: [expect.objectContaining({ ...previous, withdrawn_at: expect.any(String) })] });
+    expect(Number(restored.independent_sources)).toBe(1);
+    expect(Number(restored.observations)).toBe(1);
+    await expect(review(first.id, 'approved')).rejects.toThrow('ineligible');
+    await rerun('next');
+    const changed = { signal_id: 'next', name: 'South Wing', types };
+    const second = await sink.save(next.handoff, changed);
+    expect(second).toMatchObject({ disposition: 'collecting', observations: 1, independent_sources: 1, evidence_refs: ['next'] });
+    expect(await sink.save(next.handoff, changed)).toEqual(second);
+    const records = await queue();
+    expect(records).toHaveLength(2);
+    expect(records[1].evidence[0]).toMatchObject({ name: 'South Wing', decision_id: previous.decision_id });
+    expect(records[1].evidence[0].id).not.toBe(previous.id);
+    await expect(review(first.id, 'approved')).rejects.toThrow('ineligible');
+  });
+
+  it('requires fresh human approval after an approved disclosure is undone and rerun', async () => {
+    const next = await seed('incident', disclosure);
+    await sink.save({ ...next.handoff, decision: 'ignore' });
+    const action = await rerun('incident');
+    const p = await next.save();
+    await review(p.id, 'approved');
+    await undo(action);
+    const [withdrawn] = await queue();
+    expect(withdrawn).toMatchObject({ disposition: 'collecting', evidence: [], qualifying_rule: null, qualified_at: null });
+    expect(withdrawn.reviews[0]).toMatchObject({ decision: 'approved', observation_ids: [withdrawn.withdrawn_evidence[0].id] });
+    await expect(review(p.id, 'approved')).rejects.toThrow('ineligible');
+    await rerun('incident');
+    expect(await next.save()).toMatchObject({ id: p.id, observations: 1, disposition: 'awaiting_approval' });
+    await review(p.id, 'approved');
+    const [current] = await queue();
+    expect(current.reviews).toHaveLength(2);
+    expect(current.reviews[1].observation_ids).toEqual([current.evidence[0].id]);
+    expect(current.evidence[0].id).not.toBe(current.withdrawn_evidence[0].id);
   });
 
   it('limits reviewer access and records a manual decision without mutating identities, links or publication', async () => {
