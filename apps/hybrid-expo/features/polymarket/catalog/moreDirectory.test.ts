@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPublicClient } from '@polymarket/client';
 import { categories, changePins, directory, includesCategory, readPins, savePins, topicTags, validPins } from './moreDirectory';
+import { calendarPage } from './calendar';
 import { calendarGroup, scopeTag, searchPage, searchScopes } from './universalSearch';
 import { client } from './client';
 import { cleanCriteria } from './savedSearches';
@@ -91,4 +92,22 @@ test('durable guest and wallet keys survive restart and a failed save without le
   assert.deepEqual(await readPins(store, 'account'), ['Legal']);
   assert.deepEqual(await readPins(store, 'second'), ['Culture']);
   assert.deepEqual(await readPins(store, null), ['Mentions']);
+});
+
+test('typing in Calendar respects the saved topic inside the selected category', async t => {
+  const events = ['ai-rankings', 'compute'].map((slug, n) => ({
+    id: String(701 + n), title: 'Model ' + n, active: true, closed: false,
+    tags: ['tech', slug].map((s, i) => ({ slug: s, label: s, id: String(i + 1) })),
+    markets: [{ id: String(801 + n), question: 'Will this model launch?', active: true, closed: false,
+      acceptingOrders: true, conditionId: '0x' + String(n + 1).repeat(64), version: 'v2',
+      outcomes: ['Yes', 'No'], positionIds: ['101' + n, '202' + n], clobTokenIds: ['303' + n, '404' + n],
+      outcomePrices: ['0.6', '0.4'] }],
+  }));
+  const sdk = createPublicClient({ fetch: async () => Response.json({ events, pagination: { hasMore: false, totalResults: 2 } }) });
+  t.mock.method(client, 'search', sdk.search);
+  const result = await calendarPage('search', {
+    scope: 'Technology', topic: 'AI rankings', text: 'model', milestone: 'all',
+    finder: { ...defaults(), window: 'weekend', sort: 'soon' },
+  }, Date.now(), undefined, new AbortController().signal);
+  assert.deepEqual(result.groups.map(g => g.id), ['701']);
 });

@@ -121,7 +121,7 @@ export async function calendarPage(source: CalendarSource, criteria: CalendarCri
   // then tests its chosen milestone, rather than the finder's event clock.
   const filters = { ...finder, window: 'all' as const, sort: 'rank' as const };
   if (source === 'search') {
-    const result = await searchPage({ text, scope, shortcut: null, finder: filters }, cursor, signal, now);
+    const result = await searchPage({ text, scope, topic: criteria.topic, shortcut: null, finder: filters }, cursor, signal, now);
     if (result.groups.some(group => group.failed)) throw Error('Incomplete calendar search');
     return result;
   }
