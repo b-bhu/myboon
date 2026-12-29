@@ -28,9 +28,10 @@ function evidence(item: Item, assetId: string, m: Instrument | undefined, series
     const values = windowEvidence(start, end, series.points);
     const btcStart = btcAt(t);
     const reason: Reason = m?.kind !== 'crypto' ? 'not_applicable' : 'benchmark_missing';
-    const btcChange = btcStart && btcEnd ? change(btcStart, btcEnd) : missing(reason);
-    const delta = values.changePct.value !== null && btcChange.value !== null &&
-      start.observedAt === btcStart?.observedAt && end.observedAt === btcEnd?.observedAt
+    const matched = start.observedAt === btcStart?.observedAt && end.observedAt === btcEnd?.observedAt;
+    const btcChange = !btcStart || !btcEnd ? missing(reason)
+      : matched ? change(btcStart, btcEnd) : missing(btcStart.reason ?? btcEnd.reason ?? 'incomparable');
+    const delta = values.changePct.value !== null && btcChange.value !== null
         ? { value: values.changePct.value - btcChange.value, reason: null }
         : missing(values.changePct.reason ?? btcChange.reason ?? 'incomparable');
     return [period, { ...values, btcStart, btcChange, differencePp: delta }] as const;
@@ -60,12 +61,24 @@ export async function captureItemMarketEvidence(input: Capture): Promise<Snapsho
       // or predecessor anchors get separate bounded lookups, never a newer substitute.
       const from = cutoff - WEEK - 10 * MINUTE;
       const ranges = [{ from, to: cutoff }];
-      for (const target of [eventAt, predecessorAt]) {
-        if (target && target < from + 10 * MINUTE) ranges.push({ from: target - 10 * MINUTE, to: target });
+      const targets = new Set([eventAt, predecessorAt, cutoff - WEEK, cutoff - 24 * HOUR,
+        cutoff - 4 * HOUR, cutoff - HOUR, cutoff]);
+      for (const target of targets) {
+        if (!target) continue;
+        const schedule = m.schedule;
+        const session = schedule !== 'continuous' && target >= schedule.from && target < schedule.until
+          ? schedule.sessions.filter(s => s.open <= target).at(-1) : undefined;
+        const to = session ? Math.min(target, session.close) : target;
+        if (to < from + 10 * MINUTE && !ranges.some(r => r.to === to))
+          ranges.push({ from: to - 10 * MINUTE, to });
       }
-      result = Promise.all(ranges.map(range => readSeries(m, range, adapters[m.provider], input.timeoutMs ?? 2500)))
+      result = Promise.all(ranges.map(range => readSeries(m, range, adapters[m.provider], input.timeoutMs ?? 2500, clock)))
         .then(parts => {
-          const points = parts.flatMap(p => p.points).sort((a,b) => a.at - b.at);
+          const merged = new Map<number, Series['points'][number]>();
+          for (const { points } of parts) for (const p of points) {
+            if ((merged.get(p.at)?.retrievedAt ?? 0) < p.retrievedAt) merged.set(p.at, p);
+          }
+          const points = [...merged.values()].sort((a,b) => a.at - b.at);
           return { points, failure: points.length ? undefined : parts.find(p => p.failure)?.failure };
         });
       memo.set(m.assetId, result);

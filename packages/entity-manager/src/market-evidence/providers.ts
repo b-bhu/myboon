@@ -74,7 +74,7 @@ export function marketAdapters(clock: () => number, request = fetch, proKey?: st
 }
 
 export type Series = { points: Point[]; failure?: Reason };
-export async function readSeries(m: Instrument, range: Range, adapter: Adapter, timeoutMs: number): Promise<Series> {
+export async function readSeries(m: Instrument, range: Range, adapter: Adapter, timeoutMs: number, clock: () => number): Promise<Series> {
   if (!verified(m)) return { points: [], failure: 'no_mapping' };
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
@@ -83,10 +83,11 @@ export async function readSeries(m: Instrument, range: Range, adapter: Adapter, 
       timer = setTimeout(() => { controller.abort(); reject(Error('Timeout')); }, timeoutMs);
     });
     const rows = await Promise.race([adapter(m, range, controller.signal), deadline]);
+    const retrievedBy = clock();
     const dedup = new Map<number, Point>();
     for (const p of rows) {
       if (!p || !time(p.at) || !time(p.retrievedAt) || p.at > range.to || p.at < range.from ||
-          p.at > p.retrievedAt || !positive(p.price) || !p.reference ||
+          p.at > p.retrievedAt || p.retrievedAt > retrievedBy || !positive(p.price) || !p.reference ||
           (p.candle && (!time(p.candle.start) || p.candle.start >= p.at))) continue;
       const prior = dedup.get(p.at);
       if (!prior || prior.retrievedAt < p.retrievedAt) dedup.set(p.at, p);

@@ -39,7 +39,7 @@ export async function saveEvidence(db: Reader, snapshots: Snapshot[]) {
 
 /** Runs after commit. Retrying this job never claims a signal or republishes an item. */
 export async function captureCommitted(db: Reader, job: Job, options: Options) {
-  const { rows } = await db.query(`select * from atlas.item_market_context($1)`, [job.itemId]);
+  const { rows } = await db.query(`select * from atlas.item_market_context($1,$2)`, [job.itemId, new Date(job.cutoff)]);
   const row = rows[0];
   if (!row || row.signal_id !== job.signalId || String(row.revision) !== job.revision) return;
   const assetIds = verifiedCandidateIds(row.entity_id, job.signalId, options.candidateMappings);
@@ -58,19 +58,21 @@ type ReactionInput = {
   primaryAssetId: string | null; candidateIds: string[];
 };
 export async function itemReactions(db: Reader, input: ReactionInput) {
-  const { rows } = await db.query('select * from atlas.item_market_context($1)', [input.itemId]);
+  const { rows } = await db.query('select * from atlas.item_market_context($1,$2)', [input.itemId, input.cutoff]);
   const row = rows[0];
   if (!row || row.entity_id !== input.entityId || String(row.revision) !== input.revision) return [];
   const items = await replayEvidence(db, input.itemId, input.revision, Date.parse(input.cutoff));
-  const latest = new Map<string, Snapshot>();
-  for (const s of items) {
+  // A correction can supply a new snapshot but cannot renew an old association.
+  // replayEvidence is newest first. Keep the original observation per asset.
+  const original = new Map<string, Snapshot>();
+  for (const s of items.reverse()) {
     if (s.entityId === input.entityId && s.eventAt === Date.parse(input.eventAt) &&
-        input.candidateIds.includes(s.assetId) && !latest.has(s.assetId)) latest.set(s.assetId, s);
+        input.candidateIds.includes(s.assetId) && !original.has(s.assetId)) original.set(s.assetId, s);
   }
-  return [...latest.values()].flatMap(s => {
+  return [...original.values()].flatMap(s => {
     if (!s.instrument || s.reaction.value === null || s.end.status !== 'available' ||
-        s.event.status !== 'available' || !s.end.observedAt || s.end.observedAt <= s.eventAt || !s.end.reference) return [];
+        s.event.status !== 'available' || !s.event.observedAt || !s.end.observedAt || s.end.observedAt <= s.eventAt || !s.end.reference) return [];
     return [{ assetId: s.assetId, itemId: s.itemId, revision: s.revision, observedAt: new Date(s.end.observedAt).toISOString(),
-      reference: s.end.reference, changePercent: s.reaction.value }];
+      baselineAt: new Date(s.event.observedAt).toISOString(), reference: s.end.reference, changePercent: s.reaction.value }];
   });
 }

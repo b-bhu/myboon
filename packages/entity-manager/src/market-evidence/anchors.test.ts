@@ -54,3 +54,26 @@ it('ignores partial candles and separates interval coverage, price and benchmark
   expect(gap.windows['1h'].changePct.value).toBeCloseTo(12);
   expect(gap.windows['4h'].changePct.value).toBeNull();
 });
+
+it('rejects future fetches and suppresses both benchmark outputs when observation times differ',async()=>{
+  const adapter = async (m: typeof perp) => m === btc
+    ? [point(item.eventAt-MINUTE,10),point(cutoff,20)]
+    : [point(item.eventAt,20),point(cutoff,30),{...point(cutoff,999),retrievedAt:cutoff+HOUR}];
+  const [s] = await captureItemMarketEvidence({item,assetIds:[assetId],registry:[perp,btc],clock:()=>cutoff+1000,
+    adapters:{hyperliquid:adapter,coingecko:adapter}});
+  expect(s.end.price).toBe(30);
+  expect(s.windows['1h'].changePct.value).toBeCloseTo(50);
+  expect(s.windows['1h'].btcChange).toEqual({value:null,reason:'incomparable'});
+  expect(s.windows['1h'].differencePp).toEqual({value:null,reason:'incomparable'});
+});
+
+it('requests the actual verified close before the normal 7d lookup range',async()=>{
+  const close=cutoff-WEEK-HOUR;
+  const schedule: Schedule={verified:true,from:close-2*HOUR,until:cutoff+HOUR,
+    sessions:[{open:close-HOUR,close},{open:cutoff-4*HOUR,close:cutoff+HOUR}]};
+  const adapter=async()=>[point(close,8),point(cutoff,12)];
+  const [s]=await captureItemMarketEvidence({item,assetIds:[assetId],registry:[{...perp,schedule}],
+    clock:()=>cutoff+1000,adapters:{hyperliquid:adapter,coingecko:adapter}});
+  expect(s.windows['7d'].start).toMatchObject({status:'closed',price:8,observedAt:close});
+  expect(s.windows['7d'].changePct.value).toBeNull();
+});
