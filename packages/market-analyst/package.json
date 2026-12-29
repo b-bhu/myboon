@@ -1,0 +1,23 @@
+{
+  "name": "@myboon/market-analyst",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "worker": "tsx src/run.ts",
+    "test": "vitest run --no-file-parallelism",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@myboon/entity-manager": "workspace:*",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "@myboon/atlas-schema": "workspace:*",
+    "@types/node": "^22.13.4",
+    "@types/pg": "8.15.5",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
