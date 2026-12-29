@@ -15,7 +15,7 @@ export type Instrument = {
 };
 export type Point = {
   at: number; price: number; retrievedAt: number; reference: string;
-  candle?: { start: number; high: number; low: number; volume: number | null; unit: string };
+  candle?: { start: number; open?: number; high: number; low: number; volume: number | null; unit: string };
 };
 export type Reason = 'budget' | 'invalid_time' | 'no_calendar' | 'no_price' | 'stale' | 'closed' | 'incomplete'
   | 'no_mapping' | 'ambiguous_mapping' | 'malformed' | 'provider_failed' | 'timeout'

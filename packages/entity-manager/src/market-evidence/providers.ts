@@ -50,7 +50,7 @@ export function marketAdapters(clock: () => number, request = fetch, proKey?: st
             c.T + 1 - c.t !== 5 * MINUTE || c.T + 1 > range.to) return [];
         const volume = num(c.v);
         return [{ at: c.T + 1, price: num(c.c), retrievedAt, reference: 'hl:' + m.instrumentId + ':' + c.t,
-          candle: { start: c.t, high: num(c.h), low: num(c.l),
+          candle: { start: c.t, open: num(c.o), high: num(c.h), low: num(c.l),
             volume: Number.isFinite(volume) && volume >= 0 ? volume : null, unit: m.baseUnit } }];
       });
     },
