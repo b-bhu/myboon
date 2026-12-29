@@ -4,6 +4,8 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { navigationFixture } from './navigationSession.fixture';
 import { finderFixture } from './catalog/marketFinder.fixture';
+import * as directory from './catalog/moreDirectory';
+import * as finder from './catalog/marketFinder';
 import * as home from './catalog/discoverHome';
 import { parsePreviewLink } from './catalog/previewInspection';
 import * as session from './navigationSession';
@@ -66,6 +68,27 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
       ? { items: mapped([items[0], { ...match('mlb', 'Giants', 'Dodgers'), volume: 200 }]) }
       : { items: mapped(items), nextCursor: 'second' },
   };
+  const searchModule = f.load('UniversalSearch.tsx', {
+      ...finderFixture(f),
+      '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
+      './catalog/search': { searchScopes: [], searchPage: async () => ({ groups: [] }) },
+      './polymarket.navigation': navigation,
+    });
+  const shell = f.load('PolymarketBrowseShell.tsx', {
+      './navigationSession': session,
+      '@/components/AppProfileButton': profile,
+    });
+  const storage = new Map<string, string>();
+  const more = f.load('MoreDirectory.tsx', {
+    '@react-native-async-storage/async-storage': {
+      getItem: async (key: string) => storage.get(key) ?? null,
+      setItem: async (key: string, value: string) => { storage.set(key, value); },
+    },
+    './catalog/moreDirectory': directory, './catalog/marketFinder': finder,
+    './PolymarketBrowseShell': shell, './UniversalSearch': searchModule,
+    './polymarket.navigation': navigation,
+    '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
+  });
   const Screen = f.load('PolymarketDiscoverScreen.tsx', {
     './catalog/discoverHome': home,
     './DiscoverCards': f.load('DiscoverCards.tsx', {
@@ -74,17 +97,11 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
     './useDiscoverFeed': f.load('useDiscoverFeed.ts', {
       './catalog/discoverHome': home, './catalog/feed': feed, '@/hooks/useFocusedAppStateInterval': polling,
     }),
-    './UniversalSearch': f.load('UniversalSearch.tsx', {
-      ...finderFixture(f),
-      '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
-      './catalog/search': { searchScopes: [], searchPage: async () => ({ groups: [] }) },
-      './polymarket.navigation': navigation,
-    }),
+    './UniversalSearch': searchModule,
+    './MoreDirectory': more,
+    './catalog/marketFinder': finder,
     './navigationSession': session,
-    './PolymarketBrowseShell': f.load('PolymarketBrowseShell.tsx', {
-      './navigationSession': session,
-      '@/components/AppProfileButton': profile,
-    }),
+    './PolymarketBrowseShell': shell,
     '@/features/polymarket/polymarket.navigation': navigation,
     '@/components/AppProfileButton': profile,
     '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
@@ -515,4 +532,35 @@ test('a whole fixture with a missing quote opens a neutral, verified read-only s
   } finally {
     await act(async () => summary.unmount());
   }
+});
+
+test('320px rail with scaled text keeps core destinations and wallet-local pins across Back', async t => {
+  const ui = await mount(t);
+  await ui.press('More');
+  for (const id of directory.categories) await ui.press('Pin ' + directory.directory[id].name);
+  for (const label of session.destinations) assert.equal(ui.buttons(label).length, 1);
+  await ui.press('Technology & AI');
+  assert.equal(ui.activeTab(), 'Technology & AI');
+  await ui.press('Show AI rankings');
+  await ui.press('Open This weekend');
+  assert.equal(ui.buttons('Remove AI rankings').length, 1);
+  assert.ok(ui.buttons('This weekend').some(item => item.props.accessibilityState?.selected));
+  await ui.androidBack();
+  assert.ok(ui.buttons('Show AI rankings')[0].props.accessibilityState.selected);
+  await ui.press('Manage pins');
+  await ui.press('Move first Technology & AI');
+  await ui.androidBack();
+  assert.equal(ui.activeTab(), 'Technology & AI');
+  await ui.press('Unpin Technology & AI');
+  assert.equal(ui.activeTab(), 'More');
+  await ui.press('Sports');
+  await ui.press('More');
+  assert.ok(ui.buttons('Show AI rankings')[0].props.accessibilityState.selected);
+  await ui.androidBack();
+  assert.ok(ui.buttons('Browse Technology & AI').length);
+  await ui.switchWallet('other');
+  assert.equal(ui.buttons('Finance & Business').length, 0);
+  await ui.switchWallet(null);
+  assert.equal(ui.buttons('Finance & Business').length, 1);
+  assert.equal(ui.buttons('Technology & AI').length, 0);
 });

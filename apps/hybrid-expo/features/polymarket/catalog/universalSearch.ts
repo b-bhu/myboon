@@ -6,17 +6,17 @@ import { isCurrentRound, isFastRound } from './rounds';
 import { matchedSides, searchLabels, searchTerms } from './searchTerms';
 import { findMarkets, marketFormat, type Finder } from './marketFinder';
 
+import { categories, directoryTag, includesCategory, isCategory, type Category } from './moreDirectory';
+
 const scopes = {
   Everywhere: '', Sports: 'sports', Crypto: 'crypto', Politics: 'politics', World: 'geopolitics',
-  More: '', Finance: 'finance', Economy: 'economy', Weather: 'weather', Technology: 'technology',
-  Culture: 'pop-culture', Science: 'science', Gaming: 'gaming', Esports: 'esports', Mentions: 'mentions',
-  Legal: 'legal', Internet: 'social-media',
+  More: '',
 } as const;
-export type SearchScope = keyof typeof scopes;
-export const searchScopes = Object.keys(scopes) as SearchScope[];
-export const scopeTag = (scope: SearchScope) => scopes[scope] || undefined;
+export type SearchScope = keyof typeof scopes | Category;
+export const searchScopes = [...Object.keys(scopes), ...categories] as SearchScope[];
+export const scopeTag = (scope: SearchScope, topic?: string) => isCategory(scope) ? directoryTag(scope, topic) : scopes[scope] || undefined;
 export const releaseTags = ['releases', 'economic-releases', 'earnings', 'token-launch'] as const;
-export type SearchCriteria = { text: string; scope: SearchScope; shortcut: 'Live' | 'Today' | 'Settled' | null; finder?: Finder };
+export type SearchCriteria = { text: string; scope: SearchScope; shortcut: 'Live' | 'Today' | 'Settled' | null; finder?: Finder; topic?: string };
 export type SearchCursor = CatalogSearchOptions['cursor'];
 export type SearchLine = {
   id: string;
@@ -48,7 +48,7 @@ function sport(event: Match) {
     event.markets.some(m => m.sports.sportsMarketType));
 }
 
-function inScope(event: Match, scope: SearchScope) {
+function inScope(event: Match, scope: SearchScope, topic?: string) {
   if (scope === 'Everywhere') return true;
   const tags = new Set([event.category, ...event.tags.flatMap(t => [t.slug, t.label]), ...event.markets.map(m => m.category)]
     .map(t => t?.toLowerCase()));
@@ -61,7 +61,8 @@ function inScope(event: Match, scope: SearchScope) {
   if (scope === 'Politics') return politics;
   if (scope === 'World') return world;
   if (scope === 'More') return !sports && !crypto && !politics && !world;
-  return tags.has(scopes[scope]) || tags.has(scope.toLowerCase());
+  for (const source of event.series ?? []) if (source.slug) tags.add(source.slug.toLowerCase());
+  return includesCategory(scope, tags, topic);
 }
 
 function status(root: Match, event: Match, m: Market, now: Date, closeTime: number): SearchLine['status'] {
@@ -141,8 +142,8 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
 
 /** Calendar pages contain complete SDK events. Reuse the same contract
  * identities and side validation without collapsing independent fixtures. */
-export function calendarGroup(event: Match, scope: SearchScope, now: Date) {
-  if (!inScope(event, scope)) return null;
+export function calendarGroup(event: Match, scope: SearchScope, now: Date, topic?: string) {
+  if (!inScope(event, scope, topic)) return null;
   const group = groupLines({ root: event, events: [event], fixture: sport(event) },
     { text: '', scope, shortcut: null }, searchTerms(''), now);
   return { ...group, id: event.id };
@@ -187,7 +188,7 @@ export async function searchPage(criteria: SearchCriteria, cursor: SearchCursor,
   const { scope, shortcut, text, finder } = criteria;
   const terms = searchTerms(text);
   const pageSize = 8;
-  const tagSlug = scopes[scope] || undefined;
+  const tagSlug = scopeTag(scope, criteria.topic);
   const typed = !!text.trim();
   // Text search ranks current windows and omits older rounds. Request the
   // UTC start window directly, then verify the exact duration, date and side.
@@ -219,7 +220,7 @@ export async function searchPage(criteria: SearchCriteria, cursor: SearchCursor,
     const fixture = sport(event);
     const id = fixture ? event.parentEventId ?? event.id : event.id;
     const root = byId.get(id) ?? event;
-    if ((typed || !tagSlug) && !inScope(root, scope) && !inScope(event, scope)) continue;
+    if ((typed || !tagSlug) && !inScope(root, scope, criteria.topic) && !inScope(event, scope, criteria.topic)) continue;
     const group = sources.get(id) ?? { root, events: [], fixture };
     group.events.push(event);
     sources.set(id, group);

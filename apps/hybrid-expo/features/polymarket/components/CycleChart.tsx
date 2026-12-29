@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { semantic, tokens } from '@/theme';
 
@@ -38,6 +38,8 @@ export interface CycleChartProps {
   direction?: 'up' | 'down' | null;
   /** Formats the target marker. Defaults to cents for probability charts. */
   formatPrice?: (price: number) => string;
+  sampleMs?: number;
+  unit?: string;
 }
 
 const PAD_L = 4;
@@ -54,15 +56,25 @@ function nicePriceRange(min: number, max: number): { lo: number; hi: number } {
 
 export function CycleChart({
   previous,
-  current,
+  current: input,
   targetPrice,
   roundStart,
   roundEnd,
   width = 343,
   height = 170,
   direction = null,
+  unit,
+  sampleMs = Infinity,
   formatPrice = (price) => `${Math.round(price * 100)}¢`,
 }: CycleChartProps) {
+  const [time, setTime] = useState<number>();
+  const current = useMemo(() => {
+    const byTime = new Map<number, CyclePoint>();
+    for (const p of input) {
+      if (p.t >= roundStart && p.t < roundEnd && Number.isFinite(p.p)) byTime.set(p.t, p);
+    }
+    return [...byTime.values()].sort((a, b) => a.t - b.t);
+  }, [input, roundStart, roundEnd]);
   const all = useMemo(() => [...previous, ...current], [previous, current]);
   const range = useMemo(() => {
     const prices = all.map((pt) => pt.p);
@@ -99,7 +111,8 @@ export function CycleChart({
     let d = '';
     for (let i = 0; i < pts.length; i++) {
       const [x, y] = toXY(pts[i]);
-      d += (i === 0 ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1);
+      const gap = !i || pts[i].t - pts[i - 1].t > 1.5 * sampleMs;
+      d += (gap ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1);
     }
     return d;
   };
@@ -107,6 +120,18 @@ export function CycleChart({
   const prevPath = pathFor(previous);
   const curPath = pathFor(current);
   const last = current.length > 0 ? current[current.length - 1] : null;
+  const inspecting = current.find(p => p.t === time);
+  const point = inspecting ?? last;
+  const diff = point ? point.p - current[0].p : 0;
+  const label = point && unit ? [
+    new Date(point.t).toISOString().slice(11, 19) + ' UTC',
+    formatPrice(point.p) + ' ' + unit, (diff > 0 ? '+' : '') + formatPrice(diff) + ' from first',
+  ].join('   ') : '';
+  const scrub = ({ nativeEvent }: { nativeEvent: { locationX: number } }) => {
+    if (!current.length) return;
+    const t = x0 + (nativeEvent.locationX - PAD_L) / plotW * spanX;
+    setTime(current.reduce((a, b) => Math.abs(a.t - t) <= Math.abs(b.t - t) ? a : b).t);
+  };
   const [lastX, lastY] = last ? toXY(last) : [PAD_L, targetY];
   const dirColor =
     direction === 'up' ? tokens.colors.viridian : direction === 'down' ? tokens.colors.vermillion : tokens.colors.primary;
@@ -116,7 +141,20 @@ export function CycleChart({
   const targetLabelY = Math.min(height - PAD_B - 25, Math.max(PAD_T + 3, targetY - 12));
 
   return (
-    <View style={styles.wrap} accessibilityLabel="Round price chart">
+    <View style={styles.wrap} accessibilityLabel="Round price chart"
+      accessible={!!unit} accessibilityRole={unit ? 'adjustable' : undefined}
+      accessibilityValue={label ? { text: label } : undefined}
+      accessibilityActions={unit ? [{ name: 'increment' }, { name: 'decrement' }, { name: 'activate' }] : undefined}
+      onAccessibilityAction={({ nativeEvent: { actionName } }) => {
+        if (!point) return;
+        const index = current.indexOf(point);
+        if (actionName === 'activate') setTime(undefined);
+        if (actionName === 'decrement') setTime(current[Math.max(0, index - 1)].t);
+        if (actionName === 'increment') setTime(current[index + 1]?.t);
+      }}>
+      {!!label && <Text style={styles.note}>{label}</Text>}
+      <View onTouchStart={unit ? scrub : undefined} onTouchMove={unit ? scrub : undefined}
+        onTouchEnd={() => setTime(undefined)} onTouchCancel={() => setTime(undefined)}>
       <Svg width={width} height={height}>
         <Rect x={PAD_L} y={PAD_T} width={Math.max(boundaryX - PAD_L, 0)} height={plotH} fill="rgba(3,31,44,0.13)" />
 
@@ -195,6 +233,7 @@ export function CycleChart({
         {last ? <Circle cx={lastX} cy={lastY} r={10} fill={dirColor} opacity={0.18} /> : null}
         {last ? <Circle cx={lastX} cy={lastY} r={6} fill={tokens.colors.ground} stroke={dirColor} strokeWidth={2.5} /> : null}
         {last ? <Circle cx={lastX} cy={lastY} r={3} fill={dirColor} /> : null}
+        {inspecting && <Circle cx={toXY(inspecting)[0]} cy={toXY(inspecting)[1]} r={5} fill={tokens.colors.accent} />}
 
         <Line
           x1={width - PAD_R}
@@ -206,11 +245,15 @@ export function CycleChart({
           opacity={0.5}
         />
       </Svg>
+      </View>
+      {current.some((p, i) => i > 0 && p.t - current[i - 1].t > 1.5 * sampleMs) &&
+        <Text style={styles.note}>Partial price history</Text>}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  note: { color: semantic.text.dim, fontSize: 12 },
   wrap: {
     alignItems: 'center',
   },
