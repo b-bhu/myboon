@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { inertDraft } from '../marketBuy.fixture';
 import test from 'node:test';
 import { URL } from 'node:url';
 import { readFileSync } from 'node:fs';
@@ -190,6 +191,7 @@ test('direct price preview preserves the inspected book, list and search, and ne
     './components/OddsHistory': mountedOdds(f).component,
   });
   const { MatchBrowser } = f.load('MatchBrowser.tsx', {
+    './AccessDraftSheet': inertDraft(f, 'Ticket'),
     ...shared, './accessReads': {}, './BinaryQuestion': binary, './catalog/discoverHome': status,
     '@/components/ui/ActionTray': { ActionTray: (props: { visible: boolean }) =>
       props.visible ? React.createElement('Tray', props) : null },
@@ -232,6 +234,7 @@ test('direct price preview preserves the inspected book, list and search, and ne
   assert.equal(sheet.pickLabel, 'Under 2.5');
   assert.equal(sheet.question, 'Match total 2.5');
   assert.equal(sheet.disabled, true);
+  assert.equal(sheet.access.onPress, undefined);
   assert.ok(sheet.guardrail.blocking);
   sheet.onConfirm();
   await act(async () => sheet.onClose());

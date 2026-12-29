@@ -6,19 +6,17 @@ import { ActionTray } from '@/components/ui/ActionTray';
 import { semantic, tokens } from '@/theme';
 import { readVenueAccess } from './accessReads';
 import { BinaryQuestion } from './BinaryQuestion';
-import { TicketRules, useRuleEvidence } from './MarketRules';
+import { useRuleEvidence } from './MarketRules';
 import { confirmedFinish, fixtureStart, verifiedSportsStatus } from './catalog/discoverHome';
 import {
   filterFixture, matchLine, readFixture, sameContract, type FixtureData, type FixtureLine, type FixtureRequest,
 } from './catalog/matchBrowser';
 import { binarySelection } from './catalog/selection';
-import { OrderComposerSheet } from './components/OrderComposerSheet';
-import { buildExecutableBuyQuote } from './orderbookQuote';
+import { AccessDraftSheet } from './AccessDraftSheet';
 import type { PolymarketInspectionTarget as Target } from './polymarket.navigation';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 
 const size = 4;
-const preview = { blocking: true, title: 'Preview only', message: 'You can review this pick. No order will be placed.' };
 
 function Action({ label, active, onPress }: { label: string; active?: boolean; onPress: () => void }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
@@ -30,7 +28,6 @@ function Action({ label, active, onPress }: { label: string; active?: boolean; o
 type Picked = Target & { expectedPrice: number };
 
 function Ticket({ line, pick, close }: { line: FixtureLine; pick: Picked; close: () => void }) {
-  const [amount, setAmount] = useState('0');
   const stream = usePolymarketMarketStream([pick.assetId], { conditionId: pick.conditionId });
   const { outcomes } = binarySelection(line.detail, stream, Date.now());
   const evidence = useRuleEvidence(line.detail.rules, false);
@@ -44,13 +41,11 @@ function Ticket({ line, pick, close }: { line: FixtureLine; pick: Picked; close:
   if (outcome?.price == null) {
     return <Action label="Cancel price check" onPress={close} />;
   }
-  const quote = buildExecutableBuyQuote(outcome.book, Number(amount));
-  return <OrderComposerSheet visible disabled question={line.detail.question} side={pick.side} pickLabel={outcome.label}
-    rules={<TicketRules rules={line.detail.rules} />}
-    selectedDepth={{ assetId: pick.assetId, conditionId: pick.conditionId, expectedPrice: pick.expectedPrice, book: outcome.book }}
-    currentPrice={outcome.price} executableAvgPrice={quote.executable ? quote.averagePrice : null}
-    minimumOrderSize={outcome.book?.minOrderSize} availableCash={null} guardrail={preview}
-    amount={amount} onAmountChange={setAmount} onClose={close} onConfirm={() => {}} />;
+  return <AccessDraftSheet close={close} request={{
+    inspection: { book: outcome.book }, target: outcome.target!, rules: line.detail.rules,
+    side: pick.side, label: outcome.label, question: line.detail.question,
+    price: pick.expectedPrice, cutoff: line.detail.rules.cutoff,
+  }} />;
 }
 
 export function MatchBrowser({ request }: { request: FixtureRequest }) {
