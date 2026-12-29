@@ -26,7 +26,7 @@ type Props = {
   attempt: number;
   row?: { label: string; selected: boolean; onInspect: () => void;
     winners?: OddsAsset[];
-    onPreview?: (target: PolymarketInspectionTarget) => void; onReconnect?: () => void };
+    onPreview?: (target: PolymarketInspectionTarget, price: number) => void; onReconnect?: () => void };
 };
 
 function percent(value: number) {
@@ -43,7 +43,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
   const [comparing, compare] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [broken, setBroken] = useState<string | null>();
-  const [draft, setDraft] = useState<PolymarketInspectionTarget | null>(null);
+  const [draft, setDraft] = useState<(PolymarketInspectionTarget & { expectedPrice: number }) | null>(null);
   const [amount, setAmount] = useState('0');
   const buttons = useRef<Record<string, View | null>>({});
   const [, refreshClock] = useState(0);
@@ -59,7 +59,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
 
   const ids = detail.outcomes.flatMap(o => o.target ? [o.target.assetId] : []);
   const stream = usePolymarketMarketStream(ids, {
-    conditionId: conditionId ?? undefined,
+    conditionId: conditionId ?? undefined, refreshKey: attempt,
     enabled: read === 'ready' && !detail.resolved && !detail.closed && (deadline == null || deadline > now),
   });
   const interrupted = useRef(false);
@@ -173,8 +173,9 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
             stream={compared && winners ? undefined : stream} attempt={attempt} range={range} onRange={setRange} />
             : <Text style={styles.meta}>No verified history for this side.</Text>}
         </>
-      ) : inspected.book ? <OrderbookView book={inspected.book} loading={false} />
-        : <Text style={styles.meta}>No book to display for {inspected.label}.</Text>}
+      ) : <OrderbookView book={inspected.book} selected={inspected.target ?? undefined}
+        loading={read === 'loading' || stream.status === 'connecting'} failed={read === 'failed'}
+        stale={stream.status === 'degraded'} retry={retry} />}
 
       {!!issue && <Text accessibilityLiveRegion="polite" style={styles.meta}>{issue}</Text>}
       {read !== 'loading' && (issue || status !== 'Open') && (
@@ -196,7 +197,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
               onPress={() => {
                 if (!eligible || !o.target || (deadline != null && Date.now() >= deadline)) return;
                 if (row?.onPreview) {
-                  row.onPreview(o.target);
+                  row.onPreview(o.target, o.price!);
                   return;
                 }
                 if (openDraft) {
@@ -212,7 +213,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
                   return;
                 }
                 setAmount('0');
-                setDraft(o.target);
+                setDraft({ ...o.target, expectedPrice: o.price! });
               }}
               style={[styles.tab, styles.buy, eligible && (i === 0 ? styles.yes : styles.no)]}>
               <Text style={[styles.label, eligible && styles.dark]}>{label}</Text>
@@ -234,6 +235,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
       )}
       {picked && quote && (
         <OrderComposerSheet visible side={picked === outcomes[0] ? 'yes' : 'no'} pickLabel={picked.label}
+          selectedDepth={{ assetId: draft.assetId, conditionId: draft.conditionId, expectedPrice: draft.expectedPrice, book: picked.book }}
           question={detail.question} currentPrice={picked.price} amount={amount} onAmountChange={setAmount}
           executableAvgPrice={quote.executable ? quote.averagePrice : null} minimumOrderSize={picked.book?.minOrderSize}
           availableCash={null} guardrail={preview} onClose={close} onConfirm={() => {}} />

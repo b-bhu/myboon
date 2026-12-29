@@ -14,6 +14,8 @@ const scopes = {
 } as const;
 export type SearchScope = keyof typeof scopes;
 export const searchScopes = Object.keys(scopes) as SearchScope[];
+export const scopeTag = (scope: SearchScope) => scopes[scope] || undefined;
+export const releaseTags = ['releases', 'economic-releases', 'earnings', 'token-launch'] as const;
 export type SearchCriteria = { text: string; scope: SearchScope; shortcut: 'Live' | 'Today' | 'Settled' | null; finder?: Finder };
 export type SearchCursor = CatalogSearchOptions['cursor'];
 export type SearchLine = {
@@ -23,6 +25,7 @@ export type SearchLine = {
   volume: number | null;
   eventTime: number;
   closeTime: number;
+  source?: { id: string; title: string };
   release: boolean;
   status: 'Open' | 'Live' | 'Suspended' | 'Closed' | 'Settled' | 'Upcoming';
   choices: { label: string; target: PolymarketInspectionTarget | null; probability: number | null;
@@ -61,17 +64,23 @@ function inScope(event: Match, scope: SearchScope) {
   return tags.has(scopes[scope]) || tags.has(scope.toLowerCase());
 }
 
-function status(root: Match, event: Match, m: Market, now: Date): SearchLine['status'] {
+function status(root: Match, event: Match, m: Market, now: Date, closeTime: number): SearchLine['status'] {
   const resolution = m.resolution;
   if (resolution.resolutionStatus === 'resolved' || ['resolved', 'settled'].includes(resolution.umaResolutionStatus ?? '')) {
     return 'Settled';
   }
-  if ([root, event].some(e => e.state.ended || e.state.closed || kickoff(e.schedule.endDate) <= now.getTime())
-    || m.state.closed || m.state.closedTime || kickoff(m.state.endDate) <= now.getTime()) return 'Closed';
+  if ([root, event].some(e => e.state.ended || e.state.closed)
+    || m.state.closed || m.state.closedTime || closeTime <= now.getTime()) return 'Closed';
   if (!open(m) || m.resolution.umaResolutionStatus ||
     [root, event].some(e => !e.state.active || e.state.closed !== false || e.state.archived)) return 'Suspended';
   if (isFastRound(event)) return isCurrentRound(event, now) ? 'Live' : 'Upcoming';
   return root.state.live || event.state.live ? 'Live' : 'Open';
+}
+
+// Reject partial dates and local timestamps: neither identifies a UTC instant.
+function instant(value?: string | null) {
+  return value && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d(?::?\d\d)?)$/i.test(value)
+    ? kickoff(value) : NaN;
 }
 
 function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now: Date, expandedSource = false) {
@@ -81,12 +90,17 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
     for (const m of event.markets) {
       const sides = matchedSides(terms, root, event, m);
       if (!sides.length) continue;
-      const state = status(root, event, m, now);
+      const eventTime = [m.sports.gameStartTime, event.schedule.startTime, root.schedule.startTime]
+        .map(instant).find(Number.isFinite) ?? NaN;
+      // Some live sports contracts repeat kickoff as endDate. A separate
+      // deadline or an explicit closure still wins over a live event flag.
+      const playing = fixture && (event.state.live || root.state.live) && open(m);
+      const ends = [m.state.endDate, event.schedule.endDate, root.schedule.endDate]
+        .map(instant).filter(at => Number.isFinite(at) && !(playing && at === eventTime));
+      const closeTime = ends.length ? Math.min(...ends) : NaN;
+      const state = status(root, event, m, now, closeTime);
       if (criteria.shortcut === 'Settled' && state !== 'Settled') continue;
       if (criteria.shortcut === 'Live' && state !== 'Live') continue;
-      const eventTime = kickoff(m.sports.gameStartTime ?? event.schedule.startTime ?? root.schedule.startTime);
-      const ends = [m.state.endDate, event.schedule.endDate, root.schedule.endDate].map(kickoff).filter(Number.isFinite);
-      const closeTime = ends.length ? Math.min(...ends) : NaN;
       const at = Number.isFinite(eventTime) ? eventTime : closeTime;
       if (criteria.shortcut === 'Today' && Math.floor(at / 86_400_000) !== Math.floor(now.getTime() / 86_400_000)) continue;
       const fast = isFastRound(event);
@@ -113,7 +127,8 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
         id, label: [title, detail, date].filter(Boolean).join('\n'), status: state, choices, eventTime, closeTime,
         volume: Number.isFinite(volume) && volume >= 0 ? volume : null,
         format: marketFormat(event, m, fast),
-        release: event.tags.some(t => ['releases', 'economic-releases', 'earnings', 'token-launch'].includes(t.slug ?? '')),
+        source: { id: event.id, title: event.title || event.slug || root.title || 'Event unavailable' },
+        release: Number.isFinite(instant(event.schedule.startTime)) && event.tags.some(t => releaseTags.some(tag => tag === t.slug)),
       });
     }
   }
@@ -122,6 +137,15 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
     title: root.title || root.slug || 'Event unavailable', image: root.image || root.icon,
     fixture, expandedSource, failed: false, lines: [...lines.values()],
   } satisfies SearchGroup;
+}
+
+/** Calendar pages contain complete SDK events. Reuse the same contract
+ * identities and side validation without collapsing independent fixtures. */
+export function calendarGroup(event: Match, scope: SearchScope, now: Date) {
+  if (!inScope(event, scope)) return null;
+  const group = groupLines({ root: event, events: [event], fixture: sport(event) },
+    { text: '', scope, shortcut: null }, searchTerms(''), now);
+  return { ...group, id: event.id };
 }
 
 export function mergeSearchGroups(previous: SearchGroup[], incoming: SearchGroup[]) {
