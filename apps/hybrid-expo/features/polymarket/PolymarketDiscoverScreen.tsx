@@ -19,6 +19,9 @@ import {
 import Svg, { Line, Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionTray } from '@/components/ui/ActionTray';
+import { ManagePins, MoreDirectory, usePins, windows, type Shortcut as MoreShortcut } from './MoreDirectory';
+import { defaults } from './catalog/marketFinder';
+import type { FinderCriteria } from './catalog/savedSearches';
 import { UniversalSearch } from './UniversalSearch';
 import { destinations, useNavigationSession, type Destination } from './navigationSession';
 import { BrowseHeader, BrowseCarousel, BrowseRows, useBrowseBack, type BrowseRow } from './PolymarketBrowseShell';
@@ -754,7 +757,25 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
   const [calendar, setCalendar] = useState(false);
   const calendarRef = useRef<View>(null);
   const finderBack = useRef<(() => boolean) | null>(null);
-  const marketsRef = useRef<View>(null);
+  const pins = usePins(walletKey, preview);
+  const [initialCriteria, setInitialCriteria] = useState<FinderCriteria>();
+  const restoreSearch = useRef<RefObject<View | null> | null>(null);
+  function openFinder(name: MoreShortcut, trigger: RefObject<View | null>) {
+    const all = name === 'All markets';
+    const dated = !all && name !== 'Search';
+    const category = state.category;
+    const scope = all || !category ? 'Everywhere' : category;
+    const window = name in windows ? windows[name as keyof typeof windows] : 'all';
+    setInitialCriteria({
+      text: '', scope, ...(scope !== 'Everywhere' && state.segment && { topic: state.segment }),
+      finder: { ...defaults(all), window, ...(dated && { sort: 'soon' as const }) },
+      ...(dated && { milestone: 'all' as const }),
+    });
+    restoreSearch.current = trigger;
+    setCalendar(dated);
+    setAllMarkets(all);
+    setSearchOpen(true);
+  }
   const [leagueOpen, setLeagueOpen] = useState(false);
   const [leagueQuery, setLeagueQuery] = useState('');
   const [showAllLive, setShowAllLive] = useState(false);
@@ -770,6 +791,7 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       if (finderBack.current?.()) return true;
       setSearchOpen(false);
     }
+    else if (pins.manage) pins.setManage(false);
     else if (leagueOpen) {
       setLeagueOpen(false);
       setLeagueQuery('');
@@ -778,7 +800,7 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       closeTrending();
     } else return false;
     return true;
-  }, [searchOpen, leagueOpen, trending, closeTrending]);
+  }, [searchOpen, leagueOpen, trending, closeTrending, pins]);
   const { remember, tabs, onBack, leaguesRef, leagueCards, leagueInvoker } = useBrowseBack(preview, session, dismissSheet);
   useFocusEffect(useCallback(() => {
     if (!preview) return;
@@ -1048,25 +1070,6 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       else leagueCards.current.delete(id);
     };
     if (stale) rows.push({ id: 'prices', content: stale });
-    if (destination === 'More') {
-      rows.push({ id: 'directory', content: (
-        <View style={styles.previewList}>
-          <Pressable ref={marketsRef} accessibilityRole="button" accessibilityLabel="All markets"
-            style={styles.searchResultRow} onPress={() => { setCalendar(false); setAllMarkets(true); setSearchOpen(true); }}>
-            <MaterialIcons name="manage-search" size={22} color={tokens.colors.accent} />
-            <Text style={styles.searchResultTitle}>All markets</Text>
-          </Pressable>
-          <Pressable ref={calendarRef} accessibilityRole="button" accessibilityLabel="Calendar"
-            style={styles.searchResultRow} onPress={() => { setCalendar(true); setAllMarkets(false); setSearchOpen(true); }}>
-            <MaterialIcons name="calendar-today" size={22} color={tokens.colors.accent} />
-            <Text style={styles.searchResultTitle}>Calendar</Text>
-          </Pressable>
-          {destinations.filter(name => name !== 'More').map(name => (
-            <SearchRow key={name} title={name} mark={name[0]} subtitle={'Browse ' + name.toLowerCase()} onPress={() => select(name)} />
-          ))}
-        </View>
-      ) });
-    }
     const ids = [...(round ? [round.slug] : []), ...featured.map(item => item.id)];
     if (ids.length) {
       const slideWidth = width - 32;
@@ -1174,16 +1177,25 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <View
           style={styles.scroll}
-          accessibilityElementsHidden={searchOpen || leagueOpen}
-          importantForAccessibility={searchOpen || leagueOpen ? 'no-hide-descendants' : 'auto'}
+          accessibilityElementsHidden={searchOpen || leagueOpen || pins.manage}
+          importantForAccessibility={searchOpen || leagueOpen || pins.manage ? 'no-hide-descendants' : 'auto'}
         >
           <BrowseHeader
-            session={trending ? { ...session, select: name => { closeTrending(); select(name); } } : session}
+            pins={pins.tabs}
+            session={trending ? { ...session, select: name => { closeTrending(); select(name); },
+              openCategory: id => { closeTrending(); session.openCategory(id); } } : session}
             onBack={onBack}
             tabs={tabs}
             title={trending ? 'Trending predictions' : leagueTitle}
             searchRef={searchRef}
-            onSearch={() => { setCalendar(false); setAllMarkets(false); setSearchOpen(true); }}
+            onSearch={() => {
+              if (destination === 'More') return openFinder('Search', searchRef);
+              restoreSearch.current = null;
+              setInitialCriteria(undefined);
+              setCalendar(false);
+              setAllMarkets(false);
+              setSearchOpen(true);
+            }}
             connected={Boolean(walletKey)}
           />
           {trending ? (
@@ -1206,6 +1218,8 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
                   </Pressable>
                 ) : !trending.items.some(available) ? <Text style={styles.priceStatus}>No trending predictions</Text> : null}
             />
+          ) : destination === 'More' ? (
+            <MoreDirectory session={session} model={pins} bottom={insets.bottom} open={openFinder} />
           ) : destination === 'Crypto' ? (
             <CryptoHub session={session} bottom={insets.bottom} remember={remember} />
           ) : destination === 'World' ? (
@@ -1217,7 +1231,9 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
             <SportsHub session={session} bottom={insets.bottom} remember={remember} fallback={browseList} />
           ) : browseList}
         </View>
+        <ManagePins model={pins} />
         <UniversalSearch
+          initialCriteria={initialCriteria}
           visible={searchOpen}
           allMarkets={allMarkets}
           calendar={calendar}
@@ -1226,7 +1242,7 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
           onInspect={() => { inspectingSearch.current = true; }}
           destination={destination}
           walletKey={walletKey}
-          restoreFocusRef={calendar ? calendarRef : allMarkets ? marketsRef : searchRef}
+          restoreFocusRef={restoreSearch.current ?? (calendar ? calendarRef : searchRef)}
         />
         <ActionTray
           visible={leagueOpen}
