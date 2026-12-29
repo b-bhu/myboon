@@ -13,6 +13,7 @@ grant usage on schema atlas to market_analyst_worker;
 create table atlas.market_checkpoints (
   instrument text primary key,
   observed_through bigint,
+  bootstrap_from bigint,
   attempted_at bigint,
   starvation bigint not null default 0,
   deferred_at bigint,

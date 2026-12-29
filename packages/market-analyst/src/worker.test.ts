@@ -58,7 +58,11 @@ it('handles half-hour opens, shortened sessions, closed days and prior trading s
   });
   const market:Instrument={...m,schedule:{verified:true,from:end-25*DAY,until:end+DAY,sessions}};
   const slots=expected(market,end,null);
-  expect(slots.length).toBe(14*4+2);
+  expect(slots.length).toBe(15*4+2);
+  const earlyClose = sessions.map((s,i)=>i===10 ? {...s,close:s.open+2*HOUR}
+    : {...s,close:s.open+4*HOUR});
+  const today=expected({...market,schedule:{verified:true,from:end-25*DAY,until:end+DAY,sessions:earlyClose}},end,null);
+  expect(today.filter(s=>s.index===3 && s.session!==earlyClose.at(-1)!.open)).toHaveLength(14);
   expect(slots.at(-1)).toMatchObject({index:1,close:end-150*MINUTE});
   expect(expected(market,end,slots.at(-1)!.close)).toEqual([]);
   expect(expected(market,end+DAY,null)).toEqual([]);

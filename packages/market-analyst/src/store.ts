@@ -1,8 +1,8 @@
 import type pg from 'pg';
 import { randomUUID } from 'node:crypto';
-import { DAY, MINUTE, type Target, type Window } from './windows.js';
+import { DAY, MINUTE, expected, type Target, type Window } from './windows.js';
 
-export type Lease = { token: string; through: number | null };
+export type Lease = { token: string; through: number | null; bootstrapFrom: number | null };
 export type Limits = { budget: number; provider: number; concurrency: number };
 type Outcome = { reason: string; windows: Window[]; through: number | null; retryAfter?: number };
 
@@ -54,9 +54,13 @@ export async function claim(pool: pg.Pool, target: Target, hour: number, now: nu
     const token = randomUUID();
     await c.query(`insert into atlas.market_attempts(lease,instrument,provider,hour_ms,attempted_at)
       values($1,$2,$3,$4,$5)`,[token,key,provider,hour,now]);
+    // Preserve the lower bound across restarts even when the very first
+    // requested candle is missing. It is not a confirmed checkpoint.
+    const bootstrapFrom = r.bootstrap_from === null
+      ? expected(target.instrument,hour,null)[0]?.start ?? null : Number(r.bootstrap_from);
     await c.query(`update atlas.market_checkpoints set lease=$2, lease_until=$3, attempted_at=$4,
-      reason='started', starvation=0 where instrument=$1`,[key,token,now+2*MINUTE,now]);
-    return { token, through: r.observed_through === null ? null : Number(r.observed_through) };
+      bootstrap_from=$5, reason='started', starvation=0 where instrument=$1`,[key,token,now+2*MINUTE,now,bootstrapFrom]);
+    return { token, bootstrapFrom, through: r.observed_through === null ? null : Number(r.observed_through) };
   });
 }
 

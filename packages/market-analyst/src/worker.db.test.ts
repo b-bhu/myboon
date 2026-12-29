@@ -72,6 +72,26 @@ describe.skipIf(!url)('isolated worker',()=>{
     expect(await rows('select 1 from atlas.market_attempts')).toHaveLength(2);
     await expect(rows('select * from atlas.signals')).rejects.toMatchObject({code:'42501'});
   });
+  it('repairs an incomplete four-hour window even if its final hour was complete',async()=>{
+    await run();
+    missing=hour-HOUR;
+    now+=HOUR;
+    expect((await run()).counts).toMatchObject({gap:1});
+    expect((await rows('select observed_through from atlas.market_checkpoints'))[0].observed_through).toBe(String(hour));
+    missing=undefined;
+    now+=HOUR;
+    await run();
+    expect(await rows('select 1 from atlas.market_observations where duration=4 and close_ms='+(hour+HOUR))).toHaveLength(1);
+  });
+  it('retains the initial bootstrap start across a first-bar gap',async()=>{
+    missing=hour-340*HOUR;
+    await run();
+    expect((await rows('select observed_through from atlas.market_checkpoints'))[0].observed_through).toBeNull();
+    missing=undefined;
+    now+=HOUR;
+    await run();
+    expect(await rows('select 1 from atlas.market_observations where close_ms='+(hour-339*HOUR))).toHaveLength(2);
+  });
   it('expires a crashed lease, rejects stale commits and rolls back the checkpoint with a bad write',async()=>{
     const cfg=config(), [target]=await queue(pool,resolveTargets(cfg.allow,cfg.registry).targets,hour);
     const lost=(await claim(pool,target,hour,now,cfg))!;

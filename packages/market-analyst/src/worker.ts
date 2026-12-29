@@ -36,7 +36,7 @@ function retryAt(value: string | null, now: number) {
 type Deps = { pool: pg.Pool; clock: () => number; request: typeof fetch };
 async function observe({request,clock}: Deps, target: Target, lease: Lease, end: number) {
   const m = target.instrument;
-  const slots = expected(m,end,lease.through);
+  const slots = expected(m,end,lease.through ?? lease.bootstrapFrom);
   const empty = { windows: [], through: lease.through };
   if (!slots.length) return { ...empty, reason: m.schedule !== 'continuous' &&
     (m.schedule.from > end || m.schedule.until <= end) ? 'no_calendar' : 'closed' };
@@ -56,9 +56,11 @@ async function observe({request,clock}: Deps, target: Target, lease: Lease, end:
     const points = await adapters[m.provider](m,range,AbortSignal.timeout(10_000));
     const windows = collect(target,eligible,points,clock(),end);
     const hours = new Set(windows.filter(w=>w.duration===1).map(w=>w.close));
+    const fourHours = new Set(windows.filter(w=>w.duration===4).map(w=>w.close));
     let through = lease.through;
     for (const slot of eligible) {
-      if (!hours.has(slot.close)) break;
+      const needsFour = slot.session === null || slot.index >= 3;
+      if (!hours.has(slot.close) || (needsFour && !fourHours.has(slot.close))) break;
       through = slot.close;
     }
     // No advance over a gap. The next check refetches the missing interval,

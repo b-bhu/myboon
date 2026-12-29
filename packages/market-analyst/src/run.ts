@@ -11,9 +11,10 @@ async function main() {
   const pool = new pg.Pool({ connectionString, max:config.concurrency, connectionTimeoutMillis:5000, statement_timeout:30000 });
   try {
     do {
-      console.log(JSON.stringify(await runCycle(config,{pool,clock:Date.now,request:fetch})));
-      if (process.argv.includes('--once')) break;
-      await wait(HOUR - Date.now()%HOUR + 5000);
+      const result = await runCycle(config,{pool,clock:Date.now,request:fetch});
+      console.log(JSON.stringify(result));
+      if (process.argv.includes('--once') || result.mode === 'disabled') break;
+      await wait(Math.max(0,result.end + HOUR + 5000 - Date.now()));
     } while (true);
   } finally { await pool.end(); }
 }

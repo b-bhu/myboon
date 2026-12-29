@@ -41,8 +41,15 @@ export function expected(m: Instrument, end: number, checkpoint: number | null):
   }
   if (end < schedule.from || end >= schedule.until) return [];
   const sessions = schedule.sessions.filter(s => s.open < end && s.close > end - 35 * DAY);
-  const recent = checkpoint === null ? sessions.slice(-15) : sessions;
-  return recent.flatMap(s => {
+  // A short session cannot consume a place in the baseline for a later
+  // slot. Start at the earliest session needed for any hourly slot.
+  let first = 0;
+  if (checkpoint === null) {
+    const longest = Math.max(0,...sessions.map(s=>Math.floor((s.close-s.open)/HOUR)));
+    const complete = sessions.filter(s=>s.close-s.open >= longest*HOUR);
+    first = Math.max(0,sessions.indexOf(complete.at(-15)!));
+  }
+  return sessions.slice(first).flatMap(s => {
     const slots: Slot[] = [];
     for (let start = s.open, index = 0; start + HOUR <= Math.min(end, s.close); start += HOUR, index++) {
       if (start + HOUR > (checkpoint ?? 0) && start >= end - 35 * DAY)
