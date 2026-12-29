@@ -1,4 +1,4 @@
-import { OrderResponseErrorCode, OrderSide, OrderType, PositionStatus } from '@polymarket/client';
+import { OrderResponseErrorCode, OrderSide, OrderType, PositionStatus, SignatureType, WalletType } from '@polymarket/client';
 import { fetchBalanceAllowance, fetchTransaction } from '@polymarket/client/actions';
 import type { Activity, Position, SecureClient, TransactionHandle } from '@polymarket/client';
 import { resolveApiBaseUrl, fetchWithTimeout } from '@/lib/api';
@@ -150,6 +150,16 @@ export interface PlaceBetResult extends PolymarketOperationMeta {
   tradeIds?: string[];
 }
 
+function orderSignatureType(walletType: WalletType) {
+  switch (walletType) {
+    case WalletType.EOA: return SignatureType.EOA;
+    case WalletType.POLY_PROXY: return SignatureType.POLY_PROXY;
+    case WalletType.GNOSIS_SAFE: return SignatureType.POLY_GNOSIS_SAFE;
+    case WalletType.DEPOSIT_WALLET: return SignatureType.POLY_1271;
+    default: return null;
+  }
+}
+
 /** Preview only. Keep the SDK signature in memory and separate signing from
  * submission so a delayed wallet prompt cannot authorize a changed review. */
 export async function postReviewedOrder(
@@ -158,7 +168,14 @@ export async function postReviewedOrder(
   attempt: DispatchContext, verify: () => Promise<boolean>,
   accepted?: (ack: Extract<Awaited<ReturnType<SecureClient['postOrder']>>, { ok: true }>) => void,
 ): Promise<OperationResult> {
+  const { walletType } = client.account;
+  const signatureType = orderSignatureType(walletType);
+  if (signatureType === null) return 'failed';
+  // For deposit wallets the SDK embeds the contract as the order signer,
+  // while the authenticated account signer remains the connected EOA.
+  const orderSigner = signatureType === SignatureType.POLY_1271 ? owner.wallet : owner.signer;
   const valid = () => attempt.current() && Date.now() < expected.expires &&
+    client.account.walletType === walletType &&
     owner.signer.toLowerCase() === client.account.signer.toLowerCase() &&
     owner.wallet.toLowerCase() === client.account.wallet.toLowerCase() &&
     (params.orderType !== 'GTD' || validGtd(params.expiration, Date.now()));
@@ -177,6 +194,7 @@ export async function postReviewedOrder(
         size: params.size!, price: params.price, expiration: params.expiration,
       });
   if (!valid() || signed.maker.toLowerCase() !== owner.wallet.toLowerCase() ||
+      signed.signatureType !== signatureType || signed.signer?.toLowerCase() !== orderSigner.toLowerCase() ||
       signed.tokenId !== params.tokenID || signed.side !== params.side || signed.orderType !== params.orderType ||
       signed.expiration !== (params.expiration ?? 0) || signed.builder !== expected.builder ||
       signed.makerAmount !== String(expected.maker) || signed.takerAmount !== String(expected.taker) ||
@@ -195,6 +213,7 @@ export async function postReviewedOrder(
       case OrderResponseErrorCode.POST_ONLY_MODE:
       case OrderResponseErrorCode.FOK_NOT_FILLED:
       case OrderResponseErrorCode.FAK_NOT_FILLED:
+      case OrderResponseErrorCode.CANCELED:
         return 'failed';
       default:
         return 'pending';

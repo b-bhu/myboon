@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { CancelledSigningError, type SecureClient } from '@polymarket/client';
+import { CancelledSigningError, SignatureType, WalletType, type SecureClient } from '@polymarket/client';
 import { resolvePolygonRpcUrl } from '@/lib/rpc';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -239,13 +239,14 @@ test('live review path revalidates around the signer, preserves FOK/GTD terms an
     const disk = store();
     const journal = guard.createOperationGuard(disk, yes);
     const signed = { maker: owner.wallet, side: 'BUY', tokenId: target.assetId, makerAmount: '3000000', takerAmount: '10000000',
+      signer: owner.wallet, signatureType: SignatureType.POLY_1271,
       expiration: mode === 'limit' ? deadline : 0, orderType: mode === 'limit' ? 'GTD' : 'FOK',
       builder: 'fixture', signature: 'SECRET' };
     const requests: unknown[] = [];
     let update = () => { availableCash = 1; };
     const sign = async (request: unknown) => { requests.push(request); update(); return signed; };
     const client = {
-      account: owner, createMarketOrder: sign, createLimitOrder: sign,
+      account: { ...owner, walletType: WalletType.DEPOSIT_WALLET }, createMarketOrder: sign, createLimitOrder: sign,
       postOrder: async (order: unknown) => {
         sent++;
         assert.equal(order, signed);
@@ -279,21 +280,59 @@ test('live review path revalidates around the signer, preserves FOK/GTD terms an
   }
 });
 
-test('an unknown or new rejection code is ambiguous. Only a definite refusal allows another review', async t => {
+test('reviewed orders bind the SDK signature type and signer to the original account kind', async t => {
   const { postReviewedOrder } = protectedSdk(t);
-  for (const code of ['unknown', 'new_code', 'fok_not_filled']) {
+  for (const [walletType, signatureType] of [
+    [WalletType.DEPOSIT_WALLET, SignatureType.POLY_1271],
+    [WalletType.POLY_PROXY, SignatureType.POLY_PROXY],
+    [WalletType.GNOSIS_SAFE, SignatureType.POLY_GNOSIS_SAFE],
+    [WalletType.EOA, SignatureType.EOA],
+  ] as const) {
+    const account = { ...owner, walletType, wallet: walletType === WalletType.EOA ? owner.signer : owner.wallet };
+    const expectedSigner = walletType === WalletType.DEPOSIT_WALLET ? account.wallet : account.signer;
+    const params = { side: 'BUY' as const, orderType: 'FOK' as const, tokenID: target.assetId, amount: 3, maxSpend: 3, price: .3 };
+    let posted = 0;
+    const invoke = async (signer: string, type: SignatureType, change = false) => {
+      const journal = guard.createOperationGuard(store(), yes);
+      const client = {
+        account: { ...account, walletType: walletType as WalletType },
+        createMarketOrder: async () => {
+          if (change) client.account.walletType = walletType === WalletType.EOA ? WalletType.POLY_PROXY : WalletType.EOA;
+          return { ...params, maker: account.wallet, tokenId: target.assetId, expiration: 0, signer, signatureType: type,
+            builder: 'fixture', makerAmount: '3000000', takerAmount: '10000000' };
+        },
+        postOrder: async () => { posted++; return { ok: true, orderId: 'fresh' }; },
+      };
+      return (await journal.start(guard.orderIntent(account, 'buy', target), null, yes, ctx =>
+        postReviewedOrder(client as unknown as SecureClient, account, params, {
+          maker: 3_000_000n, taker: 10_000_000n, builder: 'fixture', expires: Date.now() + 15_000,
+        }, ctx, async () => true)))?.state;
+    };
+    assert.equal(await invoke(expectedSigner === owner.wallet ? owner.signer : owner.wallet, signatureType), 'failed');
+    assert.equal(await invoke(expectedSigner, signatureType === SignatureType.EOA ? SignatureType.POLY_1271 : SignatureType.EOA), 'failed');
+    assert.equal(await invoke(expectedSigner, signatureType, true), 'failed');
+    assert.equal(posted, 0);
+    assert.equal(await invoke(expectedSigner.toUpperCase(), signatureType), 'accepted');
+    assert.equal(posted, 1);
+  }
+});
+
+test('placement cancellation is definitive, unknown responses remain pending', async t => {
+  const { postReviewedOrder } = protectedSdk(t);
+  for (const code of ['unknown', 'new_code', 'fok_not_filled', 'canceled']) {
     const journal = guard.createOperationGuard(store(), yes);
     const params = { side: 'BUY' as const, orderType: 'FOK' as const, tokenID: target.assetId, amount: 3, maxSpend: 3, price: .3 };
     const client = {
-      account: owner,
+      account: { ...owner, walletType: WalletType.DEPOSIT_WALLET },
       createMarketOrder: async () => ({ ...params, maker: owner.wallet, tokenId: target.assetId, expiration: 0,
+        signer: owner.wallet, signatureType: SignatureType.POLY_1271,
         builder: 'fixture', makerAmount: '3000000', takerAmount: '10000000' }),
       postOrder: async () => ({ ok: false, code }),
     } as unknown as SecureClient;
     const result = await journal.start(buy, null, yes, ctx => postReviewedOrder(client, owner, params, {
       maker: 3_000_000n, taker: 10_000_000n, builder: 'fixture', expires: Date.now() + 15_000,
     }, ctx, async () => true));
-    assert.equal(result?.state, code === 'fok_not_filled' ? 'failed' : 'pending');
+    assert.equal(result?.state, code === 'fok_not_filled' || code === 'canceled' ? 'failed' : 'pending');
   }
 });
 
