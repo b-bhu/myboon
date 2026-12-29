@@ -183,6 +183,7 @@ export function usePolymarketPortfolioData({
         if (accountOverview) {
           if (('incomplete' in orders && orders.incomplete) || !ordersRead?.fresh ||
               ordersRead.scope !== scope || ordersRead.data !== openOrders ||
+              (ordersRead.data.current && !ordersRead.data.current()) ||
               !sameOrders(openOrders, orders)) await refresh(false, orders);
           return;
         }

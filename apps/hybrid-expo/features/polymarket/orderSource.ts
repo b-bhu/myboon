@@ -43,7 +43,10 @@ export async function readOrderSnapshot(
     });
     // Save unknown venue IDs before the network read. An offline restart
     // must not turn an unresolved private placement into an empty snapshot.
-    const staged = JSON.stringify({ ...previous, hints: [...hints] });
+    // Omit ambiguous counterparty legs until a wallet row or placement
+    // establishes ownership. These are never a reason to fetch a new ID.
+    const owned = new Set(previous.rows.map(order => order.id));
+    const staged = JSON.stringify({ ...previous, hints: [...hints].filter(([id, hint]) => !hint.knownOnly || owned.has(id)) });
     if (signals?.size && staged !== raw) await AsyncStorage.setItem(key, staged);
     check();
     const [rows, attempts] = await Promise.all([list(owner.wallet), operations.list(owner)]);

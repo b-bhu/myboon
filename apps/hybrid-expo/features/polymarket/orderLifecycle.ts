@@ -60,7 +60,13 @@ function combine(previous: OpenOrder | undefined, row: OpenOrder): OpenOrder {
 
 // A confirmed allocation is a lower bound, never additive to a cumulative
 // order update. Persist IDs to deduplicate delivery across reconnects.
-export type OrderHint = { matched: number; closed: boolean; rejected?: boolean; fills?: [string, number][] };
+type LegIdentity = { condition: string; asset: string; side: string };
+export type OrderHint = {
+  matched: number; closed: boolean; rejected?: boolean; fills?: [string, number][];
+  // Without an explicit role and address, the private event can describe
+  // either participant. It may constrain an owned order, never introduce one.
+  knownOnly?: LegIdentity;
+};
 export function mergeOrderHints(before: OrderHint | undefined, hint: OrderHint): OrderHint {
   const fills = new Map(before?.fills);
   for (const [id, size] of hint.fills ?? []) fills.set(id, Math.max(fills.get(id) ?? 0, size));
@@ -70,11 +76,14 @@ export function mergeOrderHints(before: OrderHint | undefined, hint: OrderHint):
     matched: Math.max(before?.matched ?? 0, hint.matched, numberOf(total)),
     closed: !!before?.closed || hint.closed, rejected: !!before?.rejected || !!hint.rejected,
     ...(fills.size && { fills: [...fills] }),
+    ...((!before || before.knownOnly) && hint.knownOnly && { knownOnly: hint.knownOnly }),
   };
 }
 
 function agrees(row: OpenOrder, hint: OrderHint) {
-  return Number(row.size_matched) >= hint.matched && (!hint.closed || terminal(row)) &&
+  const leg = hint.knownOnly;
+  return (!leg || (row.asset_id === leg.asset && row.side === leg.side && row.market.toLowerCase() === leg.condition)) &&
+    Number(row.size_matched) >= hint.matched && (!hint.closed || terminal(row)) &&
     (!hint.rejected || disposition(row) === 'Rejected');
 }
 
@@ -85,11 +94,17 @@ function observeFills(client: SecureClient, hints: Map<string, OrderHint>, p: Re
   try { wallet = client.account.wallet.toLowerCase(); } catch { return; }
   const record = (leg: Record<string, unknown>, id: unknown, amount: unknown) => {
     if (!wallet || typeof id !== 'string' || !id || !units(Number(amount)) ||
-        String(leg.makerAddress).toLowerCase() !== wallet) return;
-    hints.set(id, mergeOrderHints(hints.get(id), { matched: 0, closed: false, fills: [[trade, Number(amount)]] }));
+        (leg.makerAddress != null && String(leg.makerAddress).toLowerCase() !== wallet)) return;
+    let knownOnly: LegIdentity | undefined;
+    if (p.traderSide == null || leg.makerAddress == null) {
+      if (typeof p.conditionId !== 'string' || !p.conditionId || typeof leg.assetId !== 'string' ||
+          !leg.assetId || (leg.side !== 'BUY' && leg.side !== 'SELL')) return;
+      knownOnly = { condition: p.conditionId.toLowerCase(), asset: leg.assetId, side: leg.side };
+    }
+    hints.set(id, mergeOrderHints(hints.get(id), { matched: 0, closed: false, fills: [[trade, Number(amount)]], knownOnly }));
   };
-  if (p.traderSide === 'TAKER') record(p, p.takerOrderId, p.size);
-  if (p.traderSide === 'MAKER' && Array.isArray(p.makerOrders)) {
+  if (p.traderSide === 'TAKER' || p.traderSide == null) record(p, p.takerOrderId, p.size);
+  if ((p.traderSide === 'MAKER' || p.traderSide == null) && Array.isArray(p.makerOrders)) {
     for (const maker of p.makerOrders) {
       if (maker && typeof maker === 'object') record(maker, maker.orderId, maker.matchedAmount);
     }
@@ -160,6 +175,10 @@ export async function reconcileOrders(
   }
   for (const [id, hint] of hints) {
     const row = rows.get(id);
+    if (hint.knownOnly && !row && !placements.has(id) && !pending.has(id)) {
+      hints.delete(id);
+      continue;
+    }
     if (!row || !agrees(row, hint)) lookup.add(id);
     else if (!hint.fills) hints.delete(id);
   }

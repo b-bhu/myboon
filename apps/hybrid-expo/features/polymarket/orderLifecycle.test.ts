@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createRequire } from 'node:module';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { SecureClient } from '@polymarket/client';
@@ -156,7 +157,7 @@ function harness() {
   }, environment);
   const state = {
     order: { ...buy }, truncated: false, missing: false, owner: owner.wallet, sends: 0, unreadable: false,
-    refresh: () => {}, event: () => {},
+    refresh: () => {}, event: () => {}, exact: [] as string[],
   };
   const remote = () => ({
     id: state.order.id, assetId: state.order.asset_id, conditionId: state.order.market, side: state.order.side,
@@ -170,7 +171,8 @@ function harness() {
       yield { items: [], hasMore: true };
       yield { items: state.missing ? [] : [remote()], hasMore: false, limitReached: state.truncated };
     },
-    async fetchOrder() {
+    async fetchOrder({ orderId }: { orderId: string }) {
+      state.exact.push(orderId);
       if (state.unreadable) throw Error('Missing');
       return remote();
     },
@@ -305,6 +307,46 @@ test('confirmed own maker allocations survive late cancellation, duplicate deliv
     makerOrders: [{ makerAddress: 'foreign', orderId: 'theirs', matchedAmount: '5' }] } });
   assert.deepEqual([...life.orderSignals(taker)!.keys()], ['ours']);
 });
+
+// Parse the wire format through the exact bindings used by the installed
+// SDK. The venue can independently omit either the role or the address.
+const sdk = createRequire(createRequire(import.meta.url).resolve('@polymarket/client'));
+const { UserTradeEventSchema } = sdk('@polymarket/bindings/subscriptions');
+
+for (const role of ['MAKER', 'TAKER']) {
+  test(role + ' confirmed fill with nullable role or address cannot release a stale cancellation', async () => {
+    for (const proof of ['address', 'role', 'neither']) {
+      const { api, client, state } = harness();
+      state.order = { ...sell, size_matched: '0' };
+      await api.fetchOpenOrders(client);
+      const maker = role === 'MAKER';
+      const address = proof === 'address' ? owner.wallet : null;
+      const trade = UserTradeEventSchema.parse({
+        event_type: 'trade', type: 'TRADE', id: 'fill', trader_side: proof === 'role' ? role : null,
+        taker_order_id: maker ? 'opposite' : sell.id, maker_address: maker ? null : address,
+        market: sell.market, asset_id: sell.asset_id, side: maker ? 'BUY' : 'SELL',
+        price: sell.price, size: '4', status: 'CONFIRMED', owner: 'key', timestamp: '1777458201000',
+        maker_orders: [{ order_id: maker ? sell.id : 'opposite', maker_address: maker ? address : null,
+          asset_id: sell.asset_id, side: maker ? 'SELL' : 'BUY', price: sell.price, matched_amount: '4', owner: 'key' }],
+      });
+      assert.equal(trade.payload.traderSide, proof === 'role' ? role : null);
+      assert.equal(trade.payload.status, 'TRADE_STATUS_CONFIRMED');
+      for (let i = 0; i < 2; i++) life.noteOrderChange(client as unknown as SecureClient, trade);
+      state.missing = true;
+      state.order.status = 'CANCELED';
+      const lagging = await api.fetchOpenOrders(client, true);
+      assert.equal(lagging.incomplete, true, proof);
+      assert.equal(lagging.closedOrders.length, 0);
+      assert.equal(sharesAvailable(sell.asset_id, '10', lagging), null);
+      await assert.rejects(api.fetchOpenOrders({ ...client }), /pending verification/);
+      state.order.size_matched = '4';
+      const verified = await api.fetchOpenOrders({ ...client });
+      assert.equal(verified.incomplete, false);
+      assert.equal(verified.closedOrders[0].size_matched, '4', proof);
+      assert.deepEqual(state.exact, [sell.id, sell.id, sell.id], 'never query the counterparty order');
+    }
+  });
+}
 
 test('unlisted stream placement survives repeat reads and a restarted session until the exact ID resolves', async () => {
   const { api, client, state } = harness();
