@@ -8,6 +8,7 @@ import { AppProfileButton } from '@/components/AppProfileButton';
 import { POLYMARKET_REQUIREMENT } from '@/features/chain/chain.contract';
 import { useChainSigner } from '@/features/chain/useChainSigner';
 import { semantic, tokens } from '@/theme';
+import { AccessDraftScope } from './AccessDraftSheet';
 import { BinaryQuestion } from './BinaryQuestion';
 import { fetchBinaryDetail, sameBinaryTargets, type BinaryDetail } from './catalog/details';
 import { inspectMarket, inspectRound, parseRoundLink, type InspectedMarket, type RoundLink } from './inspection';
@@ -125,12 +126,12 @@ export function PolymarketInspectionScreen({ params, marketSlug }: { params: Rec
       />
       <ScrollView contentContainerStyle={styles.content}>
         {isPolymarketPreviewEnabled()
-          ? <Inspection
+          ? <AccessDraftScope><Inspection
               key={JSON.stringify([target, slug, owner, marketSlug])}
               target={target}
               slug={typeof slug === 'string' ? slug : undefined}
               marketSlug={marketSlug}
-            />
+            /></AccessDraftScope>
           : <Text style={styles.title}>Market unavailable</Text>}
       </ScrollView>
     </View>

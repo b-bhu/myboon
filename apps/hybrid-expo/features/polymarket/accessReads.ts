@@ -1,0 +1,82 @@
+import type { SecureClient } from '@polymarket/client';
+import { fetchMarketInfo } from '@polymarket/client/actions';
+import { fetchWithTimeout } from '@/lib/api';
+import { projectAccountOverview } from './accountOverview';
+import type { AccessEvidence } from './accessReturn';
+import { client } from './catalog/client';
+import { assetId, kickoff, open } from './catalog/model';
+import { isCurrentRound } from './catalog/rounds';
+import { fetchClobBalance, fetchOpenOrders, fetchPortfolio } from './polymarket.api';
+import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
+
+type SlugSelection = { slug: string; assetId: string; conditionId: string; roundSlug?: string };
+export type RequestedSelection = PolymarketInspectionTarget | SlugSelection;
+
+// Legacy fixture and fast cards know the contract and asset, but not always
+// the SDK protocol or side. Verify both from this event only.
+export async function resolveDraftSelection(request: RequestedSelection, sdk = client) {
+  const event = await sdk.fetchEvent('slug' in request ? { slug: request.slug } : { id: request.eventId });
+  if ('slug' in request && event.slug !== request.slug) return null;
+  const matches = event.markets.flatMap(m => {
+    if (m.conditionId !== request.conditionId || !m.version) return [];
+    return (['yes', 'no'] as const).filter(side => assetId(m, side) === request.assetId).map(side => ({ m, side }));
+  });
+  if (matches.length !== 1) return null;
+  const { m, side } = matches[0];
+  const target = parseInspectionTarget({
+    eventId: event.id, rootEventId: event.parentEventId ?? event.id,
+    marketId: m.id, version: m.version, assetId: request.assetId, conditionId: m.conditionId, side,
+    roundSlug: request.roundSlug,
+  });
+  if (!target || ('eventId' in request && (event.id !== request.eventId || target.rootEventId !== request.rootEventId
+    || target.marketId !== request.marketId || target.version !== request.version || target.side !== request.side))) return null;
+  const parent = event.parentEventId ? await sdk.fetchEvent({ id: event.parentEventId }) : event;
+  if (parent.id !== target.rootEventId || parent.parentEventId) return null;
+  const deadlines = [m.state.endDate, event.schedule.endDate, parent.schedule.endDate].map(kickoff).filter(Number.isFinite);
+  const cutoff = deadlines.length ? Math.min(...deadlines) : null;
+  if (request.roundSlug && (request.roundSlug !== event.slug || !isCurrentRound(event) || !cutoff)) return null;
+  const accepting = [event, parent].every(e => e.state.active && e.state.closed === false && !e.state.archived && !e.state.ended)
+    && open(m) && !m.state.closedTime && !m.resolution.umaResolutionStatus && m.resolution.resolutionStatus !== 'resolved'
+    && (cutoff == null || cutoff > Date.now());
+  return { target, cutoff, accepting };
+}
+
+export async function readVenueAccess(secure: SecureClient | null, wallet: string | null): Promise<AccessEvidence> {
+  const denied = (venue: AccessEvidence['venue']): AccessEvidence => ({
+    venue, fresh: true, availableCash: null, approved: null,
+  });
+  // The venue's published check is authoritative. Do not retain IP or region
+  // fields or try to reconstruct regional policy on the device.
+  const response = await fetchWithTimeout('https://polymarket.com/api/geoblock', { cache: 'no-store' });
+  if (!response.ok) return denied(response.status === 403 ? 'restricted' : 'unknown');
+  const { blocked } = await response.json();
+  if (blocked !== false) return denied(blocked === true ? 'restricted' : 'unknown');
+  if (!secure) return denied('open');
+  if (!wallet || wallet.toLowerCase() !== secure.account.wallet.toLowerCase()) return denied('unknown');
+  const closeOnly = await secure.fetchClosedOnlyMode();
+  if (closeOnly !== false) return denied(closeOnly === true ? 'close-only' : 'unknown');
+  const approvals = await secure.fetchTradingApprovalsState();
+  if (approvals.isFullyApproved !== true) {
+    return { ...denied('open'), approved: approvals.isFullyApproved === false ? false : null };
+  }
+  const [portfolio, orders, cash] = await Promise.all([
+    fetchPortfolio(secure), fetchOpenOrders(secure), fetchClobBalance(secure),
+  ]);
+  const projection = projectAccountOverview({
+    wallet, portfolio, openOrders: orders, cashBalance: cash?.balance ?? null, fresh: true,
+  });
+  return { venue: 'open', fresh: true, approved: true, availableCash: projection.spendableCash };
+}
+
+export async function readDraft(
+  request: RequestedSelection, secure: SecureClient | null, wallet: string | null,
+) {
+  const selection = await resolveDraftSelection(request);
+  if (!selection?.accepting) return null;
+  const [access, market] = await Promise.all([
+    readVenueAccess(secure, wallet),
+    fetchMarketInfo(client, { conditionId: selection.target.conditionId }),
+  ]);
+  if (!market.tokens.some(t => t.assetId === selection.target.assetId) || !market.feeInfo) return null;
+  return { ...selection, access, feeInfo: market.feeInfo };
+}

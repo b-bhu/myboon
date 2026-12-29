@@ -1,3 +1,4 @@
+import { useAccessDraft } from './AccessDraftSheet';
 import { useDetailBack } from '@/features/polymarket/useDetailBack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
@@ -131,6 +132,7 @@ function DisplayTab({
 export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDetailScreenProps) {
   const router = useRouter();
   const poly = usePolymarketWallet();
+  const openDraft = useAccessDraft();
   const privy = usePrivyWallet();
   const connectSheet = useConnectionSheet('evm');
   const { formatOdds } = useOddsFormat();
@@ -186,8 +188,7 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cashBalance, setCashBalance] = useState<number | null>(null);
   const [setupSubmitting, setSetupSubmitting] = useState(false);
-  const [setupAfterConnect, setSetupAfterConnect] = useState(false);
-  const [submitAfterSetup, setSubmitAfterSetup] = useState(false);
+  const setupLock = useRef(false);
   const [cashOutPosition, setCashOutPosition] = useState<PortfolioPosition | null>(null);
   const [positionOpen, setPositionOpen] = useState(false);
   // Shared composer state (PRD §6) — the sports flow routes through the same
@@ -200,7 +201,6 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
   const reconcileTimeouts = useRef<ReturnType<typeof setTimeout>[]>([]);
   const submitInFlightRef = useRef(false);
   const detailRequest = useRef<symbol | null>(null);
-  const connectionCompletedRef = useRef(false);
   // Polymarket settles on Polygon, so its cache scope is the EVM signer — never the
   // Solana wallet. Keying on Solana meant an email/EVM user read as disconnected
   // and a Solana disconnect wiped Polymarket state that did not depend on it.
@@ -210,8 +210,6 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
     collapseNumpad();
     setPositionOpen(false);
     setCashOutPosition(null);
-    setSetupAfterConnect(false);
-    setSubmitAfterSetup(false);
     connectSheet.close();
   });
 
@@ -422,6 +420,13 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
 
   useEffect(() => {
     if (walletScopedKeyRef.current === walletScopedKey) return;
+    const [lastSigner, , lastWallet] = walletScopedKeyRef.current.split(':');
+    const [nextSigner, , nextWallet] = walletScopedKey.split(':');
+    if ((lastSigner !== 'disconnected' && lastSigner !== nextSigner) || (lastWallet && lastWallet !== nextWallet)) {
+      collapseNumpad();
+      setNumpadAmount('0');
+      setComposerParams(null);
+    }
     walletScopedKeyRef.current = walletScopedKey;
     reconcileTimeouts.current.forEach(clearTimeout);
     reconcileTimeouts.current = [];
@@ -434,7 +439,6 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
     setPendingOpenOrders([]);
     setCashBalance(null);
     setCashOutPosition(null);
-    setSetupAfterConnect(false);
     setPicksFreshness({ lastUpdatedAt: null, loading: false, stale: false, error: null });
   }, [walletScopedKey]);
 
@@ -492,6 +496,15 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
   function tapOdd(outcomeIdx: number) {
     if (submitInFlightRef.current || submitting) return;
     if (marketClosed || !assetIds[outcomeIdx]) return;
+    if (openDraft) {
+      const line = sortedOutcomes[outcomeIdx];
+      if (!line?.conditionId || !detail || !line.acceptingOrders) return;
+      openDraft({
+        target: { slug, conditionId: line.conditionId, assetId: assetIds[outcomeIdx] },
+        side: 'yes', label: sportOutcomeLabel(line), question: detail.title, price: line.price,
+      });
+      return;
+    }
     if (numpadOpen && selectedOutcomeIdx === outcomeIdx) {
       setNumpadOpen(false);
       setSelectedAsset(null);
@@ -555,20 +568,18 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
       return;
     }
 
+    if (!poly.isReady || !poly.canSignLocally || !poly.client || setupSubmitting || poly.isLoading) {
+      void handlePolymarketSetupPress();
+      return;
+    }
     submitInFlightRef.current = true;
     setSubmitting(true);
     setSubmitStatus(poly.canSignLocally ? 'placing' : 'wallet');
     try {
-      // Ensure the Polymarket session is set up against the resolved EVM signer
-      if (!poly.canSignLocally) {
-        await poly.enable();
-        setSubmitStatus('placing');
-      }
-
       if (!poly.client) throw new Error('Wallet session not ready');
 
       const freshBook = await fetchOrderbook(tokenID).catch(() => null);
-      if (activeSelection.current !== tokenID) return;
+      if (activeSelection.current !== tokenID || walletScopedKey !== walletScopedKeyRef.current) return;
       if (!freshBook) throw new Error('Could not verify the order book. Refresh the market and try again.');
       const quote = buildExecutableBuyQuote(freshBook, amount);
       // Limit mode: rest a GTC order at the user's chosen price instead of
@@ -688,15 +699,14 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
       return;
     }
 
+    if (!poly.isReady || !poly.canSignLocally || !poly.client || setupSubmitting || poly.isLoading) {
+      void handlePolymarketSetupPress();
+      return;
+    }
     submitInFlightRef.current = true;
     setSubmitting(true);
     setSubmitStatus(poly.canSignLocally ? 'placing' : 'wallet');
     try {
-      if (!poly.canSignLocally) {
-        await poly.enable();
-        setSubmitStatus('placing');
-      }
-
       if (!poly.client) throw new Error('Wallet session not ready');
       const result = await placeBet(poly.client, {
         tokenID: position.asset,
@@ -739,70 +749,32 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
   const marketClosed = detail?.active === false || detail?.status === 'closed' || stream.closed.length > 0;
   const activeSelection = useActiveSelection(marketClosed ? null : selectedOutcomeTokenId);
 
-  async function runPolymarketSetup() {
-    if (setupSubmitting) return;
+  // Only the user's setup press may ask for a signature. Setup and trade
+  // confirmation are distinct actions even if a session restores immediately.
+  async function handlePolymarketSetupPress() {
+    if (setupSubmitting || poly.isLoading || setupLock.current) return;
+    const plan = planPolymarketEntry({ hasSigner: !!poly.signer, isPrivyUser: privy.isPrivyUser });
+    if (plan.kind === 'open_sheet') {
+      connectSheet.open('evm');
+      return;
+    }
+    setupLock.current = true;
     setSetupSubmitting(true);
     try {
-      await poly.enable();
-      await Promise.allSettled([loadCashBalance(), loadPicks()]);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to sign in to Polymarket';
-      Alert.alert('Sign in failed', msg);
+      if (plan.kind === 'connect_signer') await poly.connectSigner();
+      else await poly.enable();
+    } catch (error) {
+      if (plan.kind === 'connect_signer') {
+        Alert.alert(POLYMARKET_PROVISION_ERROR.title, POLYMARKET_PROVISION_ERROR.body);
+      } else Alert.alert('Sign in failed', error instanceof Error ? error.message : 'Please try again.');
     } finally {
+      setupLock.current = false;
       setSetupSubmitting(false);
     }
   }
 
-  function handlePolymarketSetupPress() {
-    if (setupSubmitting) return;
-    if (!poly.signer) {
-      // Polymarket settles on Polygon and signs EIP-712 orders, so the
-      // requirement is EVM. The effect below resumes session setup once the
-      // signer resolves.
-      setSetupAfterConnect(true);
-      if (planPolymarketEntry({ hasSigner: false, isPrivyUser: privy.isPrivyUser }).kind === 'open_sheet') {
-        // No Privy session: the email/Google sheet stays the entry.
-        connectSheet.open('evm');
-        return;
-      }
-      // Signed in (#1073): provision EVM on this same Privy account — the
-      // email/Google sheet is never the entry for them. On success the
-      // resume effect runs the existing setup; on failure one Alert and a
-      // retry by tapping again.
-      void provisionPolymarketEvm();
-      return;
-    }
-    void runPolymarketSetup();
-  }
-
-  async function provisionPolymarketEvm() {
-    try {
-      await poly.connectSigner();
-    } catch {
-      setSetupAfterConnect(false);
-      Alert.alert(POLYMARKET_PROVISION_ERROR.title, POLYMARKET_PROVISION_ERROR.body);
-    }
-  }
-
-  useEffect(() => {
-    if (!setupAfterConnect || !poly.signer || poly.isReady) return;
-    setSetupAfterConnect(false);
-    void runPolymarketSetup();
-  }, [setupAfterConnect, poly.signer, poly.isReady]);
-
-  useEffect(() => {
-    if (!submitAfterSetup || !poly.isReady || !composerParams) return;
-    setSubmitAfterSetup(false);
-    void submitOrder(composerParams);
-  }, [submitAfterSetup, poly.isReady, composerParams]);
-
   function confirmComposer(params: { mode: ComposerMode; limitPriceCents: number }) {
     setComposerParams(params);
-    if (!poly.signer) {
-      setSubmitAfterSetup(true);
-      handlePolymarketSetupPress();
-      return;
-    }
     void submitOrder(params);
   }
   const orderGuardrail = selectedOutcome
@@ -1036,18 +1008,7 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
         <ConnectionSheet
           visible={connectSheet.visible}
           chain={connectSheet.chain}
-          onConnected={() => {
-            connectionCompletedRef.current = true;
-          }}
-          onClose={() => {
-            const completed = connectionCompletedRef.current;
-            connectionCompletedRef.current = false;
-            if (!completed) {
-              setSetupAfterConnect(false);
-              setSubmitAfterSetup(false);
-            }
-            connectSheet.close();
-          }}
+          onClose={connectSheet.close}
         />
       </View>
     );
@@ -1334,20 +1295,7 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
       <ConnectionSheet
         visible={connectSheet.visible}
         chain={connectSheet.chain}
-        onConnected={() => {
-          connectionCompletedRef.current = true;
-        }}
-        onClose={() => {
-          // Cancelling the sheet abandons the pending session setup, so the
-          // resume effect must not fire if the user later connects elsewhere.
-          const completed = connectionCompletedRef.current;
-          connectionCompletedRef.current = false;
-          if (!completed) {
-            setSetupAfterConnect(false);
-            setSubmitAfterSetup(false);
-          }
-          connectSheet.close();
-        }}
+        onClose={connectSheet.close}
       />
     </View>
   );

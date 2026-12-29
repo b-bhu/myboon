@@ -1,3 +1,4 @@
+import { useAccessDraft } from '@/features/polymarket/AccessDraftSheet';
 import { useDetailBack } from '@/features/polymarket/useDetailBack';
 import { DetailSession } from '@/features/polymarket/DetailSession';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -212,6 +213,7 @@ function PolymarketUpDownScreen() {
   const insets = useSafeAreaInsets();
   const { width: viewportWidth } = useWindowDimensions();
   const poly = usePolymarketWallet();
+  const openDraft = useAccessDraft();
   const privy = usePrivyWallet();
   const connectSheet = useConnectionSheet('evm');
   const { quickAmounts } = usePolymarketQuickAmounts();
@@ -232,7 +234,9 @@ function PolymarketUpDownScreen() {
   const [now, setNow] = useState(() => Date.now());
 
   const [composerOpen, setComposerOpen] = useState(false);
-  const [pendingComposerSide, setPendingComposerSide] = useState<PickSide | null>(null);
+  const [pendingComposerSide, setPendingComposerSide] = useState<{
+    side: PickSide; round: string; owner: string;
+  } | null>(null);
   const [amount, setAmount] = useState('5');
   const [submitting, setSubmitting] = useState(false);
   const [setupSubmitting, setSetupSubmitting] = useState(false);
@@ -241,6 +245,20 @@ function PolymarketUpDownScreen() {
   const [cashOutPosition, setCashOutPosition] = useState<PortfolioPosition | null>(null);
   const submitInFlightRef = useRef(false);
   const snapshotInFlightRef = useRef(false);
+  const wallet = poly.signer?.descriptor.address.toLowerCase() ?? null;
+  const owner = useRef(wallet);
+  const setupLock = useRef(false);
+  useEffect(() => {
+    if (owner.current && owner.current !== wallet) {
+      setPendingComposerSide(null);
+      setComposerOpen(false);
+      setAmount('0');
+      setCashOutPosition(null);
+      setCashBalance(null);
+      setPositions([]);
+    }
+    owner.current = wallet;
+  }, [wallet]);
 
   const goBack = useDetailBack(() => {
     setPendingComposerSide(null);
@@ -262,6 +280,8 @@ function PolymarketUpDownScreen() {
     phase === 'open' ? (selectedSide === 'down' ? downTokenId : upTokenId) : null,
   );
   const activeRound = useRef<string | null>(null);
+  const displayedRound = useRef(roundKey);
+  displayedRound.current = roundKey;
   activeRound.current = phase === 'open' ? roundKey : null;
   const livePrices = stream.prices;
   const books: BooksState = phase === 'open' && upTokenId && downTokenId
@@ -302,6 +322,7 @@ function PolymarketUpDownScreen() {
     if (!poly.client || !gammaAddress || !round?.slug) {
       setCashBalance(null);
       setPositions([]);
+      setPositionsLoading(false);
       return;
     }
     setPositionsLoading(true);
@@ -309,12 +330,13 @@ function PolymarketUpDownScreen() {
       fetchClobBalance(poly.client),
       fetchMarketPositions(poly.client, round.slug),
     ]);
+    if (owner.current !== wallet || displayedRound.current !== roundKey) return;
     if (balanceResult.status === 'fulfilled') setCashBalance(balanceResult.value?.balance ?? null);
     if (positionResult.status === 'fulfilled') {
       setPositions(positionResult.value.filter((position) => position.size > 0.0001));
     }
     setPositionsLoading(false);
-  }, [poly.client, poly.polygonAddress, poly.tradingAddress, round?.slug]);
+  }, [poly.client, poly.polygonAddress, poly.tradingAddress, round?.slug, wallet, roundKey]);
 
   const refreshSnapshot = useCallback(async () => {
     if (snapshotInFlightRef.current) return;
@@ -353,26 +375,13 @@ function PolymarketUpDownScreen() {
   }, 10_000, { resetKey: roundKey });
 
   useEffect(() => {
-    if (!pendingComposerSide || !poly.isReady) return;
-    setSelectedSide(pendingComposerSide);
+    if (!pendingComposerSide || !poly.isReady || phase !== 'open' ||
+      pendingComposerSide.owner !== wallet || pendingComposerSide.round !== roundKey) return;
+    setSelectedSide(pendingComposerSide.side);
     setAmount(String(quickAmounts[0] ?? 5));
     setPendingComposerSide(null);
     setComposerOpen(true);
-  }, [pendingComposerSide, poly.isReady, quickAmounts]);
-
-  useEffect(() => {
-    // Sheet resume: the wallet/Google/email sheet resolved into a signer, so
-    // finish the enable() the tapped pick started — it gates isReady, and the
-    // ready effect above then opens the composer with no second tap.
-    if (!pendingComposerSide || poly.isReady || !poly.signer || setupSubmitting) return;
-    setSetupSubmitting(true);
-    poly.enable()
-      .catch((error: unknown) => {
-        setPendingComposerSide(null);
-        Alert.alert('Polymarket setup failed', error instanceof Error ? error.message : 'Try again in a moment.');
-      })
-      .finally(() => setSetupSubmitting(false));
-  }, [pendingComposerSide, poly, setupSubmitting]);
+  }, [pendingComposerSide, poly.isReady, phase, quickAmounts, roundKey, wallet]);
 
   const { booksByAsset: sellBooks } = usePositionSellQuotes(positions);
   const activePosition = useMemo(
@@ -428,45 +437,49 @@ function PolymarketUpDownScreen() {
     : null;
 
   async function requestComposer(side: PickSide) {
-    if (phase !== 'open' || submitting || setupSubmitting) return;
-    setSelectedSide(side);
-    setAmount(String(quickAmounts[0] ?? 5));
-    if (!poly.signer) {
-      if (planPolymarketEntry({ hasSigner: false, isPrivyUser: privy.isPrivyUser }).kind === 'open_sheet') {
-        // No Privy session: the email/Google sheet stays the entry, and the
-        // ready effect below finishes the composer once setup lands.
-        setPendingComposerSide(side);
-        connectSheet.open('evm');
-        return;
-      }
-      // Signed in (#1073): provision EVM on this same Privy account — the
-      // sheet is never the entry — then fall through to the setup path.
-      setPendingComposerSide(side);
-      setSetupSubmitting(true);
-      try {
-        await poly.connectSigner();
-      } catch {
-        setPendingComposerSide(null);
-        Alert.alert(POLYMARKET_PROVISION_ERROR.title, POLYMARKET_PROVISION_ERROR.body);
-        return;
-      } finally {
-        setSetupSubmitting(false);
-      }
-    }
-    if (!poly.isReady) {
-      setPendingComposerSide(side);
-      setSetupSubmitting(true);
-      try {
-        await poly.enable();
-      } catch (error) {
-        setPendingComposerSide(null);
-        Alert.alert('Polymarket setup failed', error instanceof Error ? error.message : 'Try again in a moment.');
-      } finally {
-        setSetupSubmitting(false);
-      }
+    if (phase !== 'open' || !round || submitting || setupSubmitting || setupLock.current) return;
+    if (openDraft) {
+      const assetId = side === 'up' ? upTokenId : downTokenId;
+      if (!round.conditionId || !assetId || !round.endDate) return;
+      openDraft({
+        target: { slug: round.slug, roundSlug: round.slug, conditionId: round.conditionId, assetId },
+        label: side === 'up' ? 'Higher' : 'Lower', side: side === 'up' ? 'yes' : 'no',
+        question: round.question, price: side === 'up' ? round.upPrice : round.downPrice,
+        cutoff: Date.parse(round.endDate),
+      });
       return;
     }
-    setComposerOpen(true);
+    if (poly.isLoading) return;
+    setSelectedSide(side);
+    setAmount(String(quickAmounts[0] ?? 5));
+    if (poly.isReady) {
+      setComposerOpen(true);
+      return;
+    }
+    const plan = planPolymarketEntry({ hasSigner: !!poly.signer, isPrivyUser: privy.isPrivyUser });
+    if (plan.kind === 'open_sheet') {
+      connectSheet.open('evm');
+      return;
+    }
+    setupLock.current = true;
+    setSetupSubmitting(true);
+    try {
+      if (plan.kind === 'connect_signer') {
+        await poly.connectSigner();
+        return;
+      }
+      if (!wallet) return;
+      setPendingComposerSide({ side, owner: wallet, round: roundKey });
+      await poly.enable();
+    } catch (error) {
+      setPendingComposerSide(null);
+      if (plan.kind === 'connect_signer') {
+        Alert.alert(POLYMARKET_PROVISION_ERROR.title, POLYMARKET_PROVISION_ERROR.body);
+      } else Alert.alert('Polymarket setup failed', error instanceof Error ? error.message : 'Try again in a moment.');
+    } finally {
+      setupLock.current = false;
+      setSetupSubmitting(false);
+    }
   }
 
   async function submitRoundOrder(params: { mode: ComposerMode; limitPriceCents: number }) {
@@ -481,7 +494,7 @@ function PolymarketUpDownScreen() {
       if (!poly.client) throw new Error('Wallet session not ready');
 
       const freshBook = await fetchOrderbook(tokenId).catch(() => null);
-      if (activeSelection.current !== tokenId || activeRound.current !== roundKey
+      if (owner.current !== wallet || activeSelection.current !== tokenId || activeRound.current !== roundKey
         || getRoundPhase(round, Date.now()) !== 'open') return;
       if (!freshBook) throw new Error('Unable to verify the current order book. Try again in a moment.');
       const quote = buildExecutableBuyQuote(freshBook, spend);
