@@ -13,6 +13,7 @@ const offices: [string, RegExp, string[]][] = [
   ['Senate', /\bsenate\b/i, ['senate-elections', 'senate']],
   ['House', /\bhouse of representatives\b|\bUS House\b/i, ['house-elections', 'house-of-representatives', 'house-races']],
   ['Prime minister', /\bprime minister\b/i, ['prime-minister']],
+  ['Vice president', /\bvice[ -]president(?:ial)?\b/i, ['vice-president']],
   ['President', /\bpresident(?:ial)?\b/i, ['president']],
   ['Governor', /\bgovernor\b|\bgubernatorial\b/i, ['governor-elections', 'governor-midterms']],
   ['Mayor', /\bmayor(?:al)?\b/i, ['mayoral-election']],
@@ -22,7 +23,9 @@ const offices: [string, RegExp, string[]][] = [
 function officeFor(row: CivicEvent) {
   const type = offices.find(([, pattern]) => pattern.test(row.event.display.electionType ?? ''));
   if (type) return type[0];
-  const named = offices.filter(([, pattern]) => pattern.test(row.event.title ?? ''));
+  const title = row.event.title ?? '';
+  const named = offices.filter(([name, pattern]) => pattern.test(name === 'President'
+    ? title.replace(/\bvice[ -]president(?:ial)?\b/gi, '') : title));
   const matches = named.length ? named : offices.filter(([, , tags]) => tags.some(t => row.tags.has(t)));
   return matches.length === 1 ? matches[0][0] : undefined;
 }

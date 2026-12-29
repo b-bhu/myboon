@@ -77,6 +77,8 @@ async function rows() {
 
 test('country, office, date and volume apply to canonical contests, not listing dates or trading cutoffs', async () => {
   const [fr, ind, mid] = await rows();
+  assert.equal(elections.electionRace({ ...fr, event: { ...fr.event, title: 'Vice President nomination' } }).office, 'Vice president');
+  assert.equal(elections.electionRace({ ...fr, event: { ...fr.event, title: 'President and Vice-President' } }).office, undefined);
   const events = [mid, fr, ind, fr];
   const ids = (r: ReturnType<typeof elections.electionDirectory>) => r.races.map(item => item.row.event.id);
   const directory = elections.electionDirectory(events);
