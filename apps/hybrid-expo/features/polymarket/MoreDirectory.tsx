@@ -133,6 +133,8 @@ export function MoreDirectory({ session, model, bottom, open }: Props) {
     }))]} />;
   return <View style={[s.feed, { paddingBottom: bottom }]}>
     <SearchResults key={category + ':' + segment} broad={false}
+      position={{ scrollY: session.state.scrollY, pages: session.state.categoryPages ?? 1,
+        remember: (scrollY, categoryPages) => session.update({ scrollY, categoryPages }) }}
       criteria={{ scope: category, text: '', shortcut: null, topic: segment ?? undefined, finder }}
       onInspect={target => router.push(getPolymarketInspectionHref(target))}
       broaden={() => open('All markets', model.manageRef)}
@@ -142,7 +144,7 @@ export function MoreDirectory({ session, model, bottom, open }: Props) {
             const active = topic === (segment ?? 'All');
             return <Pressable key={topic} accessibilityLabel={'Show ' + topic} accessibilityRole="button"
               accessibilityState={{ selected: active }} style={s.action}
-              onPress={() => session.update({ segment: topic === 'All' ? null : topic, scrollY: 0 })}>
+              onPress={() => session.update({ segment: topic === 'All' ? null : topic, scrollY: 0, categoryPages: 1 })}>
               <Text style={active ? s.link : s.detail}>{topic}</Text>
             </Pressable>;
           })}

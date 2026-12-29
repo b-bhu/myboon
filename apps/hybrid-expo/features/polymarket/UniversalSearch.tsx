@@ -209,7 +209,8 @@ type Page = {
   received?: number;
 };
 
-export function SearchResults({ criteria, onInspect, broaden, broad, landing }: {
+export function SearchResults({ criteria, onInspect, broaden, broad, landing, position }: {
+  position?: { scrollY: number; pages: number; remember: (scrollY: number, pages: number) => void };
   criteria: SearchCriteria;
   onInspect: (target: PolymarketInspectionTarget) => void;
   broaden: () => void;
@@ -226,7 +227,10 @@ export function SearchResults({ criteria, onInspect, broaden, broad, landing }: 
   const cursors = useRef(new Set<string>());
   const invoker = useRef<View | null>(null);
   const list = useRef<FlatList<SearchGroup>>(null);
-  const offset = useRef(0);
+  const offset = useRef(position?.scrollY ?? 0);
+  const resume = useRef(position && position.scrollY > 0 ? position : undefined);
+  const rememberPosition = useRef(position?.remember);
+  rememberPosition.current = position?.remember;
   const { text, scope, shortcut, finder, topic } = criteria;
 
   // The criteria key remounts this reader on edits. Older promises may
@@ -249,6 +253,7 @@ export function SearchResults({ criteria, onInspect, broaden, broad, landing }: 
       if (cursor) cursors.current.add(cursor);
       const next = result.cursor;
       const incoming = result.groups.filter(g => !refreshed.current.has(g.id));
+      if (!resume.current) rememberPosition.current?.(offset.current, cursors.current.size + 1);
       setPage(prev => ({
         received: cursor ? prev.received : Date.now(), pending: false, failed: false,
         groups: cursor ? orderGroups(mergeSearchGroups(prev.groups, incoming), finder?.sort ?? 'rank') : result.groups,
@@ -271,6 +276,17 @@ export function SearchResults({ criteria, onInspect, broaden, broad, landing }: 
       family.current?.abort();
     };
   }, [load, text]);
+
+  useEffect(() => {
+    const saved = resume.current;
+    if (!saved || page.pending || page.failed) return;
+    if (page.cursor && cursors.current.size + 1 < saved.pages) {
+      void load(page.cursor);
+      return;
+    }
+    resume.current = undefined;
+    requestAnimationFrame(() => list.current?.scrollToOffset({ offset: saved.scrollY, animated: false }));
+  }, [load, page]);
 
   useFocusEffect(useCallback(() => {
     setNow(Date.now());
@@ -313,7 +329,12 @@ export function SearchResults({ criteria, onInspect, broaden, broad, landing }: 
   const empty = !page.groups.length && !page.failed && !page.pending;
   return (
     <FlatList ref={list} data={page.groups} style={styles.results}
-      onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={100}
+      onScrollBeginDrag={() => { resume.current = undefined; }}
+      onScroll={event => {
+        if (resume.current) return;
+        offset.current = Math.max(0, event.nativeEvent.contentOffset.y);
+        rememberPosition.current?.(offset.current, cursors.current.size + 1);
+      }} scrollEventThrottle={100}
       keyboardShouldPersistTaps="handled" keyExtractor={group => group.id}
       ListHeaderComponent={<>
         {landing}

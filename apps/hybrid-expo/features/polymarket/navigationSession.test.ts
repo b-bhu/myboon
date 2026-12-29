@@ -552,6 +552,9 @@ test('320px rail with scaled text keeps core destinations and wallet-local pins 
   assert.equal(ui.activeTab(), 'Technology & AI');
   await ui.press('Unpin Technology & AI');
   assert.equal(ui.activeTab(), 'More');
+  await ui.press('Sports');
+  await ui.press('More');
+  assert.ok(ui.buttons('Show AI rankings')[0].props.accessibilityState.selected);
   await ui.androidBack();
   assert.ok(ui.buttons('Browse Technology & AI').length);
   await ui.switchWallet('other');

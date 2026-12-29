@@ -144,7 +144,7 @@ export function BrowseHeader({
         accessibilityLabel="Destinations"
       >
         {destinations.flatMap(name => {
-          const tab = { id: name, label: name, press: () => name === 'More' ? session.openCategory() : select(name) };
+          const tab = { id: name, label: name, press: () => name === 'More' && (destination === 'More' || pins.some(pin => pin.id === session.moreCategory)) ? session.openCategory() : select(name) };
           return name === 'Discover' ? [tab, ...pins.map(pin => ({ ...pin, press: () => session.openCategory(pin.id) }))] : [tab];
         }).map(({ id: name, label, press }) => {
           const active = selected === name;

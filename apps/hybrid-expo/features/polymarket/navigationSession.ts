@@ -14,6 +14,7 @@ export interface BrowseState {
   sportsQuery?: string;
   leagueCount?: number;
   category?: Category;
+  categoryPages?: number;
   politicsCalendar?: boolean;
   competitionKickoff?: number;
   localDate: string | null;
@@ -142,5 +143,5 @@ export function useNavigationSession(walletKey: string | null | undefined) {
     }
     return true;
   }, [walletKey, select, update]);
-  return { destination, state: pages[destination] ?? empty, select, update, back, enterLeague, openCategory, leagueOrigin: leagueReturn?.origin ?? null };
+  return { destination, moreCategory: pages.More?.category, state: pages[destination] ?? empty, select, update, back, enterLeague, openCategory, leagueOrigin: leagueReturn?.origin ?? null };
 }
