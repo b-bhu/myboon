@@ -45,8 +45,8 @@ function appMark(mark,size) {
   return mark.includes('.') ? `<img alt="" width="${size}" height="${size}" src="${dir+mark}">` : `<b>${mark}</b>`;
 }
 const page = document.body.dataset.page;
-const tabs = ['Latest','Stories','Calendar','Activity'];
-const active = page==='Feed' ? tabs.find(t=>t.toLowerCase()===query.get('tab')) || 'Latest' : page;
+const tabs = ['Stories','Calendar','Activity'];
+const active = page==='Feed' ? tabs.find(t=>t.toLowerCase()===query.get('tab')) || tabs[0] : page;
 function bottomBar(current) {
   return '<footer>'+['Feed','Apps','Wallet'].map(name =>
     `<button data-out="${name}" ${name===current?'aria-current="page"':''}>${icon(name.toLowerCase())}${name}</button>`
@@ -68,7 +68,7 @@ function navigate(screen) {
     return;
   }
   const url = new URL(pages[screen] || pages.Feed,location.href);
-  if (tabs.includes(screen) && screen!=='Latest') url.searchParams.set('tab',screen.toLowerCase());
+  if (tabs.includes(screen) && screen!==tabs[0]) url.searchParams.set('tab',screen.toLowerCase());
   if (query.has('embed')) url.searchParams.set('embed','1');
   location.href=url;
 }
@@ -95,7 +95,7 @@ if (page==='Market') {
     </header>
     <nav class="segments" aria-label="Feed"></nav>
     <button id="fresh" hidden>↑ 3 new updates</button>
-    <section id="list" aria-label="Latest updates" tabindex="0"></section>
+    <section id="list" aria-label="${active}" tabindex="0"></section>
     ${bottomBar(page)}
     <div id="gesture"></div>
     <div id="toast" role="status" hidden></div>`;
@@ -103,7 +103,6 @@ if (page==='Market') {
   $('[data-out="Search"]').hidden = page!=='Apps';
   $('.segments').innerHTML=tabs.map(name=>
     `<button data-out="${name}" ${name===active?'aria-current="page"':''}>${name}</button>`).join('');
-  $('#list').setAttribute('aria-label',active);
   document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
 }
 (phone || document.body).insertAdjacentHTML('beforeend',`<dialog aria-labelledby="heading">
@@ -152,7 +151,7 @@ function toast(message) {
 document.addEventListener('click', e => {
   const name=e.target.closest('[data-out]')?.dataset.out;
   if (!name) return;
-  if (name===active || (name===page && active==='Latest')) return (list || $('.wscroll')).scrollTop=0;
+  if (name===active || (name===page && active===tabs[0])) return (list || $('.wscroll')).scrollTop=0;
   if (tabs.includes(name) || ['Feed','Apps','Wallet','Connect'].includes(name)) return navigate(name);
   if (catalog.some(app=>app.name===name)) return openMarket(name,e.target.closest('[data-out]').dataset.params);
   if (name==='Search') return;
@@ -163,7 +162,7 @@ document.addEventListener('click', e => {
 
 function notifications() {
   show('Notifications', `
-    <h2>Market Intelligence · Recommended</h2>
+    <h2>Market Intelligence <small>Recommended</small></h2>
     <p class="notification-copy">Get major news even when you don’t follow a story. Up to three news alerts a day, muted from 10 PM to 7 AM local time.</p>
     <button class="notification-option" aria-pressed="false">Turn on Market Intelligence</button>
     <h2>Story alerts</h2>

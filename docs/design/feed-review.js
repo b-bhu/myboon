@@ -1,5 +1,5 @@
 // Stories, Calendar and Activity use linked illustrative data from December 2026.
-if (active !== 'Latest') {
+if (page === 'Feed') {
   phone.classList.add('explore');
   sheet.classList.add('body');
   const glyphs = {
@@ -94,13 +94,13 @@ if (active !== 'Latest') {
     ['CCL','$0.22'],['DRI','$2.26'],['HERE','$121.26M'],['WGO','$0.33']
   ].map(row => row.length===2 ? [18,'Time unconfirmed',row[0]+' earnings',row[0],row[1]] : row);
   const flows = [
-    ['SOL','Trades','4m','SOL sellers outpace buyers on Orca','Orca · SOL/USDC','$2.8M','Sell volume','63% of volume came from sellers in the last hour. The previous hour was nearly even.',0,63],
-    ['JUP','Wallets','11m','Three tracked wallets bought JUP','Solana · 3 wallets','+$420K','Net purchases','All three increased their JUP balances. One also transferred tokens to a second wallet.',1],
-    ['MET','Liquidity','23m','Liquidity builds in a Meteora pool','Meteora · SOL/USDC','+$1.2M','Net liquidity','Deposits exceeded withdrawals across the last 30 minutes.',3],
-    ['ETH','Liquidity','42m','One LP withdraws from ETH/USDC','Orca · ETH/USDC','−$860K','Net liquidity','One position accounts for most of the withdrawal. Its next destination is unknown.',5],
-    ['SOL','Wallets','1h','Two wallets trim SOL holdings','Solana · 2 wallets','−$680K','Net sales','These are observed swaps only. The same wallets may hold SOL elsewhere.',0],
-    ['JUP','Trades','2h','Buying picks up in JUP/USDC','Orca · JUP/USDC','$1.6M','Buy volume','Buyers accounted for 72% of volume in this pool over the last hour.',1,28],
-    ['SOL','Liquidity','3h','New deposits deepen a SOL pool','Orca · SOL/USDC','+$920K','Net liquidity','Liquidity increased in this pair while SOL traded close to $60.',0]
+    ['SOL','Trades','4m','SOL sellers outpace buyers on Orca','SOL/USDC on Orca','$2.8M','Sell volume','63% of volume came from sellers in the last hour. The previous hour was nearly even.',0,63],
+    ['JUP','Wallets','11m','Three tracked wallets bought JUP','3 Solana wallets','+$420K','Net purchases','All three increased their JUP balances. One also transferred tokens to a second wallet.',1],
+    ['MET','Liquidity','23m','Liquidity builds in a Meteora pool','SOL/USDC on Meteora','+$1.2M','Net liquidity','Deposits exceeded withdrawals across the last 30 minutes.',3],
+    ['ETH','Liquidity','42m','One LP withdraws from ETH/USDC','ETH/USDC on Orca','−$860K','Net liquidity','One position accounts for most of the withdrawal. Its next destination is unknown.',5],
+    ['SOL','Wallets','1h','Two wallets trim SOL holdings','2 Solana wallets','−$680K','Net sales','These are observed swaps only. The same wallets may hold SOL elsewhere.',0],
+    ['JUP','Trades','2h','Buying picks up in JUP/USDC','JUP/USDC on Orca','$1.6M','Buy volume','Buyers accounted for 72% of volume in this pool over the last hour.',1,28],
+    ['SOL','Liquidity','3h','New deposits deepen a SOL pool','SOL/USDC on Orca','+$920K','Net liquidity','Liquidity increased in this pair while SOL traded close to $60.',0]
   ];
   const closes=[61.3934,60.7168,60.9712,61.6806,62.2862,61.9349,61.5604,61.9423,62.1618,61.6083,60.4919,61.2262,60.8354,60.9341,61.555,61.3928,61.7092,61.1942,61.7787,61.6534,62.7257,62.8128,62.1612,62.1404,61.4389,60.9042,61.0457,61.6112,60.0535,60.1469,59.8284,59.7012,59.5731,59.319,59.2604,59.2451,58.9843,59.0784,59.2237,59.3878,59.5831,59.8715,59.9867,59.5245,59.9013,60.1536,59.8809,60.2588,59.9303];
   const instruments = {
@@ -141,10 +141,10 @@ if (active !== 'Latest') {
   function actions(target){
     if(!target)return '';
     const [symbol,...routes]=target;
-    return `<section class="act"><h3>Take action · ${symbol}</h3><div class="destinations">
+    return `<section class="act"><h3>Take action on ${symbol}</h3><div class="destinations">
       ${routes.map(route=>{
         const v=venues[route];
-        return button('venue:'+route+':'+symbol,v.app+' '+v.label+' · '+symbol,
+        return button('venue:'+route+':'+symbol,v.app+' '+v.label+' for '+symbol,
           `<img src="${assets+v.icon}" alt=""><strong>${v.label}</strong><small>${v.app}</small>`,'dest');
       }).join('')}</div></section>`;
   }
@@ -193,7 +193,7 @@ if (active !== 'Latest') {
       <div class="ac-periods" role="group" aria-label="Heatmap interval">${windows.map((w,i)=>
         `<button data-do="period:${i}" aria-pressed="${i===period}">${w}</button>`).join('')}</div></div>
       ${showRanks?'':`<div class="heatmap ac-map">${column(0,1,3)}${column(3,5,8)}</div>`}
-      <div class="row ac-legend"><small>${showRanks?`${count} by ${size}<br>Price change`:`${rows.length>8?'Top 8 of ':''}${count} · Size by ${size}<br>Color shows price change`} (top pool)</small>
+      <div class="row ac-legend"><small>${showRanks?`${count} by ${size}<br>Price change`:`${rows.length>8?'Top 8 of ':''}${count}<br>Size shows ${size}<br>Color shows price change`} (top pool)</small>
         <button data-do="heat-view">${showRanks?'Show map':'View list'}</button></div>
       ${showRanks?`<div class="ac-ranks">${rows.map(tile).join('')}</div>`:''}
       <time>12:39 PM</time>`;
@@ -201,26 +201,26 @@ if (active !== 'Latest') {
   function trendDetail(i){
     const [name,volume,delta]=trending[i];
     const katakana=name==='katakana';
-    return ['Solana token',`<h1>${katakana?'Air Katakana · ':''}${name}</h1>
+    return ['Solana token',`<h1>${katakana?'Air Katakana ('+name+')':name}</h1>
       ${facts([...(katakana?[['Price','$0.0000355071'],['Liquidity','$6,653.75']]:[]),
-        ['Volume · 24h',turnover(volume)],['Price change · 24h',(delta>0?'+':'')+delta.toFixed(2)+'%']])}
-      <article><strong>Price history</strong><p>Last 24 hours · USD</p>
+        ['24h volume',turnover(volume)],['24h price change',(delta>0?'+':'')+delta.toFixed(2)+'%']])}
+      <article><strong>Price history</strong><p>USD price over 24 hours</p>
         <div class="token-price">${line(katakana?[3,12,4,2,1,0,.2,.1,.1]:[0,delta*.3,delta*.25,delta*.62,delta*.49,delta])}</div>
-        <small>Partial coverage · Illustrative chart</small></article>
+        <small>Sample chart with partial coverage</small></article>
       <article>${['Holder trend','Ownership concentration','Top traders','Liquidity pools','Safety checks'].map(label=>`<details><summary>${label}</summary><small>No ${label.toLowerCase()} data in this sample.</small></details>`).join('')}</article>
       <small>Powered by CoinGecko API</small>`,true];
   }
   function tokenDetail(key,period=3){
     const t=instruments[key],series=points(key),pct=changePct(series);
     const {amount,delta}=observation(key,period);
-    return ['Token · Solana',`<div class="row"><h2>${t.name}</h2><span class="eyebrow">${key} / USD</span></div>
-      ${period!==3?`<p class="fine">${windows[period]} heatmap · ${signed(delta)} · ${amount} volume</p>`:''}
-      <article class="token-price"><div class="row"><b class="stat">${fmtPrice(t.price)}</b><span class="num ${signClass(pct)}">${signed(pct)} · 24h</span></div>
+    return ['Solana token',`<div class="row"><h2>${t.name}</h2><span class="eyebrow">${key} / USD</span></div>
+      ${period!==3?`<p class="fine">${windows[period]} change ${signed(delta)}<br>Volume ${amount}</p>`:''}
+      <article class="token-price"><div class="row"><b class="stat">${fmtPrice(t.price)}</b><span class="num ${signClass(pct)}">${signed(pct)} over 24h</span></div>
       <div class="${signClass(pct)}">${line(series)}</div>
-      <div class="row"><small>24h ago · ${fmtPrice(series[0])}</small><small>Latest</small></div></article>
+      <div class="row"><small>${fmtPrice(series[0])} 24h ago</small><small>Latest</small></div></article>
       <div class="figures">${[['24h volume','$'+t.vol+'M'],['Market cap',t.cap],['Liquidity',t.liq]].map(([label,val])=>`<div><small>${label}</small><b>${val}</b></div>`).join('')}</div>
       ${actions(key==='SOL'?['SOL','swap','spot','perps']:[key,'swap','spot'])}
-      ${activityEvents.filter(e=>e.asset===key).slice(0,2).map(e=>jump(e.cmd,e.headline,e.kind+' · '+e.age,'sliders')).join('')}
+      ${activityEvents.filter(e=>e.asset===key).slice(0,2).map(e=>jump(e.cmd,e.headline,e.kind+', '+e.age+' ago','sliders')).join('')}
       ${t.post!=null?jump('post:'+t.post,updates[t.post].title,'Related update','feed'):''}
       ${t.post!=null?linksto({...updates[t.post],flow:null}):''}`];
   }
@@ -229,7 +229,7 @@ if (active !== 'Latest') {
   const meta=(key,time)=>`<div class="meta">${logo(key)}<strong>${ticker[key]}</strong><time>${time}</time></div>`;
   const title=(label,content)=>`<section><h3>${label}</h3>${content}</section>`;
   const press=(cmd,label,body)=>button(cmd,label,body,'open');
-  // Topic mosaic uses the 3/2/1 column spans of the mobile Feed.
+  // Calendar and Activity still link to the original example stories.
   const topics=[
     {id:1,name:'SOL at $60',market:'SOL',change:changePct(points('SOL')),series:points('SOL')},
     {id:0,name:'Fed rates',market:'US2Y',change:-6,unit:'bp',series:[9,8,6,6.5,5,5,4.5,5,4,2.5,2,1]},
@@ -242,49 +242,143 @@ if (active !== 'Latest') {
     {id:8,name:'DXY',change:0.3},
     {id:9,name:'VIX',change:8.4}
   ];
-  const developing=[
-    ['Injective',44,'INJ',-1.7,'Injective has launched Injective One, a unified onchain financial application that replaces the original Injective Hub.',[6,7,6,7,7,8,9,8,8,7,6,3,4,3,3,4]],
-    ['Micron Technology',45,'RENDER',3.8,'Micron flagged export controls and a slowing Chinese market as growing headwinds.',[2,3,4,4,7,6,8,8,9,8,5,7,6,6,5]],
-    ['JPMorgan Chase',38],['Circle',96,'USYC',0],['Bitcoin',2047,'BTC',-0.7],
-    ['Ethereum',663,'ETH',1.7],['KuCoin',52,'BTC',-0.7],['North Korean crypto hacking',168,'BTC',-0.7],
-    ['Aptos',31],['NVIDIA',646]
-  ];
   let unavailable=query.get('scenario')==='error';
-  const following=new Set();
+  // Same ranked page and score-gap rules as the compact mobile replay.
+  // Negative spans occupy two rows. Never reorder the stories to fill space.
+  function pairWidths(i){
+    const gap=feedDec22[i].score-feedDec22[i+1].score;
+    return gap>9?[8,4]:gap>3?[7,5]:[6,6];
+  }
+  const spans=[-7,-5,...pairWidths(2),4,4,4,-7,5,5,...pairWidths(10),8,4,4,4,4,7,5,5,7,4,4,4,6,6,4,4,4,12];
+  const shortNames={
+    'Commodity Futures Trading Commission':'CFTC','BitMine Immersion Technologies':'BitMine',
+    'Intel Corporation':'Intel','US spot Bitcoin ETFs':'US BTC ETFs','Zhipu (02513.HK)':'Zhipu',
+    'Canton Network':'Canton','Ondo Finance':'Ondo','DATA Network':'DATA'
+  };
+  // Short tile copy only. The sheet and accessibility label retain the replay headline.
+  const leads={
+    Zcash:'ZEC jumps after Anthropic research',
+    Starknet:'Vote on merged mining with Bitcoin',
+    Ethereum:'75,000 validators to test quantum security'
+  };
+  const safeText=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+  const updateCount=r=>r.more.length ? `${r.more.length+1} updates` : '1 update';
+  function dailyMove(closes){
+    const change=changePct(closes);
+    return (change>0?'+':change<0?'−':'')+Math.abs(change).toFixed(2)+'%';
+  }
   function mosaic(){
     if(unavailable)return `<div class="story-error"><h2>Stories unavailable</h2>${button('retry','Try again','Try again','retry')}</div>`;
-    const groups=[developing.map(([name,count,market,change,summary,series],i)=>({
-      name,count,market,change,summary,series,cmd:'developing:'+i
-    })),topics.map(t=>({...t,count:stories[t.id].events.length,summary:stories[t.id].events[0][1],cmd:'story:'+t.id}))];
-    const tiles=group=>group.map(({cmd,name,count,market,change,unit,series,summary},i)=>{
-      const pct=unit?change+' '+unit:change===0?'0.0%':signed(change);
-      return button(cmd,name+' · '+count+' updates',`<strong>${name}</strong>
-        ${series?`<span class="excerpt">${summary}</span><div class="trace ${signClass(change)}">${line(series,true)}</div>`:''}
-        ${market?`<span class="move">${market} <b class="${change?signClass(change):''}">${pct}</b></span>`:''}
-        <small class="eyebrow">${i===0?'1h · ':''}${count} updates</small>`,
-        'tile '+(i===0?'lead':i===1?'tall':i>=8?'slim':'wide'));
-    }).join('');
-    return `<div class="row section-head"><h2>Developing stories</h2><small>Related markets · 24h</small></div>
-      <div class="credit">Spot prices · Powered by CoinGecko API</div>${groups.map(group=>`<div class="mosaic">${tiles(group)}</div>`).join('')}`;
+    const tiles=feedDec22.map((r,i)=>{
+      const span=spans[i], width=Math.abs(span), tall=span<0;
+      const symbol=r.perp?.split(':').pop();
+      const metric=r.closes ? `${symbol} ${dailyMove(r.closes)} over 24 hours` : updateCount(r);
+      const label=safeText(`${r.name}, ${r.title}, ${metric}, ${r.time} UTC`);
+      const stats=r.closes
+        ? `<span class="move ${signClass(changePct(r.closes))}"><span>${symbol}</span> <b>${dailyMove(r.closes)}</b>${width>=5?line(r.closes,true):''}</span>`
+        : `<span class="story-stats">${updateCount(r)} <time>${r.time}</time></span>`;
+      return `<button class="tile${tall?' tall':''}${width===4?' slim':''}" data-do="developing:${i}" aria-label="${label}" style="grid-column:span ${width}">
+        <strong>${safeText(shortNames[r.name]||r.name)}</strong>
+        ${tall?`<span class="excerpt">${leads[r.name]}</span>`:''}
+        ${stats}</button>`;
+    });
+    return `<div class="mosaic">${tiles.join('')}</div>`;
+  }
+  // Optional comparison in this same mock. Report copy is a proposed edit of the
+  // six replay items, not a transcript of the historical Latest publications.
+  const zecReports={
+    '22:32': ['ZEC rally passes 33% after Anthropic’s research',
+      'Anthropic highlighted the complexity of Zcash’s cryptography. By 22:32, reports put ZEC’s daily gain above 33%.',
+      'ZEC had already climbed from $596.56 to $658.58 in the hour before the first rally report. How much the research contributed is unclear.'],
+    '21:56': ['ZEC gains 29% in two hours as Bitcoin rises 5%',
+      'Both assets rebounded, but ZEC gained 24 percentage points more than Bitcoin over the reported two hours.',
+      'A broad recovery explains some of the backdrop. It doesn’t establish why ZEC moved so much further.'],
+    '21:02': ['Teams propose a January 12 pause on Sapling withdrawals',
+      'The proposed soft fork would pause withdrawals from the Sapling shielded pool until a recovery circuit is available.',
+      'January 12 is the proposed date. The report does not establish that the change has been adopted.'],
+    '20:57': ['ZEC rally reaches 17%',
+      'A second report put the move at 17% after Anthropic discussed Zcash’s cryptographic design.',
+      'This extends the move first reported at 20:20. It isn’t a separate 17% gain.'],
+    '20:20': ['ZEC jumps more than 15% after a research note',
+      'The first rally report described a brief jump after research on Zcash appeared.',
+      'The report gives the sequence of events. It does not establish what drove the buying.'],
+    '03:14': ['Large holders deposit about 28,000 ZEC on Binance',
+      'Large wallets moved more ZEC onto Binance, continuing a run of exchange inflows.',
+      'Deposits make tokens available for trading. They don’t confirm a sale.']
+  };
+  // Illustrative related assets for this interaction, not live venue mappings.
+  const storyAssets=[
+    {symbol:'ZEC',perp:'ZEC',label:'Zcash'},
+    {symbol:'BTC',perp:'BTC',label:'Bitcoin'},
+    {symbol:'ANT',perp:'xyz:ANT',label:'Anthropic'}
+  ];
+  function storyQuote(asset){
+    const {closes}=feedDec22.find(item=>item.perp===asset.perp);
+    const tone=signClass(changePct(closes));
+    const price=closes.at(-1).toLocaleString('en-US',{style:'currency',currency:'USD'});
+    return `<div class="row"><span class="caption">${asset.label} perpetual</span><span class="caption">24h change</span></div>
+      <div class="row quotes"><strong>${price}</strong><b class="${tone}">${dailyMove(closes)}</b></div>
+      <div class="${tone}">${line(closes)}</div>
+      <div class="row credit"><span>Hyperliquid</span><time>22 Dec 2026 at 23:00 UTC</time></div>`;
+  }
+  function mergedZcash(r){
+    const rows=[[r.time,r.title],...r.more];
+    const btc=feedDec22.find(item=>item.perp==='BTC');
+    const change=changePct(r.closes),gap=change-changePct(btc.closes);
+    const fmt=n=>'$'+n.toFixed(2);
+    const report=([time,headline],index)=>{
+      const [title,intro,context]=zecReports[time];
+      // Each close is on the hour, starting at 23:00 UTC on the prior day.
+      const hour=Number(time.slice(0,2));
+      return `<details class="dispatch" ${index===0?'open':''}>
+        <summary><span class="row"><time>${time} UTC</time>${icon('next',16)}</span>
+          <strong>${title}</strong></summary>
+        <p>${intro}</p><p>${context}</p>
+        <details class="evidence"><summary>View evidence</summary>
+          <p>${safeText(headline)}</p>
+          <div class="row"><span>Last hourly close before this report</span><b>${fmt(r.closes[hour+1])}</b></div>
+          <small>Hyperliquid ZEC perpetual at ${time.slice(0,2)}:00 UTC</small>
+        </details></details>`;
+    };
+    return ['Zcash',`<div class="zcash-story">
+      <div class="row story-head"><h1>Zcash</h1></div>
+      <div class="segments asset-switch" role="group" aria-label="Chart asset">
+        ${storyAssets.map((a,n)=>`<button data-do="chart-asset:${n}" aria-pressed="${n===0}" aria-controls="story-quote">${a.symbol}</button>`).join('')}
+      </div>
+      <article class="day-market">
+        <div id="story-quote" aria-live="polite">${storyQuote(storyAssets[0])}</div>
+        <details class="benchmark"><summary>Bitcoin gained ${dailyMove(btc.closes).slice(1)} over the same day</summary>
+          <p>ZEC finished ${gap.toFixed(2)} percentage points ahead of BTC. Both figures use Hyperliquid perpetuals over the 24 hours ending at 23:00 UTC. The report below quotes a different snapshot.</p>
+        </details>
+      </article>
+      <div class="row day-label"><h2>December 22</h2><span class="caption">${updateCount(r)}</span></div>
+      ${rows.map(report).join('')}
+    </div>
+    <div class="action-dock" role="group" aria-label="Take action">
+      <h2>Take action</h2>
+      <div class="row">
+        <button data-do="preview:phoenix">${launcherMark('Phoenix')}<span>Phoenix<small>ZEC perps</small></span></button>
+        <button data-do="preview:polymarket">${launcherMark('Polymarket')}<span>Polymarket<small>Browse markets</small></span></button>
+      </div>
+    </div>`,true];
   }
   function developingDetail(i){
-    const [name,count,market,change,summary,series]=developing[i];
-    const label=following.has(i)?'Stop notifications for '+name:'Notify me about new '+name+' updates';
-    return ['Developing story',`<div class="row eyebrow">${count} updates<time>1h ago</time></div>
-      <h1>${name}</h1>
-      ${market?`<article class="story-market"><div class="row"><strong>${market} · Spot · USD</strong><span class="${signClass(change)}">${signed(change)} · 24h</span></div>
-        ${series?`<div>${line(series)}</div><small>Powered by CoinGecko API</small>`:''}</article>`:''}
-      ${destinations()}${button('follow:'+i,label,label,'story-alert')}
-      <h2>Story timeline</h2>
-      ${summary?`<div class="beat"><time>1h ago</time><p>${summary}</p></div>`:'<small>No timeline entries in this sample.</small>'}`,true];
+    const r=feedDec22[i],name=safeText(r.name);
+    if(query.get('detail')!=='current' && r.perp==='ZEC')return mergedZcash(r);
+    return ['Story',`<div class="row eyebrow">22 Dec 2026<time>${r.time} UTC</time></div>
+      <h1>${name}</h1><p>${safeText(r.title)}</p>
+      ${r.closes?`<article class="story-market"><div class="row"><strong>${r.perp}</strong><span class="num ${signClass(changePct(r.closes))}">${dailyMove(r.closes)} over 24h</span></div>
+        <div class="${signClass(changePct(r.closes))}">${line(r.closes)}</div>
+        <small>Hyperliquid perpetual at 23:00 UTC</small></article>`:''}
+      ${r.more.length?`<h2>Other updates on Dec 22</h2>${r.more.map(([time,text])=>`<div class="beat"><time>${time} UTC</time><p>${safeText(text)}</p></div>`).join('')}`:''}`,true];
   }
   function storyDetail(s,i){
     const topic=topics.find(t=>t.id===i),post=updates[s.post];
     const market=topic.market||topic.name;
     const move=topic.unit?topic.change+' '+topic.unit:signed(topic.change);
-    return ['Developing story',`<div class="row"><span class="eyebrow">${s.tag} · ${s.events.length} updates</span><time>${s.events[0][0]}</time></div>
+    return ['Developing story',`<div class="row"><span class="eyebrow">${s.tag}</span><span class="eyebrow">${s.events.length} updates</span><time>${s.events[0][0]}</time></div>
       <h1>${s.name}</h1><p>${s.summary||post.body[0]}</p>
-      <article class="story-market"><div class="row"><strong>${market}</strong><span class="num ${signClass(topic.change)}">${move} · 24h</span></div>
+      <article class="story-market"><div class="row"><strong>${market}</strong><span class="num ${signClass(topic.change)}">${move} over 24h</span></div>
         ${topic.series?`<div class="${signClass(topic.change)}">${line(topic.series)}</div>`:''}</article>
       ${actions(s.actions??post.actions)}
       ${title('How it unfolded',s.events.map(([date,text])=>`<div class="beat"><time>${date}</time><p>${text}</p></div>`).join(''))}
@@ -320,7 +414,7 @@ if (active !== 'Latest') {
     const [day,t,name,key]=events[i];
     const impact=key==='OIL'?'Medium':'High',stats=eventStats(events[i]);
     return `<article class="event">${press('event:'+i,name,`
-      <div class="row"><small class="eyebrow">${t} · ${day===18?key:'USD'}</small>
+      <div class="row"><small class="eyebrow">${t} <span>${day===18?key:'USD'}</span></small>
         ${t==='Time unconfirmed'?'':`<small class="impact">${impact} impact <b>${impact==='High'?'▪▪▪':'▪▪▫'}</b></small>`}</div>
       <h2>${name}</h2>${stats?`<p>${stats}</p>`:''}`)}</article>`;
   }
@@ -328,30 +422,30 @@ if (active !== 'Latest') {
   const evidence=[
     {asset:'SOL',window:'1h',rows:[['Buy volume','$1.64M'],['Sell volume','$2.80M'],['Trades','1,482']],previous:51},
     {asset:'JUP',window:'1h',rows:[['7xQk…3JTn','+$215K'],['B73e…paW6','+$130K'],['9aXZ…21Xk','+$75K']],transfer:'7xQk…3JTn sent 12,000 JUP to another address.'},
-    {asset:'SOL',window:'30m',rows:[['Added','$1.86M'],['Removed','$660K']],pool:'Meteora · DAMM v2'},
-    {window:'15m',rows:[['Removed','$860K'],['Position','9kTh…pT58']],pool:'Orca · Whirlpool'},
+    {asset:'SOL',window:'30m',rows:[['Added','$1.86M'],['Removed','$660K']],pool:'Meteora DAMM v2'},
+    {window:'15m',rows:[['Removed','$860K'],['Position','9kTh…pT58']],pool:'Orca Whirlpool'},
     {asset:'SOL',window:'1h',rows:[['Pr1t…82bz','−$390K'],['6xDA…Fqp2','−$290K']]},
     {asset:'JUP',window:'1h',rows:[['Buy volume','$1.60M'],['Sell volume','$622K'],['Trades','853']],previous:49},
-    {asset:'SOL',window:'1h',rows:[['Added','$1.2M'],['Removed','$280K']],pool:'Orca · Whirlpool'}
+    {asset:'SOL',window:'1h',rows:[['Added','$1.2M'],['Removed','$280K']],pool:'Orca Whirlpool'}
   ];
   const observations=[
     {kind:'Discovery',tag:'Search interest',asset:'BONK',age:'16m',headline:'BONK leads Solana pool searches',
-      where:'Raydium · BONK/SOL',number:'#1',metric:'Search rank',secondary:'$8.4M traded · 24h',
+      where:'BONK/SOL on Raydium',number:'#1',metric:'Search rank',secondary:'$8.4M traded in 24h',
       note:'This pool tops the search sample. Its $8.4M in trading volume includes both buys and sells. Search rank alone cannot tell us how much money came in.',
-      rows:[['Search rank · 13:44 UTC','#1'],['Turnover · last 24h','$8.4M'],['Liquidity','$2.1M'],['Pool age','2 years']]},
-    {kind:'Sectors',tag:'Sectors',age:'just now',headline:'DeFi leads turnover in the Solana sample',where:'Solana · 17 sampled pools · 24h',number:'$21.7M',metric:'DeFi turnover',
+      rows:[['Search rank at 13:44 UTC','#1'],['24h turnover','$8.4M'],['Liquidity','$2.1M'],['Pool age','2 years']]},
+    {kind:'Sectors',tag:'Sectors',age:'just now',headline:'DeFi leads turnover in the Solana sample',where:'17 Solana pools over 24h',number:'$21.7M',metric:'DeFi turnover',
       note:'Each pool counts once, even if it appears in multiple categories.',
       sectors:[['DeFi',21.7],['AI',7.3],['Memecoins',.5895]]},
     {kind:'Discovery',tag:'Trending pool',asset:'RAY',age:'36m',headline:'RAY/SOL tops the trending pool list',
-      where:'Raydium · Solana',number:'$31M',metric:'24h turnover',secondary:'$4.2M liquidity',
+      where:'Raydium on Solana',number:'$31M',metric:'24h turnover',secondary:'$4.2M liquidity',
       note:'This is the highest-ranked pool in the Solana trending sample. The trending list and search ranking use different signals.',
-      rows:[['Trending rank · 13:24 UTC','#1'],['Pool age','8 months'],['Liquidity','$4.2M'],['Turnover · 24h','$31M']]},
+      rows:[['Trending rank at 13:24 UTC','#1'],['Pool age','8 months'],['Liquidity','$4.2M'],['24h turnover','$31M']]},
     {kind:'Discovery',tag:'New pool',asset:'JTO',age:'52m',headline:'A new JTO/USDC pool opens on Orca',
-      where:'Orca · Solana',number:'$340K',metric:'Liquidity',secondary:'$76K traded since open',
+      where:'Orca on Solana',number:'$340K',metric:'Liquidity',secondary:'$76K traded since open',
       note:'The pool opened today. JTO was already trading in other pools.',
-      rows:[['Created','Dec 8 · 13:08 UTC'],['Pool age at 14:00 UTC','52m'],['Liquidity','$340K'],['Turnover since open','$76K']]},
-    {kind:'Macro',tag:'US ETFs',age:'11h',headline:'US Bitcoin ETFs return to net inflows',where:'Dec 7 · Final',number:'+$184M',metric:'Net flow',cmd:'macro:1'},
-    {kind:'Macro',tag:'Sentiment',age:'14h',headline:'Crypto sentiment shows extreme fear',where:'Crypto Fear & Greed · Dec 18',number:'15',metric:'Extreme fear',cmd:'macro:0'}
+      rows:[['Created','Dec 8 at 13:08 UTC'],['Pool age at 14:00 UTC','52m'],['Liquidity','$340K'],['Turnover since open','$76K']]},
+    {kind:'Macro',tag:'US ETFs',age:'11h',headline:'US Bitcoin ETFs return to net inflows',where:'Final figures for Dec 7',number:'+$184M',metric:'Net flow',cmd:'macro:1'},
+    {kind:'Macro',tag:'Sentiment',age:'14h',headline:'Crypto sentiment shows extreme fear',where:'Crypto Fear & Greed on Dec 18',number:'15',metric:'Extreme fear',cmd:'macro:0'}
   ];
   const eventsById=flows.map(([key,kind,age,headline,where,number,metric,note,post,sell],i)=>({
     key,kind,age,headline,where,number,metric,note,post,sell,cmd:'flow:'+i,...evidence[i]
@@ -375,7 +469,7 @@ if (active !== 'Latest') {
     const tone=number.startsWith('−')||sell>50?'down':number.startsWith('+')||sell?'up':'';
     const badge=key?logo(key):`<span class="coin">${icon(({Sectors:'compare',Macro:'bank'})[kind]||'compass',17)}</span>`;
     const content=`<div class="ac-byline">${badge}<strong>${e.tag||kind}</strong><time>${age==="just now"?age:age+" ago"}</time>${detail?'':icon('next',16)}</div>
-      <h2>${headline}</h2><small>${where}${e.window?' · '+e.window:''}</small>
+      <h2>${headline}</h2><small>${where}${e.window?' over '+e.window:''}</small>
       ${sell?pressure(sell):e.sectors?sectorChart(e.sectors):''}
       ${e.sectors?'':`<div class="ac-number"><b class="${tone}">${number}</b><small>${metric}</small>${e.secondary?`<small>${e.secondary}</small>`:''}</div>`}`;
     return `<article class="ac-event" data-id="${cmd.replace(':','-')}">${detail?content:press(cmd,headline,content)}</article>`;
@@ -384,21 +478,21 @@ if (active !== 'Latest') {
     const {asset,kind,note,post,previous,window:duration}=e;
     const wallet=kind==='Wallets';
     const scope=wallet?'Public wallet sample from holder and trader lists. Net swaps exclude transfers. This sample covers only selected addresses.':
-      e.pool?e.pool+' · Only deposits and withdrawals in this pool are counted.':
+      e.pool?e.pool+'. Only deposits and withdrawals in this pool are counted.':
       kind==='Trades'?'Only classified swaps in this pool count toward the split.':
-      e.sectors?'Solana · 24h. Totals cover only the sampled pools.':
+      e.sectors?'Totals cover the sampled Solana pools over 24 hours.':
       'Solana pools only. Rank and turnover are separate observations.';
     const related=post!==undefined && !(post===3 && asset==='SOL') ?
       jump('post:'+post,updates[post].title,'Related update','feed')+linksto({...updates[post],flow:null}):'';
     const routes=asset?[asset,'swap','spot',...(asset==='SOL'?['perps']:[])]:updates[post]?.actions;
     return ['Market activity',`${eventCard(e,true)}<p>${note}</p>
-      ${e.rows?title(wallet?'Net trades by wallet':e.pool?'Liquidity events':kind==='Trades'?'Pool trades · '+duration:'Pool snapshot',facts(e.rows)):''}
+      ${e.rows?title(wallet?'Net trades by wallet':e.pool?'Liquidity events':kind==='Trades'?'Pool trades over '+duration:'Pool snapshot',facts(e.rows)):''}
       ${previous?title('Previous hour',pressure(previous)):''}
       ${e.transfer?title('Separate transfer',`<p>${e.transfer}</p>`):''}
-      ${e.pools?title('DEX pools · 24h turnover',e.pools.map(([k,name,amount])=>jump('token:'+k,name,amount+' · Open '+k,'compare')).join('')):''}
+      ${e.pools?title('24h turnover by DEX pool',e.pools.map(([k,name,amount])=>jump('token:'+k,name,amount+' traded in '+k,'compare')).join('')):''}
       <small class="ac-source">${scope}</small>
       ${actions(routes)}
-      ${asset?jump('token:'+asset,instruments[asset].name+' · '+asset,'Token details and chart','compare'):''}${related}`];
+      ${asset?jump('token:'+asset,instruments[asset].name+' ('+asset+')','Token details and chart','compare'):''}${related}`];
   }
   // The two macro readings have independent coverage and observation dates.
   const etfDays=[['Nov 27',76],['Nov 30',-84],['Dec 1',-128],['Dec 2',46],['Dec 3',-140],['Dec 4',-95],['Dec 7',184]];
@@ -418,16 +512,16 @@ if (active !== 'Latest') {
     </div><div class="credit">Powered by CoinGecko API</div>`;
   }
   function macroDetail(i){
-    if(i===0)return ['Fear & Greed',`<div class="ac-reading">${gauge()}<h1>15 · Extreme fear</h1></div>
+    if(i===0)return ['Fear & Greed',`<div class="ac-reading">${gauge()}<h1>15</h1><p>Extreme fear</p></div>
       ${facts([['Scale','0 fear – 100 greed'],['Observed','Dec 18']])}
       <p>This daily sentiment index still sits in fear territory. It covers the wider crypto market.</p>
-      <small>Sample data · Daily crypto sentiment index.</small>`];
-    return ['US crypto ETF flows',`<div class="ac-reading">${fundPlot()}<h1 class="up">+$184M</h1><p>US spot Bitcoin ETFs · Dec 7</p>
-      <small>Net flows · Seven US trading days</small></div>
-      ${title('Dec 7 · US trading day',facts([['Bitcoin · final','+$184M'],['Ether · preliminary','−$21M'],['Solana','Awaiting report']]))}
+      <small>Sample daily crypto sentiment index.</small>`];
+    return ['US crypto ETF flows',`<div class="ac-reading">${fundPlot()}<h1 class="up">+$184M</h1><p>US spot Bitcoin ETFs on Dec 7</p>
+      <small>Net flows over seven US trading days</small></div>
+      ${title('US trading day on Dec 7',facts([['Bitcoin (final)','+$184M'],['Ether (preliminary)','−$21M'],['Solana','Awaiting report']]))}
       ${jump('post:7',updates[7].title,'Related update','feed')}
-      ${title('Bitcoin · Net flows in USD',facts(etfDays.slice().reverse().map(([date,n])=>[date,(n>0?'+':'−')+'$'+Math.abs(n)+'M'])))}
-      ${title('Dec 7 · Bitcoin by fund',facts([['IBIT','+$151M'],['FBTC','+$48M'],['Other funds','−$15M']]))}
+      ${title('Bitcoin net flows in USD',facts(etfDays.slice().reverse().map(([date,n])=>[date,(n>0?'+':'−')+'$'+Math.abs(n)+'M'])))}
+      ${title('Bitcoin by fund on Dec 7',facts([['IBIT','+$151M'],['FBTC','+$48M'],['Other funds','−$15M']]))}
       <small>Illustrative US trading reports. Weekends and holidays are excluded.</small>`];
   }
   function activityView(filter,period){
@@ -457,10 +551,10 @@ if (active !== 'Latest') {
       case 'story':return storyDetail(stories[i],i);
       case 'event':{
         const [d,t,name,k,f,prev,s,...changes]=events[i];
-        return ['Calendar',`<div class="eyebrow">${dateLabel(d)} · ${t} · ${d===18?k:'USD'}</div><h1>${name}</h1>
+        return ['Calendar',`<div class="eyebrow">${dateLabel(d)} at ${t} <span>${d===18?k:'USD'}</span></div><h1>${name}</h1>
           <p>${eventStats(events[i])}</p>
           ${d===18&&k!=='JPY'?button('remind:'+i,'Event reminder',reminders.has(i)?'Remove reminder':'Remind me','notification-option'):''}
-          ${changes.length?title('Last 3 releases · '+(k==='OIL'?'WTI':'BTC')+' 24h move',changes.map((p,j)=>`<div class="row release">${['Previous release','2 releases ago','3 releases ago'][j]}<b class="${+p>0?'up':'down'}">${p}%</b></div>`).join('')):''}
+          ${changes.length?title((k==='OIL'?'WTI':'BTC')+' 24h change after the last 3 releases',changes.map((p,j)=>`<div class="row release">${['Previous release','2 releases ago','3 releases ago'][j]}<b class="${+p>0?'up':'down'}">${p}%</b></div>`).join('')):''}
           ${stories[s]?jump('story:'+s,stories[s].name,'Related story'):''}<small>Sample event and price history</small>`];
       }
       case 'flow':return eventDetail(eventsById[i]);
@@ -469,7 +563,7 @@ if (active !== 'Latest') {
       case 'coverage':return ['Solana heatmap',`<h1>What the tiles show</h1>
         <p>Each tile represents a Solana token. Its area shows trading volume in USD, and its color shows the price change over the selected interval.</p>
         <p>This example covers eight tokens. Each pool is counted once. Tap a token to see its 24-hour chart.</p>
-        <small>Illustrative CoinGecko sample · Dec 8, 14:00 UTC. Macro readings and events have their own time windows.</small>`];
+        <small>CoinGecko sample from Dec 8 at 14:00 UTC. Macro readings and events have their own time windows.</small>`];
 
     }
   }
@@ -480,17 +574,32 @@ if (active !== 'Latest') {
     list.innerHTML = active==='Stories' ? mosaic() : active==='Calendar' ? calendar(month,day) : activityView(filter,period);
   }
   render();
+  if(active==='Stories' && query.get('story')==='zcash' && !unavailable){
+    show(...developingDetail(feedDec22.findIndex(r=>r.perp==='ZEC')));
+  }
   phone.addEventListener('click', e=>{
     const cmd=e.target.closest('[data-do]')?.dataset.do;
     if(!cmd) return;
     const [kind,arg]=cmd.split(':'),i=Number(arg);
     switch(kind) {
       case 'retry': unavailable=false; break;
-      case 'follow':
-        if(following.has(i))following.delete(i);
-        else following.add(i);
-        show(...developingDetail(i));
+      case 'chart-asset': {
+        const asset=storyAssets[i];
+        for(const tab of sheet.querySelectorAll('.asset-switch button')){
+          tab.setAttribute('aria-pressed',String(tab.dataset.do===cmd));
+        }
+        $('#story-quote').innerHTML=storyQuote(asset);
+        sheet.querySelector('.benchmark').hidden=i!==0;
+        sheet.querySelector('[data-do="preview:phoenix"] small').textContent=asset.symbol+' perps';
         return;
+      }
+      case 'preview': {
+        if(arg==='polymarket')return openMarket('Polymarket');
+        const selected=sheet.querySelector('.asset-switch [aria-pressed=true]');
+        const asset=storyAssets.find(a=>a.symbol===selected?.textContent);
+        if(arg==='phoenix' && asset)return openMarket('Phoenix','symbol='+asset.symbol);
+        return;
+      }
       case 'remind':
         if (reminders.has(i)) reminders.delete(i);
         else reminders.add(i);
