@@ -49,9 +49,9 @@ export function fixture(event: Match, now: number): Fixture | null {
   const finish = kickoff(event.schedule.finishedAt);
   const status = sport.gameStatus?.trim().toLowerCase() ?? '';
   const verified = verifiedSportsStatus(event, now);
+  // A closed or archived contract says nothing about the final whistle.
   const phase: Fixture['status'] = /postpon|cancel|abandon|suspend|delay/.test(status) ? 'Postponed'
-    : event.state.ended || finish <= now || ['final', 'finished', 'ended', 'ft'].includes(status)
-      || (verified === 'closed' && start <= now) ? 'Finished'
+    : event.state.ended || finish <= now || ['final', 'finished', 'ended', 'ft'].includes(status) ? 'Finished'
     : !Number.isFinite(start) ? 'Unconfirmed'
     : verified === 'live' ? 'Live'
     : event.state.active && verified !== 'closed' && start > now ? 'Scheduled' : 'Unconfirmed';
@@ -66,7 +66,7 @@ export function competitionRows(events: Match[], now: number) {
     if (event.parentEventId) continue;
     const match = fixture(event, now);
     if (!match) {
-      if (event.markets.some(m => !m.state.archived)) titles.push(event);
+      if (!event.state.archived && event.markets.some(m => !m.state.archived)) titles.push(event);
     } else if (match.status === 'Postponed' || match.status === 'Unconfirmed') unconfirmed.push(match);
     else games.push(match);
   }

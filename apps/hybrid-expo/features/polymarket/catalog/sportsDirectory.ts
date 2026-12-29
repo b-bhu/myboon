@@ -141,8 +141,11 @@ type Cursor = Filters['cursor'];
 export type SportsPage = { events: Match[]; cursor?: Cursor; observed: number; limited?: boolean };
 
 export function eligibleFor(event: Match, scope: Scope) {
-  if (event.parentEventId || !event.id || !event.title || event.state.archived) return false;
+  if (event.parentEventId || !event.id || !event.title) return false;
+  // Exact competition histories also retain archived fixtures. Their
+  // sporting status is verified separately from market availability.
   if (scope.competition) return eventInCompetition(event, scope.competition);
+  if (event.state.archived) return false;
   return !scope.sport || eventSport(event) === scope.sport;
 }
 

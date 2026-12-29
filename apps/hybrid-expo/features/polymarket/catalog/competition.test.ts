@@ -117,14 +117,15 @@ test('multi-day defaults, unconfirmed times, fixtures without moneylines and act
     raw(10, -52, { live: true, sport: { ...league, sport: 'crint', name: 'Test cricket' } }),
     raw(11, 4), raw(12, 6, { gameStatus: 'Postponed' }), raw(13, null),
     raw(14, -3, { markets: [{ ...raw(14, -3).markets[0], closed: true }] }),
-    raw(15, -4, { ended: true, score: '3-1', finishedAt: time(-1) }),
-    raw(16, -8, { closed: true, finishedAt: time(-6), closedTime: time(-0.2) }),
+    raw(15, -4, { ended: true, score: '3-1', finishedTimestamp: time(-1) }),
+    raw(16, -8, { closed: true, finishedTimestamp: time(-6), closedTime: time(-0.2) }),
     raw(17, 1, { gameId: 82, markets: [{ ...raw(17, 1).markets[0], sportsMarketType: 'totals' }] }),
     title,
   );
   const rows = competitionRows([...events, events[0]], now);
   assert.equal(competitionSelection(rows, now).date, localDay(now - 52 * 3_600_000));
   assert.deepEqual(rows.results.map(g => g.event.id), ['15', '16']);
+  assert.equal(rows.results[1].event.schedule.finishedAt, time(-6));
   assert.deepEqual(rows.unconfirmed.map(g => g.event.id), ['14', '12', '13']);
   assert.equal(rows.unconfirmed[1].status, 'Postponed');
   assert.ok(Number.isNaN(rows.unconfirmed[2].start), 'trading deadline never becomes kickoff');
@@ -134,6 +135,26 @@ test('multi-day defaults, unconfirmed times, fixtures without moneylines and act
   assert.equal(competitionSelection(competitionRows(events.slice(5, 7), now), now).tab, 'Results');
   assert.equal(competitionSelection(competitionRows([events[2]], now), now).tab, 'Matches');
   assert.equal(fixture(events[3], now)?.status, 'Unconfirmed');
+});
+
+test('trading closure or archival cannot turn an unverified game into a final result', async t => {
+  eastern(t);
+  const competition = competitionFor(await directory(), 'epl')!;
+  const events = [
+    raw(20, -6, { closed: true, gameStatus: 'In Progress', closedTime: time(-1) }),
+    raw(21, -5, { archived: true }),
+    raw(22, -4, { closed: true }),
+    raw(23, -3, { closed: true, gameStatus: 'FT' }),
+    raw(24, -2, { closed: true, finishedTimestamp: time(1) }),
+  ];
+  const sdk = createPublicClient({ fetch: async () => Response.json({ events }) });
+  t.mock.method(client, 'listEvents', sdk.listEvents);
+  const day = await readMatchday(competition, '2027-03-14', false, new AbortController().signal, now);
+  const rows = competitionRows(day, now);
+  assert.deepEqual(rows.results.map(game => game.event.id), ['23']);
+  assert.deepEqual(rows.unconfirmed.map(game => game.event.id), ['20', '21', '22', '24']);
+  assert.equal(rows.unconfirmed.every(game => game.status === 'Unconfirmed'), true);
+  assert.equal(sports.eligibleFor(rows.unconfirmed[1].event, {}), false);
 });
 
 type Pending = {
@@ -233,7 +254,7 @@ test('rapid date edits ignore late results, next-day recovery and stale retry re
 test('a complete day read can confirm a result before the directory poll and keep a single exact fixture', async t => {
   eastern(t);
   const [playing, finished] = await matches(raw(80, -1, { live: true }),
-    raw(80, -1, { ended: true, score: '2-1', finishedAt: time(-0.1) }));
+    raw(80, -1, { ended: true, score: '2-1', finishedTimestamp: time(-0.1) }));
   const ui = await mount(t, [playing], '2027-03-14');
   await act(async () => ui.reads[0].resolve([finished]));
   assert.match(ui.visible(), /Awaiting settlement/);
