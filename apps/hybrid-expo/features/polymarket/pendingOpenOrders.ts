@@ -42,9 +42,13 @@ function sameDatedOrder(order: OpenOrder, row: OpenOrder) {
     row.asset_id === order.asset_id && row.side === order.side;
 }
 
+function validOrderSize(row: OpenOrder) {
+  return Number(row.original_size) > 0 && !!row.size_matched?.trim() &&
+    Number(row.size_matched) >= 0 && Number(row.size_matched) <= Number(row.original_size);
+}
+
 export function verifiesDatedOrder(order: OpenOrder, row: OpenOrder) {
-  return sameDatedOrder(order, row) && Number(row.original_size) === Number(order.original_size) &&
-    !!row.size_matched?.trim() && Number(row.size_matched) >= 0 && Number(row.size_matched) <= Number(row.original_size);
+  return sameDatedOrder(order, row) && validOrderSize(row) && Number(row.original_size) === Number(order.original_size);
 }
 
 function validExpiry(value?: number) {
@@ -92,16 +96,7 @@ async function readMissingDated(
       // The venue may not have indexed this ID yet. Keep its reservation.
     }
   }));
-  if (!checks.size) return;
-  // Apply only to still-pending orders. A late read must neither reinsert
-  // a cancelled row nor reverse a newer partial fill observed on the stream.
-  return (current: OpenOrder[]) => current.flatMap(order => {
-    const row = checks.get(order.id);
-    if (!row || !sameDatedOrder(order, row)) return [order];
-    if (!isOutstanding(row)) return [];
-    const update = datedUpdate(row, order);
-    return [{ ...order, size_matched: update.size_matched, expiration: update.expiration }];
-  });
+  return checks;
 }
 
 // One reader per mounted detail. A later refresh or stream event supersedes
@@ -109,21 +104,45 @@ async function readMissingDated(
 export function createOrderPoll() {
   let version = 0;
   let offset = 0;
-  const cancelled = new Set<string>();
+  // Order IDs cannot be reopened. Keep terminal evidence for this owner
+  // even after the underlying row has left both pending and listed state.
+  const terminal = new Set<string>();
+  const visible = (order: OpenOrder) => !terminal.has(order.id);
+  const observe = (row: OpenOrder) => {
+    if (row.order_type === 'GTD' && validOrderSize(row) && !isOutstanding(row)) terminal.add(row.id);
+  };
   return {
-    invalidate() { version++; },
-    reset() { version++; cancelled.clear(); },
-    cancelled(id: string) { version++; cancelled.add(id); },
+    visible,
+    invalidate(ids: string[] = []) {
+      version++;
+      for (const id of ids) terminal.add(id);
+    },
+    reset() { version++; terminal.clear(); },
+    cancelled(id: string) { version++; terminal.add(id); },
+    placed(result: PlaceBetResult) {
+      // placeBet attaches only the exact SDK read for the submitted side.
+      if (result.success && result.datedOrder && result.orderID === result.datedOrder.id) {
+        version++;
+        observe(result.datedOrder);
+      }
+    },
     begin() {
       const request = ++version;
       return async (pending: OpenOrder[], listed: OpenOrder[], read: (id: string) => Promise<OpenOrder>) => {
         if (request !== version) return;
-        const rows = listed.filter(order => !cancelled.has(order.id));
-        const amend = await readMissingDated(pending, rows, read, offset++);
+        const checks = await readMissingDated(pending.filter(visible), listed, read, offset++);
+        if (request !== version) return;
+        checks?.forEach(observe);
+        const rows = listed.filter(visible);
         return {
           current: () => request === version,
           snapshot: (previous: OpenOrder[]) => datedSnapshot(datedSnapshot(rows, previous), pending),
-          pending: (orders: OpenOrder[]) => amend ? amend(orders) : orders,
+          pending: (orders: OpenOrder[]) => orders.filter(visible).map(order => {
+            const row = checks?.get(order.id);
+            if (!row || !sameDatedOrder(order, row)) return order;
+            const update = datedUpdate(row, order);
+            return { ...order, size_matched: update.size_matched, expiration: update.expiration };
+          }),
         };
       };
     },

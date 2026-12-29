@@ -58,6 +58,7 @@ import { legacyDeadline, validGtd } from '@/features/polymarket/datedOrder';
 import {
   applyPolymarketUserEvent,
   isPolymarketTradeEvent,
+  terminalOrderIds,
   usePolymarketUserStream,
 } from '@/features/polymarket/usePolymarketUserStream';
 import { getPolymarketOrderGuardrail, type PolymarketDataFreshness } from '@/features/polymarket/polymarketActivityState';
@@ -342,9 +343,9 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
   const realtimeStatus = usePolymarketUserStream(
     poly.client,
     (event) => {
-      orderPoll.invalidate();
-      setOpenOrders((orders) => applyPolymarketUserEvent(orders, event));
-      setPendingOpenOrders(rows => rows.flatMap(row => row.order_type !== 'GTD' ? [row] :
+      orderPoll.invalidate(terminalOrderIds(event, [...pendingRef.current, ...openOrders]));
+      setOpenOrders(orders => applyPolymarketUserEvent(orders, event).filter(orderPoll.visible));
+      setPendingOpenOrders(rows => rows.filter(orderPoll.visible).flatMap(row => row.order_type !== 'GTD' ? [row] :
         applyPolymarketUserEvent([row], event).filter(next => next.id === row.id)));
       if (isPolymarketTradeEvent(event)) void loadPicks();
     },
@@ -681,6 +682,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
         });
         if (walletScopedKeyRef.current !== walletScopedKey) return;
         if (!resultLimit.success) throw new Error(resultLimit.error || 'Order failed');
+        orderPoll.placed(resultLimit);
         const pending = pendingLimit(resultLimit, {
           expiration,
           slug,
@@ -689,7 +691,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
           size: limitShares,
           outcome: outcomeLabel,
         });
-        if (pending) setPendingOpenOrders(prev => [pending, ...prev.filter(o => o.id !== pending.id)]);
+        if (pending && orderPoll.visible(pending)) setPendingOpenOrders(prev => [pending, ...prev.filter(o => o.id !== pending.id)]);
         setCashBalance((prev) => (prev === null ? prev : Math.max(prev - amount, 0)));
         collapseNumpad();
         setActiveView('picks');

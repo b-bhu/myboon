@@ -13,7 +13,7 @@ import { navigationFixture } from './navigationSession.fixture';
 import { createOrderPoll, datedUpdate, makePendingOpenOrder, mergeOpenOrders, pendingLimit, prunePendingOpenOrders } from './pendingOpenOrders';
 import type { OpenOrder, PortfolioData } from './polymarket.api';
 import type { Orderbook } from './polymarket.types';
-import { applyPolymarketUserEvent } from './usePolymarketUserStream';
+import { applyPolymarketUserEvent, terminalOrderIds } from './usePolymarketUserStream';
 
 const now = Date.UTC(2026, 11, 1);
 const target = { rootEventId: '10', eventId: '11', marketId: '15', version: 'v2' as const,
@@ -188,6 +188,12 @@ test('SDK rejects missing deadlines without GTC fallback and preserves GTD metad
   const full = await placeBet(client, intent.review.order);
   assert.equal(full.status, 'filled');
   assert.equal(pendingLimit(full, params), null);
+  const poll = createOrderPoll();
+  poll.placed(result);
+  assert.equal(poll.visible(pending), true);
+  poll.placed(full);
+  const delayedOpen = await poll.begin()([], [pending], async () => pending);
+  assert.deepEqual(delayedOpen?.snapshot([]), []);
   const event = (kind: string, matched: string) => ({ type: 'order',
     payload: { id: 'order', orderEventType: kind, sizeMatched: matched } });
   const more = applyPolymarketUserEvent([pending], event('UPDATE', '7'));
@@ -249,7 +255,45 @@ test('a missed stream event clears the unlisted GTD only with exact terminal evi
   });
   assert.deepEqual(partial, [{ ...local, size_matched: '3' }]);
   assert.deepEqual(await attempt(async () => ({ ...remote, status: 'MATCHED', size_matched: '5' })), []);
+  poll.reset();
   assert.deepEqual(await attempt(async () => ({ ...remote, status: 'CANCELED' })), []);
+});
+
+test('terminal exact reads and stream events prevent later lagging open pages from resurrecting a GTD until owner reset', async () => {
+  const cancellation = { type: 'order', payload: { id: local.id, orderEventType: 'CANCELLATION' } };
+  const full = { type: 'order', payload: { id: local.id, orderEventType: 'UPDATE', status: 'MATCHED', sizeMatched: '5' } };
+  const filled = { type: 'trade', payload: { id: 'fill', takerOrderId: local.id, size: '5', status: 'TRADE_STATUS_MATCHED' } };
+  const unexpected = async () => assert.fail('a known terminal order needs no repeat lookup');
+  for (const event of [null, cancellation, full, filled]) {
+    const poll = createOrderPoll();
+    if (event) {
+      poll.invalidate(terminalOrderIds(event, [local]));
+      assert.deepEqual(applyPolymarketUserEvent([local], event), []);
+    } else {
+      const exact = await poll.begin()([local], [], async () => ({ ...remote, status: 'CANCELED' }));
+      assert.deepEqual(exact?.pending([local]), []);
+    }
+    assert.equal(poll.visible(local), false);
+    const lagging = await poll.begin()([], [remote], unexpected);
+    assert.deepEqual(lagging?.snapshot([]), []);
+    assert.deepEqual(lagging?.pending([local]), []);
+    poll.reset();
+    const otherOwner = await poll.begin()([], [remote], unexpected);
+    assert.deepEqual(otherOwner?.snapshot([]), [remote]);
+  }
+});
+
+test('MATCHED can still mean three of five GTD shares filled, including updates without an order type', async () => {
+  const poll = createOrderPoll();
+  const event = { type: 'order', payload: { id: local.id, orderEventType: 'UPDATE', status: 'MATCHED', sizeMatched: '3' } };
+  poll.invalidate(terminalOrderIds(event, [local]));
+  const updated = applyPolymarketUserEvent([local], event);
+  assert.equal(updated[0]?.size_matched, '3');
+  assert.equal(updated[0]?.expiration, local.expiration);
+  assert.equal(poll.visible(local), true);
+  const lagging = await poll.begin()([], [local], async () => remote);
+  assert.equal(lagging?.snapshot(updated)[0].size_matched, '3');
+  assert.equal(mergeOpenOrders([], updated).length, 1);
 });
 
 test('late snapshots and lookups cannot reinstate a cancelled order, and unresolved reads rotate in bounded batches', async () => {
@@ -262,8 +306,7 @@ test('late snapshots and lookups cannot reinstate a cancelled order, and unresol
   poll.cancelled(local.id); // exact acknowledgement before the lookup completed
   resolve(remote);
   const result = await late;
-  assert(!result?.current());
-  assert.deepEqual(result?.pending([]), []);
+  assert.equal(result, undefined);
   const delayedList = await poll.begin()([], [remote], async () => remote);
   assert.deepEqual(delayedList?.snapshot([]), []);
   poll.reset();
