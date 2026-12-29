@@ -48,6 +48,9 @@ import type {
   SendUsdcSignTransaction,
 } from '@/features/wallet/send-transfer';
 import type { MoveRun } from '../move-plan';
+import { reviewedWithdrawal, type Transfer } from '@/features/polymarket/moveTransfer';
+import { createPreparedWithdrawal, markWithdrawalSubmitted, markWithdrawalSubmitting,
+  reconcileWithdrawalTracking } from '@/features/polymarket/withdrawalTracking';
 import { usdcAssociatedTokenAddress, sendUsdcOnSolana, checkSavedSend, statusOf } from '@/features/wallet/send-transfer';
 import {
   depositTransactionKey,
@@ -89,6 +92,10 @@ export interface MovePolymarketWallet {
 }
 
 export interface PolymarketWithdrawLegInput {
+  protectedMove?: {
+    transfer: Transfer; beforeSubmit(): Promise<boolean>; current(): boolean;
+    accepted(ids: { transactionId?: string; transactionHash?: string }): Promise<void>;
+  };
   /** The client from `usePolymarketWallet()`; opaque to this module. */
   client: SecureClient;
   /** The pUSD amount to move out of Polymarket in human units, e.g. 25 = $25. */
@@ -97,6 +104,7 @@ export interface PolymarketWithdrawLegInput {
 }
 
 export interface PolymarketDepositLegInput {
+  protectedMove?: Transfer;
   beforeBroadcast: (signature: string, bridge: NonNullable<MoveRun['bridge']>, height: number) => Promise<void>;
   /** The wallet whose Polymarket deposit addresses are derived (`tradingAddress ?? polygonAddress`). */
   depositWalletAddress: string;
@@ -145,10 +153,16 @@ interface PolymarketApiModule {
   submitPreparedWithdrawal(client: SecureClient, prepared: PreparedWithdrawal): Promise<TransactionHandle>;
   fetchWithdrawalTransferStatus(client: SecureClient, transactionId: string): Promise<WithdrawalTransferStatus>;
   fetchDepositAddresses(walletAddress: string): Promise<BridgeDepositAddresses>;
-  fetchDepositStatus(depositAddress: string): Promise<DepositBridgeTransaction[]>;
+  fetchDepositStatus(depositAddress: string, strict?: boolean, recent?: (truncated: boolean) => void): Promise<DepositBridgeTransaction[]>;
 }
 
 const pollDelay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The Wallet proxy supports the newest page only. A missing row, even on a
+// complete page, never proves failure. Positive proof requires the source ID.
+function recent(transfer?: Transfer) {
+  return transfer && ((truncated: boolean) => { transfer.truncated = truncated; });
+}
 
 function polymarketModuleNeeded(deps: PolymarketLegDeps): boolean {
   return deps.preparePolymarketWithdrawal === undefined
@@ -215,12 +229,40 @@ function withdrawFailureMessage(err: unknown): string {
 }
 
 export async function withdrawPolymarketToSolana(
-  { client, amountUsd, solanaAddress }: PolymarketWithdrawLegInput,
+  { client, amountUsd, solanaAddress, protectedMove }: PolymarketWithdrawLegInput,
   deps: PolymarketLegDeps = {},
 ): Promise<MovePolymarketWithdrawResult> {
   const resolved = await resolveDeps(deps);
   try {
     const prepared = await resolved.preparePolymarketWithdrawal(client, { amount: amountUsd, solanaAddress });
+    if (protectedMove) {
+      const { transfer } = protectedMove;
+      if (prepared.amount !== amountUsd || prepared.solanaAddress !== solanaAddress ||
+          prepared.asset.chainId !== resolved.solanaChainId || prepared.asset.token.address !== resolved.solanaUsdcMint ||
+          !reviewedWithdrawal(prepared.quote, transfer, amountUsd)) {
+        throw new MoveStepFailed('withdraw', 'Bridge quote changed. Review the withdrawal again.');
+      }
+      transfer.excluded = (await resolved.fetchDepositStatus(prepared.bridgeAddress, true, recent(transfer))).map(depositTransactionKey);
+      transfer.withdrawal = markWithdrawalSubmitting(createPreparedWithdrawal({
+        amount: amountUsd, recipientAddress: solanaAddress, bridgeAddress: prepared.bridgeAddress, quote: prepared.quote,
+      }));
+      transfer.phase = 'sending';
+      if (!(await protectedMove.beforeSubmit()) || !protectedMove.current()) throw new MoveStepCancelled();
+      let id = '';
+      try {
+        const handle = await resolved.submitPreparedWithdrawal(client, prepared);
+        id = handle.transactionId ?? '';
+        transfer.withdrawal = markWithdrawalSubmitted(transfer.withdrawal, handle.transactionId, handle.transactionHash);
+        transfer.phase = 'accepted';
+        await protectedMove.accepted({ transactionId: id || undefined, transactionHash: handle.transactionHash ?? undefined });
+      } catch (error) {
+        // A response can be lost after the relay has accepted the transfer.
+        if (transfer.phase === 'sending' && error && typeof error === 'object' &&
+            (('code' in error && String(error.code) === '4001') ||
+              ('name' in error && error.name === 'CancelledSigningError'))) throw new MoveStepCancelled();
+      }
+      throw new MoveStepUnknown(id);
+    }
     const handle = await resolved.submitPreparedWithdrawal(client, prepared);
     const transactionId = handle.transactionId ? String(handle.transactionId) : '';
 
@@ -250,7 +292,7 @@ export async function withdrawPolymarketToSolana(
       throw new MoveStepUnknown(transactionId);
     }
   } catch (err) {
-    if (err instanceof MoveStepFailed || err instanceof MoveStepUnknown) throw err;
+    if (err instanceof MoveStepFailed || err instanceof MoveStepUnknown || err instanceof MoveStepCancelled) throw err;
     if (isSignatureRejected(err)) {
       console.warn('[move][withdraw] signature rejected:', err);
       throw new MoveStepCancelled();
@@ -261,7 +303,7 @@ export async function withdrawPolymarketToSolana(
 }
 
 export async function depositSolanaToPolymarket(
-  { depositWalletAddress, amountAtomic, balanceAtomic, wallet, connection, beforeBroadcast }: PolymarketDepositLegInput,
+  { depositWalletAddress, amountAtomic, balanceAtomic, wallet, connection, beforeBroadcast, protectedMove }: PolymarketDepositLegInput,
   deps: PolymarketLegDeps = {},
 ): Promise<MovePolymarketDepositResult> {
   const resolved = await resolveDeps(deps);
@@ -280,11 +322,12 @@ export async function depositSolanaToPolymarket(
   let baseline: DepositBridgeTransaction[] = [];
   let hasStatusSnapshot = false;
   try {
-    baseline = await resolved.fetchDepositStatus(svm);
+    baseline = await resolved.fetchDepositStatus(svm, !!protectedMove, recent(protectedMove));
     hasStatusSnapshot = true;
   } catch (err) {
     console.warn('[move][deposit] baseline deposit status unavailable:', err);
   }
+  if (protectedMove && !hasStatusSnapshot) throw new MoveStepFailed('deposit', POLYMARKET_DEPOSITS_UNAVAILABLE);
   const evidence: TrackedDepositEvidence = {
     chainId: resolved.solanaChainId,
     tokenAddress: resolved.solanaUsdcMint,
@@ -317,6 +360,7 @@ export async function depositSolanaToPolymarket(
   // A confirmed or unknown send both carry the signature. An unknown one (the
   // confirm timed out) is polled like a sent transfer; the poll cap decides.
   const { signature } = sendResult;
+  if (protectedMove) throw new MoveStepUnknown(signature);
 
   for (let poll = 0; poll < POLYMARKET_MAX_POLLS; poll++) {
     try {
@@ -344,13 +388,39 @@ export async function depositSolanaToPolymarket(
 export type PolymarketCheckOutcome = 'confirmed' | 'pending' | 'failed';
 
 export async function checkPolymarketWithdrawal(
-  { client, transactionId }: { client: SecureClient; transactionId: string },
+  { client, transactionId, transfer }: { client: SecureClient; transactionId: string; transfer?: Transfer },
   deps: PolymarketLegDeps = {},
 ): Promise<PolymarketCheckOutcome> {
   if (!transactionId) return 'pending';
   const resolved = await resolveDeps(deps);
   try {
     const status = await resolved.fetchWithdrawalTransferStatus(client, transactionId);
+    if (transfer) {
+      const tracking = transfer.withdrawal;
+      if (!tracking || transactionId !== tracking.transactionId || status.transactionId !== transactionId ||
+          (tracking.transactionHash && status.transactionHash && tracking.transactionHash !== status.transactionHash)) {
+        return 'pending';
+      }
+      if (RELAYER_FAILURES.includes(status.state)) return 'failed';
+      if (status.state !== RELAYER_SUCCESS) return 'pending';
+      transfer.phase = 'bridging';
+      const hash = tracking.transactionHash ?? status.transactionHash;
+      if (!hash || !transfer.excluded) return 'pending';
+      // Require this withdrawal's original route, not a wallet-wide increase,
+      // equal amount or a relayer confirmation by itself.
+      const matching = (await resolved.fetchDepositStatus(tracking.bridgeAddress, true, recent(transfer))).filter(row =>
+        row.txHash?.toLowerCase() === hash.toLowerCase() && row.fromChainId === resolved.polygonChainId &&
+        row.fromTokenAddress?.toLowerCase() === resolved.polymarketPusd.toLowerCase() &&
+        row.fromAmountBaseUnit === String(Math.round(tracking.amount * 1e6)) &&
+        row.toChainId === resolved.solanaChainId && row.toTokenAddress === resolved.solanaUsdcMint &&
+        !transfer.excluded!.includes(depositTransactionKey(row)));
+      transfer.withdrawal = reconcileWithdrawalTracking(tracking, matching.length === 1 ? matching : [], status);
+      if (matching.length === 1 && matching[0].status === 'FAILED' && transfer.withdrawal.status === 'FAILED') {
+        transfer.sourceDebitRisk = true;
+        return 'failed';
+      }
+      return transfer.withdrawal.status === 'COMPLETED' ? 'confirmed' : 'pending';
+    }
     if (status.state === RELAYER_SUCCESS) return 'confirmed';
     if (RELAYER_FAILURES.includes(status.state)) return 'failed';
     // STATE_NEW / STATE_EXECUTED / STATE_MINED (and unnamed states) keep checking.
@@ -362,7 +432,8 @@ export async function checkPolymarketWithdrawal(
 }
 
 export async function checkPolymarketDeposit(
-  { depositWalletAddress, intendedAmountUi, startedAt, bridge, signature, connection, owner, lastValidBlockHeight }: {
+  { depositWalletAddress, intendedAmountUi, startedAt, bridge, signature, connection, owner, lastValidBlockHeight, transfer }: {
+    transfer?: Transfer;
     depositWalletAddress: string; intendedAmountUi: number; startedAt: number;
     lastValidBlockHeight?: number; bridge?: MoveRun['bridge']; signature: string; connection: Connection; owner: string;
   },
@@ -373,11 +444,12 @@ export async function checkPolymarketDeposit(
     const addresses = await resolved.fetchDepositAddresses(depositWalletAddress);
     const svm = addresses.svm ?? '';
     if (!svm || !signature || (bridge && bridge.svm !== svm)) return 'pending';
-    const source = lastValidBlockHeight
+    const source = lastValidBlockHeight && !transfer
       ? await checkSavedSend(connection, { signature, lastValidBlockHeight })
       : await statusOf(connection, signature);
     if (source === 'failed' && bridge) return 'failed';
     if (source !== 'confirmed') return 'pending';
+    if (transfer && transfer.phase === 'sending') transfer.phase = 'accepted';
     const atomic = bridge?.amountAtomic ?? String(Math.round(intendedAmountUi * 1e6));
     // Older records saved only the signature. Prove the original recipient
     // and sender from the checked SPL transfer before trusting the bridge.
@@ -391,7 +463,7 @@ export async function checkPolymarketDeposit(
       })) return 'pending';
       startedAt = Math.max(startedAt, tx.blockTime * 1000);
     }
-    const transactions = await resolved.fetchDepositStatus(svm);
+    const transactions = await resolved.fetchDepositStatus(svm, !!transfer, recent(transfer));
     const evidence: TrackedDepositEvidence = {
       chainId: resolved.solanaChainId,
       tokenAddress: resolved.solanaUsdcMint,
@@ -404,7 +476,12 @@ export async function checkPolymarketDeposit(
       hasStatusSnapshot: !!bridge,
       startedAt: bridge?.startedAt ?? startedAt,
     };
-    const matching = matchingDepositTransactions(transactions, evidence);
+    const matching = matchingDepositTransactions(transactions, evidence)
+      .filter(row => !transfer || row.txHash === signature);
+    if (transfer && matching.length === 1 && matching[0].status === 'FAILED') {
+      transfer.sourceDebitRisk = true;
+      return 'failed';
+    }
     return matching.length === 1 && isCompletedDepositEvidence(matching[0]) ? 'confirmed' : 'pending';
   } catch (err) {
     console.warn('[move][check] deposit status fetch failed:', err);

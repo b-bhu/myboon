@@ -15,7 +15,9 @@ import { Connection } from '@solana/web3.js';
 import { SOLANA_RPC } from '@/features/perps/pacific.config';
 import { walletBalanceClient } from '@/features/wallet/wallet.balance-client';
 import type { MovePlace, MovePlan } from './move-plan';
-import type { MoveQuote } from './move-quote';
+import { quoteMove, type MoveQuote, type MoveQuoteTokens } from './move-quote';
+import { predictionDirection, reviewedQuote, sameWallet } from '@/features/polymarket/moveTransfer';
+import { usePolymarketMove } from '@/features/polymarket/usePolymarketMove';
 import {
   checkNewMove,
   dismissMoveRun,
@@ -56,9 +58,11 @@ export function useMoveRun({
   wallet,
   poly,
   canRecover,
+  watchPrediction,
   newMoveOnly,
 }: {
   canRecover: () => boolean;
+  watchPrediction?: boolean;
   newMoveOnly?: () => boolean;
   solanaAddress: string | null;
   wallet: MoveRunWallet;
@@ -73,6 +77,11 @@ export function useMoveRun({
     liveSession.current = currentSession;
     return () => { liveSession.current = null; };
   }, [currentSession]);
+  const snapshot = useSyncExternalStore(subscribeMoveRun, moveRunSnapshot);
+  const transfer = usePolymarketMove(poly, solanaAddress, currentSession, canRecover, snapshot.refreshTick,
+    !!watchPrediction && !snapshot.run);
+  const [warning, setWarning] = useState<string | null>(null);
+  const { session: prediction, preview } = transfer;
   const context = useMemo<MoveRunContext | null>(() => {
     if (!connected || solanaAddress === null || !currentSession) return null;
     const sign = wallet.signTransaction as MoveRunContext['signTransaction'];
@@ -80,6 +89,7 @@ export function useMoveRun({
     const signer = typeof wallet.signMessage === 'function' ? wallet.signMessage as NonNullable<MoveRunContext['signMessage']> : null;
     return {
       solanaAddress,
+      prediction, preview,
       // The connected external wallet's connection when it has one, else the
       // app RPC — the same choice the swap controller and the perps modals make.
       connection: wallet.connection ?? new Connection(SOLANA_RPC, { commitment: 'confirmed' }),
@@ -115,14 +125,12 @@ export function useMoveRun({
         return balances;
       },
     };
-  }, [connected, currentSession, solanaAddress, wallet.connection, wallet.signTransaction, wallet.signAndSendTransaction, wallet.signMessage, poly.client, poly.depositWalletAddress]);
+  }, [connected, currentSession, solanaAddress, wallet.connection, wallet.signTransaction, wallet.signAndSendTransaction, wallet.signMessage, poly.client, poly.depositWalletAddress, prediction, preview]);
 
   // The surfaces at start/retry/adopt time; a mid-run session change never
   // reaches into a live loop (its surfaces were captured at its start).
   const contextRef = useRef<MoveRunContext | null>(context);
   contextRef.current = context;
-
-  const snapshot = useSyncExternalStore(subscribeMoveRun, moveRunSnapshot);
 
   // Only ordinary Wallet may adopt or continue a saved run at mount.
   const [gate, setGate] = useState<'checking' | 'blocked' | 'ready'>('checking');
@@ -142,19 +150,43 @@ export function useMoveRun({
       console.warn('[move][run] failed to load saved runs');
     });
   }, [newMoveOnly]);
-  useEffect(restore, [restore, connected, currentSession, solanaAddress]);
+  useEffect(restore, [restore, connected, currentSession, solanaAddress, prediction]);
 
-  const start = useCallback((plan: MovePlan, quote: MoveQuote, from: MovePlace, to: MovePlace, amountUi: number) => {
+  const start = useCallback((plan: MovePlan, quote: MoveQuote, from: MovePlace, to: MovePlace, amountUi: number,
+    ticket?: { tokens: MoveQuoteTokens; expires: number; current: () => boolean; opened: (id: string) => void }) => {
     const context = contextRef.current;
     if (!context || (newMoveOnly && gate !== 'ready')) return;
     const valid = newMoveOnly && (() => liveSession.current === currentSession && newMoveOnly());
-    void startMoveRunFromPanel(plan, quote, from, to, amountUi, context, {}, valid).then(ok => {
+    const direction = predictionDirection(plan);
+    const protectedMove = preview && direction;
+    const review = protectedMove && ticket && transfer.previous !== undefined ? {
+      current: ticket.current, reviewedId: transfer.previous, expires: ticket.expires, opened: ticket.opened,
+      verify: async () => {
+        if (!prediction?.current() || !quote.polymarket) return false;
+        const [fresh, allowed] = await Promise.all([
+          quoteMove(plan, amountUi, { tokens: ticket.tokens, reviewPolymarket: true,
+            recipients: { solana: context.solanaAddress, polymarket: prediction.owner.wallet } }),
+          transfer.verify(protectedMove, quote.polymarket.amount),
+        ]);
+        return prediction.current() && allowed && reviewedQuote(quote, fresh, ticket.expires);
+      },
+    } : undefined;
+    if (protectedMove && (!transfer.enabled || !review)) return;
+    const failed = () => {
+      if (protectedMove && prediction?.current()) {
+        setWarning('Review the latest balance and quote. No transfer repeated.');
+        transfer.retry();
+      }
+    };
+    void startMoveRunFromPanel(plan, quote, from, to, amountUi, { ...context, review }, {}, valid).then(ok => {
+      if (!ok) failed();
       if (!ok && newMoveOnly) setGate('blocked');
     }).catch((error) => {
+      failed();
       if (newMoveOnly) setGate('blocked');
       else console.warn('[move][run] failed to start:', error);
     });
-  }, [newMoveOnly, gate, currentSession]);
+  }, [newMoveOnly, gate, currentSession, preview, prediction, transfer]);
 
   // A run is mutable. Each publication gets a new snapshot, even when a
   // check turns into a retry on the same step. Retire handlers on blur too.
@@ -185,12 +217,21 @@ export function useMoveRun({
     void dismissMoveRun();
   }, [controls, current]);
 
-  const state = snapshotForWallet(snapshot, context?.solanaAddress ?? null);
+  const foreign = snapshot.run?.polymarket && !sameWallet(snapshot.run.polymarket.owner, prediction?.owner);
+  const state = snapshotForWallet(snapshot, foreign ? null : context?.solanaAddress ?? null);
+  const pending = state.run?.polymarket && state.run.unknownAt != null;
+  useEffect(() => {
+    if (!pending || !prediction?.current()) return;
+    const timer = setTimeout(retry, 5000);
+    const interval = setInterval(retry, 15_000);
+    return () => { clearTimeout(timer); clearInterval(interval); };
+  }, [pending, prediction, retry]);
   const recovery = state.run && (
     state.phase === 'failed' || state.run.unknownAt != null ||
     state.run.failedAt != null || state.run.cancelledAt != null
   );
   return {
+    transfer: { ...transfer, error: warning ?? transfer.error, retry: () => { setWarning(null); transfer.retry(); } },
     profileGate: newMoveOnly && recovery ? 'blocked' : gate,
     run: state.run,
     phase: state.phase as MoveRunPhase,

@@ -41,6 +41,7 @@ import type { BridgeQuote, BridgeQuoteRequest, BridgeSupportedAsset } from '@/fe
 import type { SwapOrderRequest, SwapOrderResponse } from '@/features/swap/swap.types';
 import { createSwapOrder } from '@/features/swap/swap.api';
 import type { MovePlan, MoveStep } from './move-plan';
+import { bridgeTerms } from '@/features/polymarket/moveTransfer';
 
 export const MOVE_QUOTE_DEBOUNCE_MS = 300;
 export const MOVE_QUOTE_REFRESH_MS = 10000;
@@ -78,6 +79,7 @@ export interface MoveQuoteFees {
 }
 
 export interface MoveQuote {
+  polymarket?: ReturnType<typeof bridgeTerms>;
   /** What the user holds after the last step, in its own units. */
   receiveUi: number;
   receiveSymbol: string;
@@ -112,6 +114,7 @@ interface PolymarketApiModule {
 }
 
 export interface MoveQuoteDeps {
+  reviewPolymarket?: boolean;
   createSwapOrder?: (request: SwapOrderRequest, signal?: AbortSignal) => Promise<SwapOrderResponse>;
   fetchWithdrawalQuote?: PolymarketApiModule['fetchWithdrawalQuote'];
   fetchBridgeQuote?: PolymarketApiModule['fetchBridgeQuote'];
@@ -196,7 +199,8 @@ async function quoteStep(step: MoveStep, chain: ChainAmount, deps: MoveQuoteDeps
       const fetchWithdrawalQuote = await polymarketFunction(deps, 'fetchWithdrawalQuote');
       const answered = await unavailable(fetchWithdrawalQuote(chain.amount, address));
       addBridgeFees(quote.fees, answered.quote.estFeeBreakdown);
-      return { amount: answered.quote.estOutputUsd, symbol: USDC };
+      if (deps.reviewPolymarket) quote.polymarket = bridgeTerms(answered.quote, chain.amount);
+      return { amount: quote.polymarket?.received ?? answered.quote.estOutputUsd, symbol: USDC };
     }
     quote.fees.networkUsd += SOLANA_TX_USD;
     if (step.app === 'pacifica') {
@@ -222,7 +226,8 @@ async function quoteStep(step: MoveStep, chain: ChainAmount, deps: MoveQuoteDeps
         toTokenAddress: POLYMARKET_PUSD,
       }));
       addBridgeFees(quote.fees, answered.estFeeBreakdown);
-      return { amount: answered.estOutputUsd, symbol: USDC };
+      if (deps.reviewPolymarket) quote.polymarket = bridgeTerms(answered, chain.amount);
+      return { amount: quote.polymarket?.received ?? answered.estOutputUsd, symbol: USDC };
     }
     return { amount: chain.amount, symbol: USDC };
   }

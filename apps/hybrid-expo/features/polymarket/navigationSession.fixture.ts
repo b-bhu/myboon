@@ -31,6 +31,7 @@ export function navigationFixture() {
     react: React,
     '@/components/ui/AmountInput': { AmountInput: 'AmountInput' },
     './usePolymarketUserStream': { usePolymarketUserStream() {} },
+    './fundingReturn': { beginFunding: () => ({ cancel() {}, credited: () => true }) },
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
     './OrderManager': { OrderManager: 'OrderManager', OrderLink: 'OrderLink', MarketOrders: () => null },
     './WatchSave': { WatchSaveScope: ({ children }: { children: React.ReactNode }) => children, SaveButton: () => null },

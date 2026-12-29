@@ -242,15 +242,20 @@ function MoveComposer({
     [active, foreground, opening],
   );
   // The store outlives the editor. A saved or active run replaces the entire form.
-  const mover = useMoveRun({ solanaAddress, wallet, poly, canRecover, newMoveOnly: profileEntry?.valid });
+  const [picker, setPicker] = useState<Side | null>(null);
+  const watchPrediction = picker === 'from' || [picks.from, picks.to].some(pick => pick && idOf(pick.place) === 'polymarket');
+  const mover = useMoveRun({ solanaAddress, wallet, poly, canRecover, watchPrediction, newMoveOnly: profileEntry?.valid });
   const run = mover.run;
+  const transfer = mover.transfer;
+  const protectedCash = transfer?.preview ? transfer.available ?? null : undefined;
+  const authorizedRun = useRef<string | null>(null);
+  const creditedRun = useRef<typeof run>(null);
   const moveHeld = run !== null;
 
   const editor = useRef<AmountInputHandle>(null);
   const fromButton = useRef<View>(null);
   const toButton = useRef<View>(null);
   const restore = useRef<{ side: Side; editing: boolean } | null>(null);
-  const [picker, setPicker] = useState<Side | null>(null);
   const [search, setSearch] = useState(false);
   const [paused, setPaused] = useState(false);
   const [route, setRoute] = useState(false);
@@ -393,6 +398,10 @@ function MoveComposer({
           Number.isFinite(currentCash) &&
           (app !== 'polymarket' ||
             (polyReady && currentSummary?.evm?.toLowerCase() === evmAddress?.toLowerCase()));
+        if (app === 'polymarket' && protectedCash !== undefined) {
+          const cap = valid && protectedCash != null ? Math.min(currentCash, protectedCash) : null;
+          return { ...option, balanceUsd: cap, disabled: !cap };
+        }
         return valid ? option : { ...option, balanceUsd: null, disabled: true };
       }),
     [
@@ -402,6 +411,7 @@ function MoveComposer({
       walletTokenRead.data,
       owner,
       phoenixWithdrawable,
+      protectedCash,
       polyReady,
       evmAddress,
     ],
@@ -458,6 +468,8 @@ function MoveComposer({
   }, [run, picks.to, destinations, fromPick, usdcPlace]);
 
   const fromOption = sources.find((row) => samePlace(row.place, fromPick.place));
+  const withdrawal = idOf(fromPick.place) === 'polymarket';
+  const guarded = !!transfer?.preview && (withdrawal || idOf(toPick.place) === 'polymarket');
   const toOption = destinations.find((row) => samePlace(row.place, toPick.place));
   const fromHolding = fromOption?.place.kind === 'token' ? fromOption.place.token : null;
   const missing =
@@ -654,6 +666,7 @@ function MoveComposer({
   });
 
   const draftKey = JSON.stringify([
+    guarded ? [transfer.identity, transfer.previous, transfer.minimum, transfer.enabled] : null,
     !!signerGap,
     wallet.sessionKey,
     solanaAddress,
@@ -678,6 +691,7 @@ function MoveComposer({
     amount,
     {
       tokens: quoteTokens,
+      reviewPolymarket: guarded,
       recipients: {
         solana: solanaAddress ?? undefined,
         polymarket: recipient ?? undefined,
@@ -688,6 +702,7 @@ function MoveComposer({
 
   const quote = !signerGap && usableQuote(quotePlan, move.quote) ? move.quote : null;
   const quoteReady = !!quote && !move.refreshing && move.error === null;
+  const meetsMinimum = !!quote?.polymarket && transfer?.minimum != null && quote.polymarket.amount >= transfer.minimum;
   const failure = !quotePlan.ok || move.refreshing || quoteReady || signerGap
     ? null
     : quoteFailure(quotePlan, move.error, Number(amount));
@@ -713,10 +728,23 @@ function MoveComposer({
 
   // The done → ready handover clears the typed amount (the reset rule).
   const previousPhase = useRef(mover.phase);
-  useEffect(() => {
-    if (previousPhase.current === 'done' && mover.phase === 'ready') setAmount('');
+  // Mark the verified credit before Back can close the visible receipt.
+  // Only automatic navigation waits for the existing Done timer.
+  useLayoutEffect(() => {
+    if (mover.phase === 'done' && run?.id === authorizedRun.current && run?.polymarket?.phase === 'credited' &&
+        run.solanaOwner === solanaAddress && canRecover() && creditedRun.current !== run) {
+      creditedRun.current = run;
+      prefill?.onCredit?.(run);
+    }
+    if (previousPhase.current === 'done' && mover.phase === 'ready') {
+      setAmount('');
+      const credit = creditedRun.current;
+      creditedRun.current = null;
+      authorizedRun.current = null;
+      if (credit && canRecover() && credit.solanaOwner === solanaAddress) prefill?.onComplete?.();
+    }
     previousPhase.current = mover.phase;
-  }, [mover.phase]);
+  }, [mover.phase, run, prefill, canRecover, solanaAddress]);
 
   // #1063: the mode switch locks while a move is pending (mock: "Locked while
   // a move is pending.") — busy is true while the run is running, confirming
@@ -724,7 +752,7 @@ function MoveComposer({
   // otherwise (ready, done, failed-with-retry). HomeWalletOverview passes
   // `setTradeBusy`, the same seam Swap's onBusyChange takes.
   const moveBusy =
-    run !== null && (mover.phase === 'running' || mover.phase === 'confirming' || run.unknownAt != null);
+    run !== null && (mover.phase === 'running' || mover.phase === 'confirming' || (run.unknownAt != null && !run.polymarket));
   useEffect(() => {
     // A previous receipt belongs to Wallet. The recovery prompt has no
     // controls to drive it and must let the user leave.
@@ -832,6 +860,8 @@ function MoveComposer({
     !toMissing &&
     quotePlan.ok &&
     quoteReady &&
+    (!guarded || (transfer.enabled && !transfer.loading && !transfer.error && transfer.previous !== undefined &&
+      meetsMinimum && !!move.expires && Date.now() < move.expires)) &&
     !signerGap &&
     spendable;
   // A fresh generation prevents callbacks surviving A -> B -> A, a covered
@@ -853,9 +883,13 @@ function MoveComposer({
     if (profileEntry && (!profileEntry.valid() || mover.profileGate !== 'ready')) return;
     if (verifyPhoenix && !check?.valid()) return;
     completedMoveIntent.current = moveIntentKey;
-    liveIntent.current = null;
+    if (!guarded) liveIntent.current = null;
     onStartMove?.(quotePlan, quote);
-    mover.start(quotePlan, quote, fromPick.place, toPick.place, Number(amount));
+    mover.start(quotePlan, quote, fromPick.place, toPick.place, Number(amount), guarded ? {
+      tokens: quoteTokens, expires: move.expires ?? 0,
+      current: () => liveIntent.current === generation && canRecover() && (!profileEntry || profileEntry.valid()),
+      opened: id => { authorizedRun.current = id; },
+    } : undefined);
   }
 
   const [settled, setSettled] = useState<string | null>(null);
@@ -945,6 +979,12 @@ function MoveComposer({
     if (readFailed || !owner || (target && walletTokenRead.error))
       return action('Balances unavailable · Retry', retryBalances);
     if (dataLoading) return <MoveSliderOff small="Loading balances…" strong="" />;
+    if (guarded && transfer.loading) return <MoveSliderOff small="Checking cash and limits…" strong="" />;
+    if (guarded && transfer.sourceDebitRisk)
+      return <MoveSliderOff small="Bridge failed. Refund unverified." strong="Do not send again" />;
+    if (guarded && transfer.error) return action(transfer.error + '. Retry', transfer.retry);
+    if (guarded && withdrawal && protectedCash == null) return action('Could not verify available cash. Retry', transfer.retry);
+    if (guarded && withdrawal && protectedCash === 0) return <MoveSliderOff small="No available pUSD" strong="Open orders reserve cash" />;
     if (verifyPhoenix && (failed || check?.cap === null))
       return (
         <MoveRunSlider
@@ -985,6 +1025,8 @@ function MoveComposer({
         liveIntent.current = null;
         setReQuote((v) => v + 1);
       });
+    if (guarded && quoteReady && !meetsMinimum) return <MoveSliderOff small="Below bridge minimum" strong="Review the amount" />;
+    if (guarded && !transfer.enabled) return <MoveSliderOff small="Preview only" strong="Transfers are disabled" />;
     return (
       <HoldToConfirm
         label={'Hold to ' + verb}
@@ -1108,6 +1150,15 @@ function MoveComposer({
         }
         primary={(height) => (
           <View ref={sliderRowRef} onLayout={onSliderRowLayout} style={{ minHeight: height }}>
+            {guarded && !hidden && (
+              <View style={{ gap: 4, paddingBottom: 10 }}>
+                <Text selectable style={styles.label}>Destination {withdrawal ? solanaAddress : recipient}</Text>
+                {transfer.minimum != null && <Text style={styles.label}>Bridge minimum ${transfer.minimum}</Text>}
+                {estimate?.polymarket && <Text style={styles.label}>
+                  Minimum received {estimate.polymarket.minimum} {withdrawal ? 'USDC' : 'pUSD'}
+                </Text>}
+              </View>
+            )}
             {primary(height)}
           </View>
         )}

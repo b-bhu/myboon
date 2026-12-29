@@ -29,6 +29,9 @@ export interface WalletTokenPrefill {
 
 /** The optional prefill input: Move opened with From or To already set. */
 export interface MovePrefill {
+  /** In-memory callback for the fresh transfer authorized in this opening. */
+  onCredit?: (run: import('./move/move-plan').MoveRun) => void;
+  onComplete?: () => void;
   from?: MoveAppKey;
   fromWalletToken?: WalletTokenPrefill;
   to?: MoveAppKey;

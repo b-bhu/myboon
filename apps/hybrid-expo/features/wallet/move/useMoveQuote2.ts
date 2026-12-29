@@ -22,6 +22,7 @@ import type { MoveQuote, MoveQuoteDeps } from './move-quote';
 import { MOVE_QUOTE_DEBOUNCE_MS, MOVE_QUOTE_REFRESH_MS, quoteMove } from './move-quote';
 
 export interface UseMoveQuote2 {
+  expires?: number;
   /** Changes even when the next response repeats all displayed values. */
   attempt: number;
   /** Last validated estimate for the current draft. */
@@ -61,10 +62,11 @@ export function useMoveQuote2(plan: MovePlan, amount: number | string, deps: Mov
         quote: previous?.request.scope === request.scope ? previous.quote : null,
       }));
       try {
+        const expires = Date.now() + MOVE_QUOTE_REFRESH_MS;
         const next = await quoteMove(request.plan, request.amount, latestDeps.current);
         if (cancelled || token !== attempt.current) return;
         if (!usableQuote(request.plan, next)) throw new Error('Quote unavailable');
-        setResult({ request, attempt: token, quote: next, refreshing: false, error: null });
+        setResult({ request, attempt: token, quote: next, refreshing: false, error: null, expires });
       } catch (err) {
         if (cancelled || token !== attempt.current) return;
         const error = err instanceof Error && err.message ? err.message : 'The quote is unavailable right now. Try again.';
@@ -82,6 +84,7 @@ export function useMoveQuote2(plan: MovePlan, amount: number | string, deps: Mov
 
   const current = result?.request === request ? result : null;
   return {
+    expires: current?.expires,
     attempt: current?.attempt ?? 0,
     quote: quotable && result?.request.scope === scope ? result.quote : null,
     refreshing: quotable && (!current || current.refreshing),
