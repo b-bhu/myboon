@@ -98,7 +98,7 @@ test('protect worst price, separate the estimate, and never consume less than th
   });
   const result = sizeOrder({ ...buy, book, spend: 3.50 });
   assert.ok(result.ok);
-  assert.equal(result.estimatedShares, 6.14);
+  assert.equal(result.estimatedShares, 6.142857);
   assert.equal(result.orderShares, 5);
   assert.equal(result.price, 0.7);
   const short = snapshot({ asks: [{ price: 0.28, size: 4.99 }] });
@@ -146,4 +146,11 @@ test('free shares, minimum and full depth apply separately to sales', () => {
   assert.deepEqual(sizeOrder({ ...sale, shares: 5.02 }), { ok: false, reason: 'depth' });
   assert.equal(buildExecutableSellQuote(book, 5.02).executable, false);
   assert.ok(sizeOrder({ ...sale, shares: 5.02, mode: 'limit', price: 0.50, book: snapshot({ asks: [] }) }).ok);
+});
+
+test('presentation rounding never makes expected shares smaller than the protected order', () => {
+  const result = sizeOrder({ ...buy, book: snapshot({ minOrderSize: 5.035 }), spend: 1.41 });
+  assert.ok(result.ok);
+  assert.equal(result.orderShares, 5.0357);
+  assert.equal(result.estimatedShares, 5.035714);
 });

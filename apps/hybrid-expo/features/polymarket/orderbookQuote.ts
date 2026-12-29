@@ -4,7 +4,10 @@ import type { Orderbook, OrderbookLevel } from '@/features/polymarket/polymarket
 export interface ExecutableBuyQuote {
   executable: boolean;
   amount: number;
+  /** Legacy display estimate, truncated to two decimals. */
   shares: number;
+  /** Depth estimate before display rounding, in outcome units. */
+  estimatedShares: number;
   averagePrice: number | null;
   limitPrice: number | null;
   bestAsk: number | null;
@@ -75,6 +78,7 @@ export function buildExecutableBuyQuote(book: Orderbook | null, amount: number):
     executable: !!spend && spend % CENT === 0n && displayed > 0n && remaining === 0n,
     amount,
     shares: numberOf(displayed),
+    estimatedShares: numberOf(shares),
     averagePrice: shares ? bestAsk === limitPrice ? bestAsk : Number(cost) / Number(shares * UNIT) : null,
     limitPrice,
     bestAsk,

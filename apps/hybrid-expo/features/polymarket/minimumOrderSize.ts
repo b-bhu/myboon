@@ -171,7 +171,7 @@ export function sizeOrder(input: SizeInput): SizingResult {
   if (!buy && fee >= principal) return { ok: false, reason: 'balance' };
   return {
     ok: true, price: numberOf(price), orderShares: numberOf(shares),
-    estimatedShares: quote && 'shares' in quote ? quote.shares : numberOf(shares),
+    estimatedShares: quote && 'estimatedShares' in quote ? quote.estimatedShares : numberOf(shares),
     principal: numberOf(principal), feeCap: numberOf(fee),
     totalDebit: buy ? numberOf(principal + fee) : 0,
   };

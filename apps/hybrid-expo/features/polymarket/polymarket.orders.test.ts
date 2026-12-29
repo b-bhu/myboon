@@ -73,14 +73,22 @@ test('sized orders use SDK dollars for FOK and outcome shares for GTD and GTC', 
   };
   const buy = { ...base, side: 'BUY', spend: 1.4, availableCash: 1.4 } as const;
   const market = sizeOrder({ ...buy, mode: 'market' });
+  const withFee = sizeOrder({ ...buy, mode: 'market', spend: 1.41, feeCap: 0.006, availableCash: 1.41 });
+  assert.ok(withFee.ok);
+  assert.equal(withFee.orderShares, 5);
   const limit = sizeOrder({ ...buy, mode: 'limit', price: 0.28 });
   const sale = sizeOrder({ ...base, side: 'SELL', mode: 'limit', shares: 5, freeShares: 5, price: 0.28 });
   assert.ok(market.ok && limit.ok && sale.ok);
   await placeBet(client, { tokenID: 'home', side: 'BUY', orderType: 'FOK', price: market.price, amount: market.principal });
+  await placeBet(client, {
+    tokenID: 'home', side: 'BUY', orderType: 'FOK', price: withFee.price,
+    amount: withFee.principal, maxSpend: withFee.totalDebit,
+  });
   await placeBet(client, { tokenID: 'home', side: 'BUY', orderType: 'GTD', price: limit.price, size: limit.orderShares, expiration: 2_000_000_000 });
   await placeBet(client, { tokenID: 'home', side: 'SELL', orderType: 'GTC', price: sale.price, size: sale.orderShares });
   assert.deepEqual(calls, [
     { assetId: 'home', side: 'BUY', amount: 1.4, maxSpend: 1.4, maxPrice: 0.28, orderType: 'FOK', builderCode: 'fixture' },
+    { assetId: 'home', side: 'BUY', amount: 1.4, maxSpend: 1.406, maxPrice: 0.28, orderType: 'FOK', builderCode: 'fixture' },
     { assetId: 'home', side: 'BUY', size: 5, price: 0.28, expiration: 2_000_000_000, builderCode: 'fixture' },
     { assetId: 'home', side: 'SELL', size: 5, price: 0.28, builderCode: 'fixture' },
   ]);
