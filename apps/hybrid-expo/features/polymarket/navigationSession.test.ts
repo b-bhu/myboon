@@ -73,6 +73,11 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
     './useDiscoverFeed': f.load('useDiscoverFeed.ts', {
       './catalog/discoverHome': home, './catalog/feed': feed, '@/hooks/useFocusedAppStateInterval': polling,
     }),
+    './UniversalSearch': f.load('UniversalSearch.tsx', {
+      '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
+      './catalog/search': { searchScopes: [], searchPage: async () => ({ groups: [] }) },
+      './polymarket.navigation': navigation,
+    }),
     './navigationSession': session,
     './PolymarketBrowseShell': f.load('PolymarketBrowseShell.tsx', {
       './navigationSession': session,
@@ -93,6 +98,7 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
       fetchUpDownRounds: async () => ({ btc: { hourly: options?.fetchRound ? await options.fetchRound() : hourly ?? null } }),
       fetchUpDownHistory: async () => null,
     },
+    './CryptoHub': { CryptoHub: 'CryptoHub' },
     './usePolymarketMarketStream': { usePolymarketMarketStream: () => ({ prices: {}, closed: [], status: options?.status ?? 'live' }) },
     '@/hooks/useFocusedAppStateInterval': polling,
     '@/lib/format': { formatUsdCompact: String },

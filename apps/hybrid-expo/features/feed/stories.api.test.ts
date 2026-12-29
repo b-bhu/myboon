@@ -170,6 +170,20 @@ test('fetchStoryMarketCandles requests 24 one-hour candles and returns them unsh
   }
 });
 
+test('ranked page metadata preserves normalized scores, the exact selected item and opaque cursor', async () => {
+  const fields = { entityId: 'entity', score: .852, rank: 9, selectedItemId: 'report', reason: 'New development' };
+  globalThis.fetch = async () => Response.json({
+    editionId: 'edition', stories: [rawStory(fields)], nextCursor: 'opaque/+==',
+  });
+  try {
+    const page = await fetchStoriesPage({ ranked: true });
+    assert.equal(page.editionId, 'edition');
+    assert.equal(page.nextCursor, 'opaque/+==');
+    assert.deepEqual(page.stories[0], { ...parseStorySummary(rawStory()), ...fields });
+    assert.equal(parseStorySummary(rawStory({ score: 95 }))?.score, undefined);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('only opted-in list reads request ranking and can continue a legacy response', async () => {
   const requests: URL[] = [];
   globalThis.fetch = async input => {

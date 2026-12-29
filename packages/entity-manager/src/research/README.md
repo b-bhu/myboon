@@ -1,0 +1,10 @@
+# Scoped research
+
+Create one `workerResearch(pool)` per worker. Call it only after the entity and cutoff are fixed. It never writes an entity or polls a provider. The Editor and investigation workers enable their own call paths. Disabling them leaves V4 unchanged.
+
+- Editor mode passes an accepted item ID, revision and summary. The selector can ask for zero to three verified capabilities. Investigation mode accepts approved IDs directly. No selector, symbol, provider URL or authentication material comes from model output.
+- All work shares a five-second deadline. The default gate spaces starts per provider within a process, combines both Llama routes and honors HTTP 429 retry delays. A shared budget can further restrict requests through `reserve`. It must never relax a provider restriction.
+- The approved profile controls availability. Directory-only capabilities have no implicit provider mapping. A market descriptor also requires a unique verified instrument. Missing mappings remain unsupported. The lookup checks recorded item evidence before requesting prices.
+- The chain series uses the last completed UTC day. Protocol TVL uses timestamped samples. CoinGecko spot and Hyperliquid closed five-minute perps have separate definitions. For live provider series, the source observation or candle close is the public sample time. Stored snapshots require a qualifying retrieval time. A submission uses the reported acceptance timestamp. Filing evidence only attests to the form, accession and period, never the contents of a filing.
+- Historical requests must use investigation mode and pass only trusted citations or snapshots retrieved from storage at the cutoff. They cannot ask a model, call providers or consult the live cache. A caller must supply the recorded evidence for the relevant edition. A missing answer is never an estimate or a zero.
+- Citations are immutable inputs to validation. Only a later publication step can persist cited observations. Raw responses and unused selections stay out of the database.

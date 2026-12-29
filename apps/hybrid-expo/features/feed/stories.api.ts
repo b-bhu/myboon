@@ -9,6 +9,7 @@ import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 interface StoriesResponse {
   stories: unknown;
   nextCursor?: unknown;
+  editionId?: unknown;
 }
 
 interface StoryDetailResponse {
@@ -46,7 +47,9 @@ export async function fetchStoriesPage(options?: { signal?: AbortSignal; cursor?
   });
   const cursor = payload.nextCursor;
   if (cursor != null && (!nonEmptyString(cursor) || cursor === options?.cursor)) throw new Error('Invalid Stories cursor');
-  return { stories, nextCursor: cursor ?? null };
+  const editionId = options?.ranked ? payload.editionId : undefined;
+  if (editionId != null && !nonEmptyString(editionId)) throw new Error('Invalid Stories edition');
+  return { stories, nextCursor: cursor ?? null, ...(editionId ? { editionId } : {}) };
 }
 
 export async function fetchStoryDetail(
@@ -127,6 +130,10 @@ export function parseStorySummary(value: unknown): StorySummary | null {
 
   return {
     ...(nonEmptyString(value.entityId) ? { entityId: value.entityId } : {}),
+    ...(typeof value.score === 'number' && value.score >= 0 && value.score <= 1 ? { score: value.score } : {}),
+    ...(nonNegativeInteger(value.rank) && value.rank > 0 ? { rank: value.rank } : {}),
+    ...(nonEmptyString(value.selectedItemId) ? { selectedItemId: value.selectedItemId } : {}),
+    ...(nonEmptyString(value.reason) ? { reason: value.reason } : {}),
     storySlug: value.storySlug.trim(),
     name: value.name.trim(),
     latestDevelopment: value.latestDevelopment.trim(),

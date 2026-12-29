@@ -19,6 +19,7 @@ import {
 import Svg, { Line, Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionTray } from '@/components/ui/ActionTray';
+import { UniversalSearch } from './UniversalSearch';
 import { destinations, useNavigationSession, type Destination } from './navigationSession';
 import { BrowseHeader, BrowseCarousel, BrowseRows, useBrowseBack, type BrowseRow } from './PolymarketBrowseShell';
 import { DiscoverCard, DiscoverRound, Heading, Shortcut } from './DiscoverCards';
@@ -45,6 +46,7 @@ import {
   type UpDownRound,
 } from '@/features/polymarket/polymarket.api';
 import { getPolymarketMarketHref, sportForMarketSlug } from '@/features/polymarket/polymarket.navigation';
+import { CryptoHub } from './CryptoHub';
 import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 import type {
   FeedItem,
@@ -747,6 +749,7 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const pollInFlight = useRef(false);
   const generation = useRef<symbol | null>(null);
   const searchRef = useRef<View>(null);
+  const inspectingSearch = useRef(false);
   const dismissSheet = useCallback(() => {
     if (searchOpen) setSearchOpen(false);
     else if (leagueOpen) {
@@ -761,8 +764,9 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
   const { remember, tabs, onBack, leaguesRef, leagueCards, leagueInvoker } = useBrowseBack(preview, session, dismissSheet);
   useFocusEffect(useCallback(() => {
     if (!preview) return;
+    inspectingSearch.current = false;
     return () => {
-      setSearchOpen(false);
+      if (!inspectingSearch.current) setSearchOpen(false);
       setLeagueOpen(false);
       setLeagueQuery('');
     };
@@ -854,11 +858,12 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
     return b.volume - a.volume;
   }).slice(0, 3), [allItems, preview]);
   // Subscribe to the cards mounted in each rail, not the entire catalog.
-  const showRound = !preview || destination === 'Discover' || destination === 'Crypto';
+  const showRound = !preview || destination === 'Discover';
   const current = showRound && hourly?.endDate && !hourly.closed && Date.parse(hourly.endDate) > now ? hourly : null;
   const previewItems = previews.filter(item => (!selectedLeague || (item.type === 'match' && item.sport === selectedLeague))
     && (destination === 'Discover' || destination === item.category));
-  const subscribed = trending ? trending.items.slice(pageStart, pageStart + 24) : previewItems;
+  const subscribed = trending ? trending.items.slice(pageStart, pageStart + 24)
+    : destination === 'Crypto' ? [] : previewItems;
   const tokenIds = preview ? subscribed.flatMap(item => item.outcomes.map(o => o.asset)).slice(0, 78)
     : collectTokenIds([
       ...featuredItems,
@@ -1163,6 +1168,8 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
                   </Pressable>
                 ) : !trending.items.some(available) ? <Text style={styles.priceStatus}>No trending predictions</Text> : null}
             />
+          ) : destination === 'Crypto' ? (
+            <CryptoHub session={session} bottom={insets.bottom} remember={remember} />
           ) : <BrowseRows
             key={`${destination}:${selectedLeague ?? ''}`}
             rows={rows}
@@ -1172,10 +1179,12 @@ function Discovery({ preview, walletKey }: { preview: boolean; walletKey: string
             refreshing={refreshing}
           />}
         </View>
-        <SearchSheet
+        <UniversalSearch
           visible={searchOpen}
           onClose={dismissSheet}
-          onOpenEvent={openSearchEvent}
+          onInspect={() => { inspectingSearch.current = true; }}
+          destination={destination}
+          walletKey={walletKey}
           restoreFocusRef={searchRef}
         />
         <ActionTray

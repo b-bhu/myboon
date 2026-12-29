@@ -29,6 +29,110 @@ export interface MosaicPage<T> {
   placements: MosaicPlacement[];
 }
 
+/** V5 virtualizes one complete horizontal band at a time. A band contains
+ * one row, a pair of tall leads or one tall lead beside a stack of two. */
+export type RankedPlacement = MosaicPlacement & { left: number; top: number; width: number; height: number };
+export type RankedBand = {
+  start: number;
+  offset: number;
+  length: number;
+  items: StorySummary[];
+  placements: RankedPlacement[];
+};
+
+const columns = 12;
+const gutter = 4;
+const pageSize = 30;
+export const storyKey = (row: StorySummary) => row.entityId ?? row.storySlug;
+
+function pairWidths(first?: StorySummary, second?: StorySummary) {
+  // Ranked API scores are fractions. Compare percentage points as in the
+  // December replay, ignoring floating point noise at an exact threshold.
+  const gap = first?.score == null || second?.score == null ? 0 : (first.score - second.score) * 100;
+  return gap > 9 + 1e-12 ? [8, 4] : gap > 3 + 1e-12 ? [7, 5] : [6, 6];
+}
+
+function spanPlan(items: readonly StorySummary[], scale: number) {
+  const plan = [
+    [-7, -5], pairWidths(items[2], items[3]), [4, 4, 4], [-7, 5, 5],
+    pairWidths(items[10], items[11]), [8, 4], [4, 4, 4], [7, 5], [5, 7],
+    [4, 4, 4], [6, 6], [4, 4, 4], [12],
+  ];
+  if (scale >= 1.8) return plan.flat().map(span => [span < 0 ? -12 : 12]);
+  if (scale > 1.3) return plan.flatMap(row => row[0] === 4 ? [[6, 6], [12]] : [row]);
+  return plan;
+}
+
+/** Width is the full available viewport, including the two 16dp edges.
+ * Freeze actual response boundaries (including partial or deduplicated
+ * pages). Appending never changes a previous tile's position or size. */
+export function rankedMosaic(
+  stories: readonly StorySummary[], width: number, fontScale: number, pageEnds: readonly number[] = [],
+): RankedBand[] {
+  const bands: RankedBand[] = [];
+  const pitch = (Math.max(width - 32, columns * gutter) + gutter) / columns;
+  const scale = Math.max(1, fontScale);
+  const step = Math.ceil((width < 370 || width > 480 ? 68 : 61) * scale) + gutter;
+  let start = 0, offset = 0;
+  for (const end of [...pageEnds, stories.length]) {
+    while (start < Math.min(end, stories.length)) {
+      const page = stories.slice(start, Math.min(start + pageSize, end));
+      let index = 0;
+      for (const row of spanPlan(page, scale)) {
+        if (index === page.length) break;
+        const items = page.slice(index, index + row.length);
+        const stack = row[0] === -7 && row.length === 3;
+        const tall = row[0]! < 0 && (!stack || items.length === 3);
+        const length = step * (tall ? 2 : 1);
+        let col = 0;
+        const placements = items.map((_, i): RankedPlacement => {
+          const lower = stack && i === 2;
+          if (lower) col = 7;
+          const span = i === items.length - 1 ? columns - col : Math.abs(row[i]!);
+          const height = tall && row[i]! < 0 ? 2 : 1;
+          const kind = height === 2 ? (index + i === 0 ? 'large' : 'tall') : span === 4 ? 'slim' : 'wide';
+          const tile = {
+            index: i, kind, col, row: lower ? 1 : 0, colSpan: span, rowSpan: height,
+            left: col * pitch, top: lower ? step : 0, width: span * pitch - gutter, height: height * step - gutter,
+          } as const;
+          col += span;
+          return tile;
+        });
+        bands.push({ start: start + index, offset, length, items, placements });
+        index += items.length;
+        offset += length;
+      }
+      start += page.length;
+    }
+  }
+  return bands;
+}
+
+/** The first tile is visible throughout its band, even beside a stack. */
+export function firstVisibleBand(bands: readonly RankedBand[], y: number) {
+  return bands.find(row => row.offset + row.length - gutter > y) ?? bands.at(-1);
+}
+
+/** Find the tile by identity, or prefer its next neighbor on an equal-distance tie. */
+export function restoreMosaicOffset(before: readonly RankedBand[], after: readonly RankedBand[], y: number) {
+  const band = firstVisibleBand(before, y);
+  if (!band || !after.length) return 0;
+  const positions = new Map<string, { top: number; height: number }>();
+  for (const row of after) {
+    row.placements.forEach(tile => positions.set(storyKey(row.items[tile.index]!), {
+      top: row.offset + tile.top, height: tile.height,
+    }));
+  }
+  const old = before.flatMap(row => row.items);
+  for (let distance = 0; distance < old.length; distance++) {
+    for (const index of [band.start + distance, band.start - distance]) {
+      const match = old[index] && positions.get(storyKey(old[index]!));
+      if (match) return match.top + (distance ? 0 : Math.min(match.height - 1, Math.max(0, y - band.offset)));
+    }
+  }
+  return 0;
+}
+
 export interface TopicMarketLink {
   symbol: string;
   action: string;
