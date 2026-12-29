@@ -103,7 +103,8 @@ function Row({ row, manage, retry, remember }: {
   row: WatchRow; manage: (save: WatchSave, node: View | null) => void; retry: () => void;
   remember: (node: View | null) => void;
 }) {
-  const { save, status, chance, delta, round, stale } = row;
+  const { save, chance, delta, round, stale } = row;
+  const status = stale && row.status === 'Live' ? 'Checking current round' : row.status;
   const router = useRouter();
   const trigger = useRef<View>(null);
   const openRef = useRef<View>(null);
@@ -127,7 +128,7 @@ function Row({ row, manage, retry, remember }: {
       <Text style={s.title}>{name}</Text>
       <Text style={s.meta}>{stale ? 'Stale   ' : ''}{status}</Text>
       {round && !stale && <Text style={s.meta}>Ends {new Date(round.end).toUTCString()}</Text>}
-      {save.kind === 'outcome' && <>
+      {save.kind === 'outcome' && !row.final && <>
         <Text style={s.value}>{chance == null ? 'Chance unavailable' : percent(chance) + ' chance'}</Text>
         <Text style={[s.meta, delta != null && !stale && delta !== 0 &&
           { color: delta > 0 ? semantic.sentiment.positive : semantic.sentiment.negative }]}>
