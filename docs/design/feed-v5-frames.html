@@ -1,0 +1,64 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Feed V5 · Mobile reference</title>
+<style>*{box-sizing:border-box}body{margin:0;background:#031f2c;color:#f5fafc;font:15px/1.4 system-ui,sans-serif;--muted:#9cb8c2;--line:#185a70;--gold:#ffd166;--up:#06d6a0;--down:#ef476f;color-scheme:dark}
+main{max-width:1120px;margin:auto;padding:0 22px 40px}header,.row,.meta,.market,.tools{display:flex;align-items:center;justify-content:space-between;gap:8px}header{border-bottom:1px solid var(--line);height:68px}header img{width:104px}button,input{font:inherit;color:inherit;background:none;border:0;padding:0}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-offset:1px}.tools button,dialog button{display:grid;place-items:center;border-radius:6px;width:36px;height:36px;color:var(--muted)}.tools button:hover,.tools [aria-pressed=true],dialog button:hover{background:#0a4a60;color:var(--gold)}.tools svg,dialog button svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+h1,h2,p{margin:0}h1{font-size:34px;letter-spacing:-1.2px;line-height:1.2}.intro{margin:22px 0 16px;align-items:baseline}small,.market,.meta,time,footer{font:12px/1.3 ui-monospace,Consolas,monospace;color:var(--muted)}.intro small{letter-spacing:.6px}#grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:148px;gap:6px}
+.tile{position:relative;display:flex;flex-direction:column;align-items:stretch;text-align:left;min-width:0;border:1px solid var(--line);border-radius:6px;background:#073b4c;padding:14px;overflow:hidden;transition:background .13s}
+.tile.tall{background:#063343;padding:19px}.tile.first{background:#0a4a60;padding:22px}.tile.slim{background:#063343;padding:12px}.tile:hover{border-color:#9cb8c2}.tile:active{background:#0a4a60}
+h2{font-size:19px;line-height:1.12;letter-spacing:-.5px;font-weight:650;overflow-wrap:anywhere}.tall h2{font-size:26px;letter-spacing:-.95px}.first h2{font-size:34px;letter-spacing:-1.5px}.slim h2{font-size:16px}
+.tile p{font-size:14px;line-height:1.32;color:#c4dbe2;margin-top:7px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-wrap:pretty}.tall p{font-size:16px;margin-top:11px;-webkit-line-clamp:4}.first p{font-size:18px}.tile .end{margin-top:auto}.market{justify-content:flex-start;gap:7px;font-weight:500;white-space:nowrap}.market b{color:var(--tone);font-size:14px}.tall .market b{font-size:18px}.meta{margin-top:5px;font-size:11px}.tall .meta{margin-top:10px}.plot{display:block;width:100%;height:57px;color:var(--tone);margin:9px 0}.first .plot{height:66px}.tag{color:var(--gold);font:11px ui-monospace,monospace}.tile .tag{display:none}body.scores .tile .tag{display:inline}body.scores .meta time{display:none}footer{margin-top:18px;line-height:1.7}#find{width:100%;margin-bottom:12px;border:1px solid var(--line);background:#063343;padding:12px;border-radius:6px}
+dialog{width:min(520px,96vw);max-height:90dvh;border:1px solid var(--line);border-radius:12px;color:inherit;background:#063343;padding:22px}dialog::backdrop{background:rgba(0,13,20,.8)}dialog h2{font-size:25px}dialog h3{font-size:20px;line-height:1.3;margin:18px 0 10px}dialog p{color:#c4dbe2}dialog .plot{height:112px;margin:22px 0 12px}dialog .meta{margin:10px 0}dialog section{padding:15px 0;border-top:1px solid var(--line);margin-top:16px}dialog section p{margin-top:8px;font-size:14px}dialog section small{color:var(--gold)}#note{margin-bottom:14px;color:var(--muted);font-size:14px}#note b{color:var(--gold)}
+@media(max-width:900px){main{padding:0 12px 26px;max-width:700px}header{height:56px}header img{width:88px}h1{font-size:28px}.intro{margin:16px 0 12px}.intro small{font-size:11px}.tile,.tile.slim{padding:10px}.tile.tall,.tile.first{padding:13px}#grid{grid-auto-rows:128px;gap:5px}.first h2{font-size:25px}.tall:not(.first) h2{font-size:20px}h2{font-size:17px}.slim h2{font-size:15px}.tile p{font-size:13px;margin-top:6px}.tall p{font-size:14px;-webkit-line-clamp:5}.tile .market,.tile .meta{font-size:10px}.tile .market b{font-size:12px}.tile.tall .market b{font-size:14px}.plot,.first .plot{height:43px}.tile .meta{margin-top:6px}}
+@media(max-width:480px){main{padding:0 9px 24px}#grid{gap:4px;grid-auto-rows:122px}.tile.slim{padding:8px}.tile.tall{padding:10px}.tile .market{flex-wrap:wrap;gap:3px}.tile .meta{font-size:10px}.tile.slim .meta time{display:none}.tall p{font-size:13px}.first p{font-size:14px}.slim h2{font-size:14px}.tile.tall:not(.first) h2{font-size:18px}.tile.tall:not(.first) .market b{font-size:13px}.tile .plot{height:36px}.tile.first .plot{height:45px}.tile.slim .market b{font-size:11px}.intro small{letter-spacing:0}.tile .shade{display:none}}
+@media(max-width:370px){#grid{grid-auto-rows:135px}.tile .market{font-size:10px}.tile.tall .market b{font-size:12px}.tile.tall .meta time{display:none}.slim h2{font-size:13px}}
+.slim .plot{height:27px;margin:5px 0}.slim h2{letter-spacing:-.3px}.market{font-size:11px}.tile:not(.tall) .market b{font-size:13px}@media(max-width:480px){.tile:not(.tall) .market b{font-size:11px}.slim .plot{height:21px}.tile.slim h2{font-size:14px}}@media(max-width:360px){.tile.slim .plot{height:15px}}
+
+#grid{grid-auto-rows:74px}
+@media(max-width:900px){#grid{grid-auto-rows:64px}}
+@media(max-width:480px){#grid{grid-auto-rows:61px}}
+@media(max-width:370px){#grid{grid-auto-rows:67.5px}}
+#grid .tile{padding:7px 9px;justify-content:space-between}
+#grid .tall{padding:10px 12px}
+#grid .tile h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.18}
+#grid .tile .end{margin:0;display:flex;align-items:center;justify-content:space-between;gap:5px}
+#grid .tile .plot{width:36%;max-width:105px;height:18px;margin:0;min-width:0}
+#grid .tall .plot{height:24px}
+#grid .tile p{margin:0;line-height:1.24;-webkit-line-clamp:2}
+#grid .tile .market{flex-wrap:nowrap;gap:4px}
+#grid .meta{margin:0;width:100%}
+#grid .slim .meta time{display:block}
+#grid .tile.slim{padding:7px}
+#grid .tile.slim .plot{display:none}
+#grid .tile .tag{font-size:12px}
+.scores #grid .tile .plot,.scores #grid .tile .market,.scores #grid .tile .meta{display:none}
+@media(max-width:480px){#grid .tall{padding:9px}#grid .tall p{-webkit-line-clamp:3}#grid .tile .market{font-size:11px}#grid .tile .market b{font-size:12px}#grid .tall .market b{font-size:14px}#grid .tile.slim .market{font-size:10px}#grid .tile.slim .market b{font-size:11px}#grid .tile .meta{font-size:11px}#grid .tile .plot{max-width:64px}#grid .tall:not(.first) .plot{display:none}}
+@media(max-width:370px){#grid .tile.slim .market{font-size:0}#grid .tile.slim .market b{font-size:12px}#grid .tile .plot{max-width:42px}#grid .tall:not(.first) .plot{display:none}}
+body{max-width:480px;margin:auto}main{padding:0 9px 24px}nav,.split{display:flex;justify-content:space-between;align-items:center;gap:10px}a{color:#a7c4ce;text-decoration:none}nav a{padding:13px 9px;font-weight:600}a.sel,.go{color:var(--gold)}.sel{border-bottom:2px solid}nav{margin-bottom:8px;border-bottom:1px solid var(--line)}article{margin:14px 0;padding:15px;border:1px solid var(--line);border-radius:12px;background:#073b4c}article p,article h2{margin:9px 0}.line{padding:14px 0;border-bottom:1px solid var(--line)}.line a{color:#f5fafc}h1{font-size:25px}header{height:50px}footer{padding:16px 10px}footer a{display:inline-block;padding:7px}svg{max-width:100%}#grid .tile p{display:-webkit-box}#grid .tile{color:#f5fafc}#grid .market b{color:var(--up)}#grid .market b.loss{color:var(--down)}.axis{color:var(--muted);font-size:12px}.big{display:block;width:100%;text-align:center;padding:12px;background:#ffd166;color:#031f2c;border-radius:9px;font-weight:700;margin-top:14px}#grid .slim .meta{font-size:10px}
+</style><main></main><footer>Feed V5 · Synthetic examples · Reference controls only<br></footer>
+<script>
+const names='Atlas Nova Oak Harbor Vega Cirrus Orbit River Cloud Canyon Pine Alder Delta Sierra Ember Lumen Flux Ridge Solar Cedar Vale Dune Pearl Air Slate Reef Grove Leaf West North'.split(' ')
+const plan=[-7,-5,7,5,4,4,4,-7,5,5,6,6,8,4,4,4,4,7,5,5,7,4,4,4,6,6,4,4,4,12]
+const spark='<svg class="plot" viewBox="0 0 72 22"><path d="M0 20L10 13 18 17 28 10 39 12 48 4 57 8 71 2" fill="none" stroke="#06d6a0" stroke-width="2"/></svg>'
+const mosaic='<div id="grid">'+plan.map((v,i)=>'<a href="#report" class="tile '+(i===0?'first ':'')+(v<0?'tall':v===4?'slim':'')+'" style="grid-area:span '+(v<0?2:1)+' / span '+Math.abs(v)+'"><h2>'+names[i]+'</h2>'+(v<0?'<p>'+({0:'Network vote opens on lower fees',1:'New bridge goes live',7:'Daily volume doubles after launch'})[i]+'</p>':'')+(i%4===2?'<div class="meta">3 updates</div>':'<div class="end"><div class="market"><b class="'+(i%3===1?'loss':'')+'">'+(i%3===1?'−':'+')+(i+3)+'.2%</b></div>'+(i%3===1?'':spark)+'</div>')+'</a>').join('')+'</div>'
+const tabsFor=(s)=>'<header><b>Feed</b><small>MyBoon</small></header><nav>'+['Stories','Calendar','Activity'].map(t=>'<a class="'+(s===t?'sel':'')+'" href="#'+t.toLowerCase()+'">'+t+'</a>').join('')+'</nav>'
+const back='<header><a href="#stories">‹ Stories</a><b>Atlas</b></header>'
+const title='Network vote opens on lower fees'
+const chart='<article><div class="split"><b>ATL · 1D</b><a class="go" href="#assets">Assets ›</a></div><svg viewBox="0 0 320 108"><path d="M0 85L36 60 68 74 98 49 133 57 161 43 194 48 230 22 280 30 320 9" fill="none" stroke="#06d6a0" stroke-width="3"/><path d="M161 0V108" stroke="#ffd166" stroke-dasharray="4 3"/><circle cx="161" cy="43" r="6" fill="#ffd166"/></svg><div class="split axis"><span>00:00</span><a class="go" href="#markers">12:00 · 2 items</a><span>23:59</span></div></article>'
+const report='<article><small>12:00 UTC · Governance</small><h2>'+title+'</h2><p>Delegates can now vote on a proposal to cut the base fee by a quarter.</p><p>Lower fees could reduce revenue unless activity rises. The vote is still open.</p><b>What to watch</b><p>Voting closes Friday.</p><a class="go" href="#sources">Sources · 2 ›</a></article>'
+const line=s=>'<div class="line">'+s+'</div>'
+const frames={
+stories:tabsFor('Stories')+mosaic,
+calendar:tabsFor('Calendar')+'<h1>Friday, 22 Jan</h1><article><small>14:00 UTC · Governance</small><h2>Atlas voting closes</h2><p>Delegates decide on the base fee proposal.</p><a class="go" href="#report">View story ›</a></article>',
+activity:tabsFor('Activity')+'<h1>Activity</h1>'+line('Saved · Atlas'),
+report:back+chart+report+'<a class="big" href="#actions">Take action</a>'+line('09:30 · Earlier proposal published'),
+original:back+'<article><small>12:00 UTC</small><h2>'+title+'</h2><p>Voting has opened.</p><a href="#sources" class="go">Sources · 1 ›</a></article>',
+sources:back+'<h1>Sources</h1>'+line('Governance forum · Proposal 42 ↗')+line('Atlas · Voting notice ↗'),
+markers:back+chart+line('<a href="#report">12:00 · '+title+'</a>')+line('12:00 · Delegate update')+'<p class="axis">First quote after the event · 12:04 UTC</p>',
+assets:back+'<h1>Assets</h1>'+line('Primary · Atlas (ATL)')+line('Currently related · Nova<br><small>Integration announced · 11:30 UTC</small>')+line('At publication · River<br><small>Market reaction · 12:00 UTC</small>'),
+actions:back+'<article><h2>Take action</h2><small>Atlas · ATL</small>'+line('Swap ›')+line('Spot ›')+line('View prediction market ›')+'<a class="big" href="#report">Cancel</a></article>',
+unavailable:back+'<article><h2>No actions available</h2><p>Price unavailable</p></article>',
+legacy:'<header><a href="#stories">‹ Feed</a></header><article><h2>This update is unavailable</h2><a class="go" href="#stories">Open Stories ›</a></article>',
+states:tabsFor('Stories')+'<article>Loading stories…</article><article>No stories yet</article><article>Couldn’t load stories<a class="big" href="#stories">Retry</a></article><article>Couldn’t refresh · <a class="go" href="#stories">Retry</a></article>'
+}
+function show(){const k=location.hash.slice(1);document.querySelector('main').innerHTML=Object.hasOwn(frames,k)?frames[k]:frames.stories;window.scrollTo(0,0)}
+document.querySelector('footer').innerHTML+=Object.keys(frames).map(k=>'<a href="#'+k+'">'+k+'</a>').join(' ');onhashchange=show;show()
+</script></html>
