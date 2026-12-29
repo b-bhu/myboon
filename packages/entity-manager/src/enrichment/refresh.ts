@@ -59,9 +59,7 @@ function supported(field: string, value: unknown, quote: unknown, source: Record
   if (typeof quote !== 'string' || quote.length > 1000 || !source.document || hasCredential(quote) || unsafe.test(quote)) return false;
   if (typeof value !== 'string' && typeof value !== 'number') return false;
   const line = normalized(quote);
-  if (!source.namedSentencesOnly && line === normalized(field.replaceAll('_', ' ') + ': ' + value)) {
-    return source.document.split('\n').some(line => line.trim() === quote);
-  }
+  if (source.labelOffsets?.has(quote) && line === normalized(field.replaceAll('_', ' ') + ': ' + value)) return true;
   const complete = source.document.split(/\n|(?<=[.!?])\s+/).some(sentence => sentence.trim() === quote);
   return complete && explanatory.includes(field) && value === quote && line.startsWith(normalized(s.name) + ' ') &&
     /^(?:provides|operates|builds|manufactures|develops|offers|produces|is a|is an) /.test(line.slice(normalized(s.name).length + 1));
@@ -143,7 +141,8 @@ export async function refresh(subject: Subject, sources: Sources, options: Provi
           hold(field, source, 'unsupported_citation');
           continue;
         }
-        propose(source, field, value, { ...evidence(source, 'text.' + source.document.indexOf(quote)), quote });
+        const offset = source.labelOffsets?.get(quote) ?? source.document.indexOf(quote);
+        propose(source, field, value, { ...evidence(source, 'text.' + offset), quote });
       }
     } catch { out.errors.push('extraction_unavailable'); }
   }

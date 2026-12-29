@@ -1,5 +1,5 @@
 import { hasCredential, reference, utcCutoff } from '../profile.js';
-import type { Sources, Subject, Template } from './templates.js';
+import { templates, type Sources, type Subject, type Template } from './templates.js';
 
 type ObjectData = Record<string, unknown>;
 export function object(value: unknown): ObjectData {
@@ -18,7 +18,7 @@ const stableId = (value: unknown): value is string =>
 
 export type RecordSource = {
   origin: string; url: string; selector: string; fields: ObjectData; locators: Record<string, string>;
-  metrics: string[]; document?: string; namedSentencesOnly?: boolean;
+  metrics: string[]; document?: string; labelOffsets?: Map<string,number>;
 };
 export type Retrieval = { records: RecordSource[]; errors: string[]; conflict?: string };
 export type ProviderOptions = { fetchImpl?: typeof fetch; secAgent?: string };
@@ -46,7 +46,10 @@ async function get(url: string, options: ProviderOptions, sec = false): Promise<
 }
 
 const plain = (html: string) => html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-  .replace(/<\/?(?:p|div|li|tr|h[1-6]|section|article|title)\b[^>]*>|<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ')
+  // Preserve section breaks and key/value table rows through text extraction.
+  .replace(/<\/?(?:section|article|table)\b[^>]*>|<(?:h[1-6]|title)\b[^>]*>/gi, '\n---\n')
+  .replace(/<\/t[hd]>\s*<t[hd]\b[^>]*>/gi, ': ')
+  .replace(/<\/?(?:p|div|li|tr|h[1-6]|title)\b[^>]*>|<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ')
   .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/[^\S\n]+/g, ' ').trim();
 const list = (x: unknown) => Array.isArray(x) ? x : [];
 
@@ -83,15 +86,28 @@ function contradictsPin(fields: ObjectData, key: Template, sources: Sources): bo
 // Check the entire extract before sending any of it to a model. Multi-subject
 // extracts require disambiguation. A quote cannot override a conflicting section
 // header or turn a future disclosure into a current fact.
-function documentScope(text: string, s: Subject, id: string, sources: Sources, observed: Date) {
+function documentScope(text: string, s: Subject, id: string, sources: Sources, observed: Date, key: Template) {
   let named = false;
-  let subjectSentence = false;
   let identified = false;
+  let subjectSeen = false;
+  let verifiedSection = false;
   let ineligible = false;
+  let offset = 0;
+  const labels = new Set(templates[key].fields.map(field => field.replaceAll('_',' ')));
+  const labelOffsets = new Map<string,number>();
   for (const raw of text.split('\n')) {
     const line = raw.trim();
+    const position = offset + raw.indexOf(line);
+    offset += raw.length + 1;
+    if (!line) continue;
+    const heading = /^(.+?)\s*\((id|cik)\s*:\s*([^)]+)\)$/i.exec(line);
     const label = /^(?:(?:company|issuer|registrant|entity|legal)\s+)?(name|id|cik|subtype|type)\s*[:=]\s*(.+)$/i.exec(line);
-    if (label) {
+    if (heading) {
+      const identifier = heading[3].trim();
+      const matches = heading[2].toLowerCase() === 'cik' ? sources.cik === identifier.padStart(10,'0') : identifier === id;
+      if (!same(heading[1],s.name) || !matches) return 'conflict';
+      named = identified = true;
+    } else if (label) {
       const field = label[1].toLowerCase();
       const value = label[2].trim();
       if (field === 'name') {
@@ -106,16 +122,30 @@ function documentScope(text: string, s: Subject, id: string, sources: Sources, o
         if (value !== id) return 'conflict';
         identified = true;
       }
+    } else if (same(line,s.name)) {
+      named = true;
+    } else if (/^(?:effective (?:from|date|on)|as of|valid from):\s*\d{4}-\d\d-\d\d$/i.test(line)) {
+      // A structured, current date belongs to this record just like a field.
+      if (!currentDate(line.slice(-10),observed)) ineligible = true;
+    } else if (line.includes(':') && labels.has(normalized(line.slice(0,line.indexOf(':'))))) {
+      // The exact quote and its offset are authorized only inside this block.
+      // Never use an identical occurrence from a different subject's section.
+      if (named && identified) labelOffsets.set(line,position);
+    } else {
+      // A heading, an unknown row or free prose ends a contiguous record.
+      // Require both identifiers again before trusting another field label.
+      named = false;
+      identified = false;
     }
-    if (same(line,s.name)) named = true;
-    if (normalized(line).startsWith(normalized(s.name) + ' ')) subjectSentence = true;
+    subjectSeen ||= named || normalized(line).startsWith(normalized(s.name) + ' ');
+    verifiedSection ||= named && identified;
     // Unknown date formats on an explicit effective-date label fail closed.
     for (const match of line.matchAll(/\b(?:effective[ _-]+(?:date|from|on|as of|at)|valid from|as of|published on|observed[ _-]+at|(?:effective|published)(?=\s*[:=]|\s+\d))\b(?:\s*[:=]\s*|\s+|$)([^\s,;]*)/gi)) {
       if (!currentDate(match[1].replace(/\.$/,''),observed)) ineligible = true;
     }
   }
-  if (!named && !subjectSentence) return 'conflict';
-  return ineligible ? 'ineligible' : named && identified ? 'labelled' : 'ordinary';
+  if (!subjectSeen) return 'conflict';
+  return ineligible ? 'ineligible' : { verifiedSection, labelOffsets };
 }
 
 export async function retrieve(s: Subject, key: Template, sources: Sources, options: ProviderOptions, observed: Date): Promise<Retrieval> {
@@ -133,11 +163,11 @@ export async function retrieve(s: Subject, key: Template, sources: Sources, opti
   }
   function acceptDocument(origin: 'filing'|'document', url: string, id: string, html: string) {
     const text = plain(html).slice(0,30_000);
-    const scope = documentScope(text,s,id,sources,observed);
+    const scope = documentScope(text,s,id,sources,observed,key);
     if (scope === 'conflict') return conflict(origin);
     if (scope === 'ineligible') { out.errors.push('ineligible_source_date'); return; }
     if (hasCredential(text)) throw Error('unsafe_document');
-    if (origin === 'document' && scope === 'ordinary') {
+    if (origin === 'document' && !scope.verifiedSection) {
       // A server-pinned official URL also needs a stable identifier in its
       // path or an independently corroborated issuer/registry binding.
       const pinned = new URL(url).pathname.split('/').includes(id) ||
@@ -146,7 +176,7 @@ export async function retrieve(s: Subject, key: Template, sources: Sources, opti
     }
     const record = accept(origin,url,id);
     record.document = text;
-    record.namedSentencesOnly = scope === 'ordinary';
+    record.labelOffsets = scope.labelOffsets;
     return record;
   }
   // A name check is additional to the pinned service identifier. A ticker is never a join key.

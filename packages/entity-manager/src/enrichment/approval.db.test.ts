@@ -211,6 +211,27 @@ describe.skipIf(!url)('#1689 isolated approval boundaries', () => {
     expect(await count()).toBe(0);
   });
 
+  it.each([
+    ['<h2>Other Bank (ID: 90)</h2>', false],
+    ['<h2>North Wing (ID: 31)</h2>', true],
+    ['<table><tr><th>Name</th><td>Other Bank</td></tr><tr><th>ID</th><td>90</td></tr></table>', false],
+    ['<h2>Another business</h2>', false],
+    ['<h2>Another business</h2><p>Name: North Wing</p><p>ID: 31</p>', true],
+    ['<p>Effective from: 2020-01-01</p>', true],
+    ['<table><tr><th>Name</th><td>North Wing</td></tr><tr><th>ID</th><td>31</td></tr>', true],
+  ] as const)('limits a purpose label to a verified section after %s',async (boundary,valid) => {
+    await enroll();
+    const value = 'Provides consumer loans and checking accounts.';
+    const quote = 'Purpose: ' + value;
+    const content = boundary.endsWith('</tr>') ? '<tr><th>Purpose</th><td>' + value + '</td></tr></table>' : '<p>' + quote + '</p>';
+    const page = '<p>Name: North Wing</p><p>ID: 31</p>' + boundary + content;
+    const extract = async () => JSON.stringify([{field:'purpose',value,quote}]);
+    await runEnrichmentPass(worker,extract,{ ...opts,registry:{[id]:{document}},fetchImpl:async () => new Response(page) });
+    expect(await count()).toBe(valid ? 1 : 0);
+    const read = await loadEntityProfile(worker,id,'2099-01-01T00:00:00Z');
+    expect(read.profile?.fields.purpose?.value).toBe(valid ? value : undefined);
+  });
+
   it('rolls back a failed approval, fences revoked leases and preserves prior values through outages', async () => {
     const job = await start();
     const verified = await verify();
