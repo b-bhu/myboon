@@ -45,6 +45,27 @@ const gutter = 4;
 const pageSize = 30;
 export const storyKey = (row: StorySummary) => row.entityId ?? row.storySlug;
 
+/** Match the mock's container breakpoints inside the tile's border and
+ * padding. Leave room for a visible interval at the reader's text scale. */
+export function compactTileLayout(slot: RankedPlacement, fontScale: number, symbol: string, movement: string) {
+  const lead = slot.rowSpan === 2;
+  const scale = Math.max(1, fontScale);
+  const padding = lead ? 12 : 8;
+  const width = (slot.width - 2 * (padding + 1)) / scale;
+  const title = lead ? (width > 142 ? 20 : 18) : width > 142 ? 18 : width > 88 ? 15 : 14;
+  const move = width < 80 ? 11 : lead || width <= 108 ? 14 : 12;
+  // Slightly overestimate the width of a monospaced character. The quote
+  // takes precedence over its ticker and both take precedence over a chart.
+  const movementWidth = movement.length * move * .62;
+  const remaining = width - movementWidth - 4 - 3 * 11 * .62;
+  const tickerWidth = symbol.length * 12 * .62 + 4;
+  const ticker = width > 108 && !!symbol && tickerWidth <= remaining;
+  const space = (remaining - (ticker ? tickerWidth : 0)) * scale - 4;
+  const sparkWidth = slot.kind !== 'slim' && movement && width > (lead ? 142 : 124) && space >= 28
+    ? Math.floor(Math.min(space, width * scale * .36, 104)) : 0;
+  return { lead, padding, title, move, ticker, sparkWidth, width, stackInterval: remaining < 0 };
+}
+
 function pairWidths(first?: StorySummary, second?: StorySummary) {
   // Ranked API scores are fractions. Compare percentage points as in the
   // December replay, ignoring floating point noise at an exact threshold.

@@ -13,6 +13,8 @@ import * as mosaic from './feed-mosaic';
 import * as cache from './story-chart-cache';
 import * as markers from './story-markers';
 import { storyHref } from './feed-stories';
+import { dropStaleMarketPrices } from './feed-section-cache';
+import { FEED_TOKENS } from './feed-tokens';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -217,7 +219,7 @@ test('a ranked continuation expiry can restart into a complete recency response 
   await f.close();
 });
 
-test('only visible primary sparks refetch and only ranked tile presses carry the selected report', async () => {
+function tileFixture() {
   const now = new Date();
   const hour = 3600000;
   const end = Math.floor(now.getTime() / hour) * hour;
@@ -226,7 +228,7 @@ test('only visible primary sparks refetch and only ranked tile presses carry the
   const routes: string[] = [];
   const mocks: Record<string, unknown> = {
     react: React,
-    'react-native': { StyleSheet: { create: (v: unknown) => v }, useWindowDimensions: () => ({ width: 350, fontScale: 1 }), View: 'View', Text: 'Text' },
+    'react-native': { StyleSheet: { create: (v: unknown) => v }, useWindowDimensions: () => ({ width: 350, fontScale: 1 }), View: 'View', Text: 'Text', Pressable: 'Button' },
     'react-native-gesture-handler': { GestureDetector: 'Tap', Gesture: { Tap: () => {
       const tap = { maxDistance: () => tap, onBegin: () => tap, onFinalize: () => tap, onEnd: () => tap };
       return tap;
@@ -236,9 +238,10 @@ test('only visible primary sparks refetch and only ranked tile presses carry the
     'expo-router': { useRouter: () => ({ push: (href: string) => routes.push(href) }) },
     '../stories.api': { fetchStoryMarketCandles: (symbol: string, { signal }: { signal: AbortSignal }) =>
       new Promise(resolve => requests.push({ signal, symbol, resolve })) },
-    '../feed-design': { FEED_TOKENS: { colors: {}, type: {} }, monoFontFamily: () => 'mono' },
+    '../feed-design': { FEED_TOKENS, monoFontFamily: () => 'mono' },
+    '../feed-section-cache': { dropStaleMarketPrices },
     '../feed-mosaic': mosaic, '../story-chart-cache': cache, '../story-markers': markers,
-    '../feed-stories': { storyAge: () => 'now', storyCountLabel: () => '1', storyHref },
+    '../feed-stories': { storyAge: () => 'now', storyCountLabel: () => '1 update', storyHref },
     '../use-reduced-motion': { useReducedMotion: () => true },
   };
   const source = readFileSync(new URL('./components/TopicMosaic.tsx', import.meta.url), 'utf8');
@@ -250,6 +253,11 @@ test('only visible primary sparks refetch and only ranked tile presses carry the
   const story = row('a');
   story.selectedItemId = 'report';
   story.markets = [{ symbol: 'BTC', displaySymbol: 'BTC', displayName: 'Bitcoin', rank: 1, price: 10, change24hPct: 1, asOf: now.toISOString() }];
+  return { now, hour, story, loaded, requests, candles, routes };
+}
+
+test('only visible primary sparks refetch and only ranked tile presses carry the selected report', async () => {
+  const { now, hour, story, loaded, requests, candles, routes } = tileFixture();
   const render = (revision: number, active = true) => <loaded.TopicMosaic now={now} stories={[story]} active={active} revision={revision} />;
   let view!: ReactTestRenderer;
   await act(() => { view = create(render(1, false)); });
@@ -274,10 +282,164 @@ test('only visible primary sparks refetch and only ranked tile presses carry the
   view.root.findByType('Tile' as never).props.onAccessibilityTap();
   const band = mosaic.rankedMosaic([story], 390, 1)[0]!;
   await act(() => view.update(<loaded.TopicMosaic now={now} band={band} stories={band.items} />));
-  const tile = view.root.findByType('Tile' as never);
+  const tile = view.root.findByType('Button' as never);
   assert.match(tile.props.accessibilityLabel, /a, Development/);
-  tile.props.onAccessibilityTap();
+  tile.props.onPress();
   assert.deepEqual(routes, ['/story/a?market=coin%3Abitcoin', '/story/a?market=coin%3Abitcoin&itemId=report']);
+  await act(() => view.unmount());
+});
+
+test('compact tiles keep the selected headline and signed quote accessible across resize and late replies', async () => {
+  const { now, story, loaded, requests, candles, routes } = tileFixture();
+  const name = 'A complete name too long for one line';
+  const headline = 'The report selected for this edition, with the complete development';
+  const render = (symbol: string, fontScale = 1, width = 390, visible = true) => {
+    const item = { ...story, name, latestDevelopment: headline, markets: [{
+      ...story.markets[0]!, symbol, displaySymbol: symbol, displayName: 'Market ' + symbol, change24hPct: -2.543,
+    }] };
+    const band = mosaic.rankedMosaic([item, row('second')], width, fontScale)[0]!;
+    return <loaded.TopicMosaic now={now} band={band} stories={band.items} active fontScale={fontScale}
+      visibleTiles={new Set(visible ? [0, 1] : [])} />;
+  };
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(render('BTC')); });
+  const first = () => view.root.findAllByType('Button' as never)[0]!;
+  const content = () => first().findAllByType('Text' as never).map(t => t.props.children);
+  const spark = () => first().findAllByType('Svg' as never);
+  assert.equal(first().props.accessibilityRole, 'button');
+  assert.ok(first().props.accessibilityLabel.startsWith(name + ', ' + headline));
+  assert.match(first().props.accessibilityLabel, /Market BTC \(BTC\) -2.54% over 24 hours/);
+  assert.deepEqual(content(), [name, headline, 'BTC', '-2.54%', '24h']);
+  await act(async () => view.update(render('ETH')));
+  assert.equal(requests[0]!.signal.aborted, true);
+  await act(async () => requests[1]!.resolve(candles));
+  assert.equal(spark().length, 1);
+  await act(async () => view.update(render('SOL', 1, 320)));
+  assert.equal(spark().length, 0);
+  await act(async () => requests[0]!.resolve(candles));
+  assert.equal(spark().length, 0);
+  assert.equal(requests.length, 2);
+  await act(async () => view.update(render('SOL', 2, 390)));
+  assert.equal(requests[2]!.symbol, 'SOL');
+  await act(async () => requests[2]!.resolve([]));
+  assert.deepEqual(content(), [name, headline, 'SOL', '-2.54%', '24h']);
+  assert.equal(spark().length, 0);
+  first().props.onPress();
+  assert.deepEqual(routes, ['/story/a?market=SOL&itemId=report']);
+  await act(async () => view.update(render('GPU', 2, 390, false)));
+  assert.equal(requests.length, 3);
+  await act(() => view.unmount());
+});
+
+test('missing, nonpositive, future or stale primary quotes render metadata and never enqueue a chart', async () => {
+  const { now, story, loaded, requests } = tileFixture();
+  const good = story.markets[0]!;
+  const time = (seconds: number) => new Date(now.getTime() + seconds * 1000).toISOString();
+  const items = [
+    { ...good, change24hPct: null }, { ...good, price: 0 }, { ...good, price: -2 },
+    { ...good, price: null }, { ...good, asOf: time(-901) }, { ...good, asOf: time(60) },
+    { ...good, asOf: null }, { ...good, symbol: 'coin:bitcoin', asOf: time(-301) },
+  ].map((market, index) => ({ ...story, entityId: String(index), markets: [market, { ...good, rank: 2 as const }] }));
+  const bands = mosaic.rankedMosaic(items, 600, 1);
+  let view!: ReactTestRenderer;
+  await act(async () => {
+    view = create(<>{bands.map(band => <loaded.TopicMosaic key={band.start} now={now} active band={band}
+      visibleTiles={new Set(items.keys())} stories={band.items} />)}</>);
+  });
+  assert.equal(requests.length, 0);
+  const tiles = view.root.findAllByType('Button' as never);
+  assert.equal(tiles.length, items.length);
+  for (const button of tiles) {
+    assert.match(button.props.accessibilityLabel, /1 update/);
+    assert.doesNotMatch(button.props.accessibilityLabel, /%/);
+    assert.ok(button.findByProps({ children: '1 update' }));
+  }
+  await act(() => view.unmount());
+});
+
+function dataPreference(os: string, native: unknown, browser = {}) {
+  const source = readFileSync(new URL('./use-story-data-preference.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+  } });
+  const mocks: Record<string, unknown> = {
+    react: React, 'react-native': { Platform: { OS: os } },
+    expo: { requireOptionalNativeModule: (name: string) => {
+      assert.equal(name, 'StoryDataPreference');
+      return native;
+    } },
+  };
+  const loaded = {} as typeof import('./use-story-data-preference');
+  runInNewContext(outputText, { ...browser, exports: loaded, require: (id: string) => mocks[id] });
+  return loaded.useStoryDataPreference;
+}
+
+test('native Stories await an explicit signal and stop chart work on Data Saver, Low Data Mode or blur', async () => {
+  for (const os of ['ios', 'android']) {
+    const { now, story, loaded, requests, candles } = tileFixture();
+    const changes: ((data: { reduced: boolean }) => void)[] = [];
+    let removed = 0;
+    const useReduced = dataPreference(os, {
+      addListener(event: string, listener: typeof changes[number]) {
+        assert.equal(event, 'onDataPreference');
+        changes.push(listener);
+        return { remove: () => removed++ };
+      },
+    });
+    const useMissing = dataPreference(os, null);
+    const band = mosaic.rankedMosaic([story], 390, 1)[0]!;
+    function Screen({ active }: { active: boolean }) {
+      const reduced = useReduced(active);
+      assert.equal(useMissing(active), true);
+      return <loaded.TopicMosaic stories={[story]} band={band} visibleTiles={new Set([0])}
+        active={active && !reduced} now={now} />;
+    }
+    let view!: ReactTestRenderer;
+    await act(async () => { view = create(<Screen active />); });
+    assert.equal(requests.length, 0);
+    await act(async () => changes[0]!({ reduced: true }));
+    assert.equal(requests.length, 0);
+    await act(async () => changes[0]!({ reduced: false }));
+    assert.equal(requests.length, 1);
+    await act(async () => changes[0]!({ reduced: true }));
+    assert.equal(requests[0]!.signal.aborted, true);
+    await act(async () => requests[0]!.resolve(candles));
+    assert.equal(view.root.findAllByType('Svg' as never).length, 0);
+    assert.ok(view.root.findByProps({ children: '+1.00%' }));
+    await act(async () => changes[0]!({ reduced: false }));
+    await act(async () => view.update(<Screen active={false} />));
+    assert.equal(requests[1]!.signal.aborted, true);
+    assert.equal(removed, 1);
+    await act(async () => view.update(<Screen active />));
+    await act(async () => changes[0]!({ reduced: false }));
+    assert.equal(requests.length, 2);
+    await act(async () => changes[1]!({ reduced: false }));
+    assert.equal(requests.length, 3);
+    await act(() => view.unmount());
+    assert.equal(requests[2]!.signal.aborted, true);
+    assert.equal(removed, 2);
+  }
+});
+
+test('both web reduced-data preferences are observed independently', async () => {
+  const media = Object.assign(new EventTarget(), { matches: true });
+  const connection = Object.assign(new EventTarget(), { saveData: false });
+  const useReduced = dataPreference('web', null, {
+    navigator: { connection },
+    window: { matchMedia: (value: string) => {
+      assert.equal(value, '(prefers-reduced-data: reduce)');
+      return media;
+    } },
+  });
+  let reduced = false;
+  function Screen() { reduced = useReduced(true); return null; }
+  let view!: ReactTestRenderer;
+  await act(() => { view = create(<Screen />); });
+  assert.equal(reduced, true);
+  await act(() => { media.matches = false; media.dispatchEvent(new Event('change')); });
+  assert.equal(reduced, false);
+  await act(() => { connection.saveData = true; connection.dispatchEvent(new Event('change')); });
+  assert.equal(reduced, true);
   await act(() => view.unmount());
 });
 
@@ -292,6 +454,7 @@ function loadMosaic(read: typeof import('./stories.api').fetchStoriesPage) {
     './feed-design': { FEED_TOKENS: { colors: {}, type: {} } },
     './feed-mosaic': mosaic,
     './feed-section-cache': { dropStaleMarketPrices: (rows: StorySummary[]) => rows },
+    './use-story-data-preference': { useStoryDataPreference: () => false },
     './use-story-discovery': { storyKey, useStoryDiscovery: (active: boolean, options: { ranked?: boolean }) =>
       useStoryDiscovery(active, { ...options, read }) },
   };
@@ -303,6 +466,25 @@ function loadMosaic(read: typeof import('./stories.api').fetchStoriesPage) {
   runInNewContext(outputText, { React, exports: loaded, require: (id: string) => id === '@/components/MarketCredit' ? creditFixture() : mocks[id] });
   return loaded;
 }
+
+test('visibility uses actual bounds for stacked tiles and resets on a hidden viewport', async () => {
+  const loaded = loadMosaic(async () => ({ stories: Array.from({ length: 30 }, (_, i) => row(String(i))), nextCursor: null }));
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(<loaded.StoryMosaicList active ranked />); });
+  const list = () => view.root.findByType('List' as never).props;
+  const visible = () => [...list().renderItem({ item: list().data[3], index: 3 }).props.visibleTiles];
+  const height = (height: number) => act(() => list().onLayout({ nativeEvent: { layout: { width: 390, height } } }));
+  const scroll = (y: number) => act(() => list().onScroll({ nativeEvent: { contentOffset: { y } } }));
+  assert.deepEqual(visible(), []);
+  await height(61);
+  await scroll(260);
+  assert.deepEqual(visible(), [7, 8]);
+  await scroll(325);
+  assert.deepEqual(visible(), [7, 9]);
+  await height(0);
+  assert.deepEqual(visible(), []);
+  await act(() => view.unmount());
+});
 
 test('ranked Stories retries in place, handles empty data and keeps the cached list after a refresh failure', async () => {
   const requests: { ranked?: boolean; cursor?: string | null; resolve: (page: Page) => void; reject: (error: Error) => void }[] = [];

@@ -22,6 +22,66 @@ const range = markers.storyRanges[1]!;
 const key = cache.chartKey('story', 'BTC', range);
 const event: StoryMarker = { id: 'a', text: 'Event', occurredAt: new Date(candle(1).timeMs).toISOString(), kind: 'development' };
 
+test('ranked sparks share one provider window and enforce three in-flight requests through cancellation', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const requests: { symbol: string; signal: AbortSignal; resolve: (bars: MarketCandle[]) => void; reject: () => void }[] = [];
+  const subscribe = cache.createSparkQueue((symbol, options) => {
+    assert.equal(options?.interval, '1h');
+    assert.equal(options?.count, 25);
+    return new Promise((resolve, reject) => requests.push({ symbol, resolve, reject, signal: options!.signal! }));
+  });
+  const seen: string[] = [];
+  const ask = (symbol: string, id = symbol, revision = 1) => subscribe(symbol, revision, result => {
+    seen.push(id + ':' + result.closes.join(','));
+  });
+  const stop = ask('BTC');
+  const stopTwin = ask('BTC', 'twin');
+  ask('coin:bitcoin');
+  ask('ETH');
+  const removeQueued = ask('unused');
+  ask('XYZ');
+  await Promise.resolve();
+  const names = () => requests.map(r => r.symbol);
+  assert.deepEqual(names(), ['BTC', 'coin:bitcoin', 'ETH']);
+  stop!();
+  assert.equal(requests[0]!.signal.aborted, false);
+  stopTwin!();
+  removeQueued!();
+  assert.equal(requests[0]!.signal.aborted, true);
+  ask('BTC', 'new');
+  await Promise.resolve();
+  assert.equal(requests.length, 3);
+  const valid = [candle(2), candle(1)];
+  requests[2]!.reject();
+  await Promise.resolve();
+  assert.deepEqual(names(), ['BTC', 'coin:bitcoin', 'ETH', 'XYZ']);
+  requests[1]!.resolve(valid);
+  await Promise.resolve();
+  assert.equal(names().at(-1), 'BTC');
+  requests[4]!.resolve([candle(3), candle(1)]);
+  requests[0]!.resolve(valid);
+  requests[3]!.resolve([candle(25), candle(24)]);
+  await Promise.resolve();
+  assert.deepEqual(seen, ['coin:bitcoin:102,101', 'new:103,101']);
+  ask('BTC', 'warm');
+  ask('BTC', 'refresh', 2);
+  await Promise.resolve();
+  assert.equal(requests.length, 6);
+  assert.equal(seen.at(-1), 'warm:103,101');
+  requests[5]!.resolve(valid);
+  await Promise.resolve();
+  assert.equal(seen.at(-1), 'refresh:102,101');
+  assert.deepEqual(JSON.parse(cache.sparkKey('coin:bitcoin', 1, now)).slice(0, 4), ['coingecko', 'coin:bitcoin', 24, '1h']);
+  assert.deepEqual(JSON.parse(cache.sparkKey('BTC', 1, now)).slice(0, 4), ['hyperliquid', 'BTC', 24, '1h']);
+  assert.notEqual(cache.sparkKey('BTC', 1, now), cache.sparkKey('BTC', 1, now + hour));
+  ask('LATE');
+  await Promise.resolve();
+  t.mock.timers.tick(hour / 2);
+  requests[6]!.resolve(valid);
+  await Promise.resolve();
+  assert.equal(seen.at(-1), 'refresh:102,101');
+});
+
 test('toolbar intervals use closed candles, exact event time and tap targets clear of adjacent groups', () => {
   const steps = [300_000, hour, 4 * hour, 24 * hour];
   assert.equal(markers.storyChartTime(now), '14 Dec · 11:30 UTC');

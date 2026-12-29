@@ -59,3 +59,81 @@ export function storeMarkers(cache: ChartCache, key: string, from: string, to: s
   if (entry?.from !== from || entry.to !== to) return cache;
   return new Map(cache).set(key, { ...entry, markers, markerRevision });
 }
+
+const hourly = { ...storyRanges.find(range => range.interval === '1h')!, count: 24 };
+const hour = 3_600_000;
+export type Spark = { key: string; closes: number[]; expires: number };
+type ReceiveSpark = (spark: Spark) => void;
+type SparkJob = { symbol: string; revision: number; listeners: Set<ReceiveSpark>; controller?: AbortController };
+
+export function sparkKey(symbol: string, revision: number, now: number) {
+  const provider = symbol.startsWith('coin:') ? 'coingecko' : 'hyperliquid';
+  return JSON.stringify([provider, symbol, hourly.count, hourly.interval, Math.floor(now / hour), revision]);
+}
+
+// Shared by all ranked tiles, including the two sides of a virtualized row.
+// Aborting does not release a slot: a slow transport can still be in flight.
+export function createSparkQueue(read: typeof import('./stories.api').fetchStoryMarketCandles) {
+  let running = 0;
+  const jobs = new Map<string, SparkJob>();
+  let cache: ChartCache = new Map();
+
+  function spark(key: string, candles: MarketCandle[], spot: boolean): Spark {
+    return { key, closes: candles.map(c => c.close), expires: candles.at(-1)!.timeMs + ageLimit(hour, spot) };
+  }
+
+  async function run(key: string, job: SparkJob) {
+    const controller = new AbortController();
+    job.controller = controller;
+    running++;
+    try {
+      const series = await read(job.symbol, { signal: controller.signal, interval: hourly.interval, count: hourly.count + 1 });
+      if (jobs.get(key) !== job || sparkKey(job.symbol, job.revision, Date.now()) !== key) return;
+      const spot = job.symbol.startsWith('coin:');
+      const window = closedWindow(series, hourly, Date.now(), spot);
+      cache = storeWindow(cache, key, window);
+      const result = spark(key, window.candles, spot);
+      job.listeners.forEach(receive => receive(result));
+    } catch {
+      // A rejected or incomplete chart never replaces the quote or metadata.
+    } finally {
+      if (jobs.get(key) === job) jobs.delete(key);
+      running--;
+      drain();
+    }
+  }
+
+  function drain() {
+    for (const [key, job] of jobs) {
+      if (running >= 3) break;
+      if (job.controller) continue;
+      if (sparkKey(job.symbol, job.revision, Date.now()) !== key) jobs.delete(key);
+      else void run(key, job);
+    }
+  }
+
+  return (symbol: string, revision: number, receive: ReceiveSpark) => {
+    const key = sparkKey(symbol, revision, Date.now());
+    const spot = symbol.startsWith('coin:');
+    const cached = currentChart(cache, key, Date.now(), hour, spot);
+    if (cached) {
+      receive(spark(key, cached.candles, spot));
+      return;
+    }
+    let job = jobs.get(key);
+    if (!job) {
+      job = { symbol, revision, listeners: new Set() };
+      jobs.set(key, job);
+    }
+    job.listeners.add(receive);
+    // Let the whole viewability change settle before starting queued work.
+    void Promise.resolve().then(drain);
+    return () => {
+      job.listeners.delete(receive);
+      if (!job.listeners.size && jobs.get(key) === job) {
+        jobs.delete(key);
+        job.controller?.abort();
+      }
+    };
+  };
+}

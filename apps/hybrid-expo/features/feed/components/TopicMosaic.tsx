@@ -1,17 +1,20 @@
 import { MarketCredit } from '@/components/MarketCredit';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
 import { fetchStoryMarketCandles } from '../stories.api';
-import { closedWindow } from '../story-chart-cache';
+import { closedWindow, createSparkQueue, sparkKey, type Spark } from '../story-chart-cache';
 import { storyRanges } from '../story-markers';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import { storyAge, storyCountLabel, storyHref } from '../feed-stories';
+import { dropStaleMarketPrices } from '../feed-section-cache';
 import {
+  compactTileLayout,
   formatTileMove,
+  formatSignedPercent,
   mosaicLayout,
   mosaicPages,
   pageSparkSymbols,
@@ -21,6 +24,7 @@ import {
   type MosaicPlacement,
   type MosaicTileKind,
   type RankedBand,
+  type RankedPlacement,
   type TileMove,
 } from '../feed-mosaic';
 import { useReducedMotion } from '../use-reduced-motion';
@@ -32,28 +36,129 @@ interface TopicMosaicProps {
   band?: RankedBand;
   now: Date;
   active?: boolean;
+  visibleTiles?: ReadonlySet<number>;
+  fontScale?: number;
   revision?: number;
   onOpen?: (story: StorySummary) => void;
   restore?: { key: string; position: (offset: number) => void };
 }
 
-export function TopicMosaic({ stories, band, now, active = true, revision = 0, onOpen, restore }: TopicMosaicProps) {
+export function TopicMosaic(props: TopicMosaicProps) {
+  if (props.band) return <CompactBand {...props} band={props.band} />;
+  return <LegacyMosaic {...props} />;
+}
+
+const subscribeSpark = createSparkQueue(fetchStoryMarketCandles);
+
+function CompactBand({ band, now, active, visibleTiles, fontScale = 1, revision = 0, onOpen }:
+  TopicMosaicProps & { band: RankedBand }) {
+  const router = useRouter();
+  const time = Math.max(now.getTime(), Date.now());
+  const items = dropStaleMarketPrices(band.items, time);
+  const markets = items.map(story => {
+    const market = shownMarket(story);
+    return market && market.price! > 0 && market.asOf && Date.parse(market.asOf) <= time ? market : null;
+  });
+  return <>
+    <View style={{ height: band.length }}>
+      {band.placements.map(slot => {
+        const story = items[slot.index]!;
+        const shown = markets[slot.index] ?? null;
+        return <View key={slot.index} style={{ position: 'absolute',
+          left: slot.left, top: slot.top, width: slot.width, height: slot.height }}>
+          <CompactTile story={story} shown={shown} slot={slot} fontScale={fontScale}
+            active={!!active && !!visibleTiles?.has(band.start + slot.index)} time={time} revision={revision}
+            onPress={() => {
+              onOpen?.(story);
+              router.push(storyHref(story.storySlug, shown?.symbol ?? null, story.selectedItemId));
+            }} />
+        </View>;
+      })}
+    </View>
+    {markets.some(m => m?.symbol.startsWith('coin:')) &&
+      <MarketCredit style={compact.meta} sources="coingecko" />}
+  </>;
+}
+
+function CompactTile({ story, shown, slot, fontScale, active, time, revision, onPress }: {
+  story: StorySummary; shown: StoryMarket | null; slot: RankedPlacement; fontScale: number;
+  active: boolean; time: number; revision: number; onPress: () => void;
+}) {
+  const count = storyCountLabel(story.eventCount);
+  const timestamp = new Date(story.updatedAt).toISOString().slice(11, 16);
+  const ticker = shown?.displaySymbol ?? '';
+  const change = shown?.change24hPct;
+  const movement = change == null ? '' : formatSignedPercent(change);
+  const color = !change ? FEED_TOKENS.colors.textDim : change > 0 ? FEED_TOKENS.colors.up : FEED_TOKENS.colors.down;
+  const layout = compactTileLayout(slot, fontScale, ticker, movement);
+  const symbol = active && layout.sparkWidth ? shown?.symbol : undefined;
+  const key = symbol && sparkKey(symbol, revision, time);
+  const [spark, setSpark] = useState<Spark>();
+  useEffect(() => {
+    if (symbol && key) return subscribeSpark(symbol, revision, setSpark);
+  }, [symbol, key, revision]);
+  const closes = spark && spark.key === key && time <= spark.expires ? spark.closes : null;
+  const quote = shown && movement ? `, Related market ${shown.displayName} (${ticker}) ${movement} over 24 hours` : '';
+  const { lead, title, width, move, stackInterval } = layout;
+  return <Pressable accessible accessibilityRole="button" onPress={onPress}
+    accessibilityLabel={`${story.name}, ${story.latestDevelopment}, ${count}${quote}, ${timestamp} UTC`}
+    style={({ pressed }) => [compact.tile, { padding: layout.padding },
+      lead && compact.lead, slot.kind === 'large' && compact.first, pressed && compact.pressed]}>
+    <Text style={[compact.title, { fontSize: title, lineHeight: Math.ceil(title * 1.15) }]}
+      numberOfLines={1} textBreakStrategy="simple">{story.name}</Text>
+    {lead && <Text style={[compact.excerpt, width <= 142 && compact.smallExcerpt]}
+      numberOfLines={2}>{story.latestDevelopment}</Text>}
+    {movement ? <View style={stackInterval ? compact.stacked : compact.quote}>
+      {layout.ticker && <Text style={compact.meta} numberOfLines={1}>{ticker}</Text>}
+      <Text style={[compact.value, { color, fontSize: move, lineHeight: Math.ceil(move * 1.2) }]}
+        numberOfLines={1}>{movement}</Text>
+      <Text style={compact.interval}>24h</Text>
+      {closes && <View style={{ marginLeft: 'auto', width: layout.sparkWidth }}>
+        <LeadSpark closes={closes} height={lead ? 24 : 16} color={color} />
+      </View>}
+    </View> : <View style={compact.quote}>
+      <Text style={[compact.meta, compact.count, width <= 88 && compact.interval]} numberOfLines={1}>{count}</Text>
+      {width > 108 && <Text style={compact.interval}>{timestamp}</Text>}
+    </View>}
+  </Pressable>;
+}
+
+const compact = StyleSheet.create({
+  tile: {
+    flex: 1, justifyContent: 'space-between', overflow: 'hidden',
+    borderRadius: 8, borderWidth: 1, borderColor: FEED_TOKENS.colors.border, backgroundColor: FEED_TOKENS.colors.card,
+  },
+  lead: { backgroundColor: FEED_TOKENS.colors.ground },
+  first: { backgroundColor: FEED_TOKENS.colors.lift },
+  pressed: { borderColor: FEED_TOKENS.colors.textDim },
+  title: { color: FEED_TOKENS.colors.text, fontWeight: '700', letterSpacing: -.3 },
+  excerpt: { color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.body, lineHeight: 18 },
+  smallExcerpt: { fontSize: FEED_TOKENS.type.secondary, lineHeight: 17 },
+  quote: { flexDirection: 'row', gap: 4, alignItems: 'center' },
+  stacked: { alignItems: 'flex-start' },
+  value: { fontFamily: monoFontFamily(), fontWeight: '700' },
+  meta: { color: FEED_TOKENS.colors.textDim, fontFamily: monoFontFamily(), fontSize: 12, lineHeight: 15 },
+  interval: { color: FEED_TOKENS.colors.textDim, fontFamily: monoFontFamily(), fontSize: 11, lineHeight: 14 },
+  count: { flex: 1 },
+});
+
+function LegacyMosaic({ stories, now, active = true, revision = 0, onOpen, restore }: TopicMosaicProps) {
   const router = useRouter();
   const grid = useRef<View>(null);
   const tile = useRef<View>(null);
   const reduced = useReducedMotion();
-  const pages = band ? [band] : mosaicPages(stories, true);
+  const pages = mosaicPages(stories, true);
   // A refreshed list can carry a newer quote for the same primary symbol.
   // Never let an older response (including an empty one) mask the new read.
-  const sparkKey = pageSparkSymbols(pages, 0).join('|');
-  const version = revision + ':' + Math.floor(now.getTime() / 3600000) + ':' + sparkKey;
+  const symbols = pageSparkSymbols(pages, 0).join('|');
+  const version = revision + ':' + Math.floor(now.getTime() / 3600000) + ':' + symbols;
   const [cache, setCache] = useState<{ version: string; sparks: Record<string, number[]> }>();
   const sparks = cache?.version === version ? cache.sparks : {};
   useEffect(() => {
-    if (!active || !sparkKey || cache?.version === version) return;
+    if (!active || !symbols || cache?.version === version) return;
     const controller = new AbortController();
     const hourly = storyRanges.find(range => range.interval === '1h')!;
-    void Promise.all(sparkKey.split('|').map(async symbol => {
+    void Promise.all(symbols.split('|').map(async symbol => {
       try {
         const candles = await fetchStoryMarketCandles(symbol, { signal: controller.signal, count: 25 });
         const { candles: closed } = closedWindow(candles, { ...hourly, count: 24 }, Date.now(), symbol.startsWith('coin:'));
@@ -65,7 +170,7 @@ export function TopicMosaic({ stories, band, now, active = true, revision = 0, o
       if (!controller.signal.aborted) setCache({ version, sparks: Object.fromEntries(entries) });
     });
     return () => controller.abort();
-  }, [active, version, sparkKey, cache?.version]);
+  }, [active, version, symbols, cache?.version]);
 
   const group = pages[0];
   if (!group) return null;
@@ -73,6 +178,10 @@ export function TopicMosaic({ stories, band, now, active = true, revision = 0, o
     const story = group.items[placement.index];
     if (!story) return null;
     const shown = shownMarket(story);
+    const onPress = () => {
+      onOpen?.(story);
+      router.push(storyHref(story.storySlug, shown?.symbol ?? null));
+    };
     return (
       <TopicTile
         key={story.storySlug}
@@ -80,16 +189,12 @@ export function TopicMosaic({ stories, band, now, active = true, revision = 0, o
           if (grid.current) tile.current?.measureLayout(grid.current, (_, y) => restore.position(y));
         } } : undefined}
         reduced={reduced}
-        compact={!!band}
         story={story}
         kind={placement.kind}
         now={now}
         shown={shown}
         closes={shown ? sparks[shown.symbol] ?? [] : []}
-        onPress={() => {
-          onOpen?.(story);
-          router.push(storyHref(story.storySlug, shown?.symbol ?? null, band ? story.selectedItemId : undefined));
-        }}
+        onPress={onPress}
       />
     );
   };
@@ -100,12 +205,7 @@ export function TopicMosaic({ stories, band, now, active = true, revision = 0, o
       ((kind === 'large' || kind === 'tall') && (sparks[market.symbol]?.length ?? 0) >= 2));
   });
   return <>
-    {band ? <View style={{ height: band.length }}>
-      {band.placements.map(slot => <View key={slot.index} style={{ position: 'absolute',
-        left: slot.left, top: slot.top, width: slot.width, height: slot.height }}>
-        {renderTile(slot)}
-      </View>)}
-    </View> : <TileGrid grid={grid} placements={group.placements} renderTile={renderTile} />}
+    <TileGrid grid={grid} placements={group.placements} renderTile={renderTile} />
     {spot && <MarketCredit style={{ color: FEED_TOKENS.colors.textDim, fontSize: 12, marginTop: 6 }} sources="coingecko" />}
   </>;
 }
@@ -155,7 +255,6 @@ function tileStyle(kind: MosaicTileKind) {
 function TopicTile({
   target,
   reduced,
-  compact,
   story,
   kind,
   now,
@@ -165,7 +264,6 @@ function TopicTile({
 }: {
   target?: { ref: React.Ref<View>; layout: () => void };
   reduced: boolean;
-  compact: boolean;
   story: StorySummary;
   kind: MosaicTileKind;
   now: Date;
@@ -201,33 +299,31 @@ function TopicTile({
   const symbol = shown?.displaySymbol.trim() || shown?.symbol.trim();
   const quote = shown && symbol && move ? `Related market ${shown.displayName} (${symbol}) ${move.text} over 24 hours` : null;
   return (
-    <View ref={target?.ref} onLayout={target?.layout} style={compact ? styles.fill : styles.tileFrame}>
+    <View ref={target?.ref} onLayout={target?.layout} style={styles.tileFrame}>
       <GestureDetector gesture={tap}>
         <Animated.View
           accessible
           accessibilityRole="button"
-          accessibilityLabel={`${story.name}, ${compact ? story.latestDevelopment + ', ' : ''}${count}${quote ? `, ${quote}` : ''}`}
+          accessibilityLabel={`${story.name}, ${count}${quote ? `, ${quote}` : ''}`}
           onAccessibilityTap={onPress}
-          style={[tileStyle(kind), compact && { minHeight: 0, flex: 1 }, pressedStyle]}
+          style={[tileStyle(kind), pressedStyle]}
         >
           <Text
             style={[styles.name, kind === 'large' && styles.nameLead, kind === 'tall' && styles.nameTall,
               kind === 'slim' && styles.nameSlim, showArrow && styles.withArrow]}
             textBreakStrategy="simple"
-            numberOfLines={compact ? 1 : undefined}
           >
             {story.name}
           </Text>
-          {lead ? <Text style={styles.excerpt} numberOfLines={compact ? (closes.length >= 2 ? 1 : 2) : shown ? 3 : 5}>{story.latestDevelopment}</Text> : null}
+          {lead ? <Text style={styles.excerpt} numberOfLines={shown ? 3 : 5}>{story.latestDevelopment}</Text> : null}
           <View style={styles.footer}>
             {lead && closes.length >= 2 ? <LeadSpark closes={closes} /> : null}
             {kind !== 'slim' && symbol && move ? (
-              <Text style={styles.marketLabel} numberOfLines={compact ? 1 : undefined}>
+              <Text style={styles.marketLabel}>
                 {symbol} <Text style={[styles.moveText, tileMoveColour(move)]}>{move.text}</Text>
               </Text>
             ) : null}
-            {(!compact || !move || kind === 'slim') &&
-              <Text style={styles.meta} numberOfLines={compact ? 1 : undefined}>{kind === 'large' && age ? `${age} · ` : ''}{count}</Text>}
+            <Text style={styles.meta}>{kind === 'large' && age ? `${age} · ` : ''}{count}</Text>
           </View>
           {showArrow ? (
             <Text style={[styles.direction, { color: tileMoveColour(move)?.color }]}>
@@ -248,7 +344,7 @@ function tileMoveColour(move: TileMove | null): { color: string } | null {
   return { color: FEED_TOKENS.colors.textDim };
 }
 
-function LeadSpark({ closes }: { closes: number[] }) {
+function LeadSpark({ closes, height = 28, color }: { closes: number[]; height?: number; color?: string }) {
   const min = Math.min(...closes);
   const max = Math.max(...closes);
   const span = max - min || 1;
@@ -261,8 +357,10 @@ function LeadSpark({ closes }: { closes: number[] }) {
     return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
   }).join(' ');
   return (
-    <Svg width="100%" height={28} viewBox="0 0 120 28" preserveAspectRatio="none">
-      <Path d={path} stroke={up ? FEED_TOKENS.colors.up : FEED_TOKENS.colors.down} strokeWidth={1.6} fill="none" />
+    <Svg width="100%" height={height} viewBox="0 0 120 28" preserveAspectRatio="none" accessible={false}>
+      {color && <Path d={path + ' L120 28 H0 Z'} fill={color} opacity={.08} />}
+      <Path d={path} stroke={color ?? (up ? FEED_TOKENS.colors.up : FEED_TOKENS.colors.down)} strokeWidth={1.6}
+        vectorEffect={color ? 'non-scaling-stroke' : undefined} fill="none" />
     </Svg>
   );
 }
