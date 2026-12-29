@@ -25,7 +25,7 @@ import {
   View,
 } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { cancelOrder, fetchClobBalance, fetchCuratedMarketDetail, fetchMarketPositions, fetchOpenOrders, fetchOrderbook, fetchPortfolio, placeBet } from '@/features/polymarket/polymarket.api';
+import { cancelOrder, fetchClobBalance, fetchCuratedMarketDetail, fetchMarketPositions, fetchOpenOrder, fetchOpenOrders, fetchOrderbook, fetchPortfolio, placeBet } from '@/features/polymarket/polymarket.api';
 import type { ActivityItem, ClosedPortfolioPosition, OpenOrder, PortfolioPosition } from '@/features/polymarket/polymarket.api';
 import { eventSelection } from './catalog/selection';
 import type { GeopoliticsMarketDetail } from '@/features/polymarket/polymarket.types';
@@ -53,7 +53,7 @@ import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { buildExecutableBuyQuote, getBestAsk } from '@/features/polymarket/orderbookQuote';
 import { getMinimumOrderGuardrail, limitBuyShares } from '@/features/polymarket/minimumOrderSize';
 import { usePositionSellQuotes } from '@/features/polymarket/positionSellQuotes';
-import { makePendingOpenOrder, mergeOpenOrders, pendingLimit, prunePendingOpenOrders } from '@/features/polymarket/pendingOpenOrders';
+import { createOrderPoll, makePendingOpenOrder, mergeOpenOrders, pendingLimit, prunePendingOpenOrders } from '@/features/polymarket/pendingOpenOrders';
 import { legacyDeadline, validGtd } from '@/features/polymarket/datedOrder';
 import {
   applyPolymarketUserEvent,
@@ -207,6 +207,9 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
   const [openOrders, setOpenOrders] = useState<OpenOrder[]>([]);
   const [activityItems, setActivityItems] = useState<ActivityItem[]>([]);
   const [pendingOpenOrders, setPendingOpenOrders] = useState<OpenOrder[]>([]);
+  const [orderPoll] = useState(createOrderPoll);
+  const pendingRef = useRef(pendingOpenOrders);
+  pendingRef.current = pendingOpenOrders;
   const [picksLoading, setPicksLoading] = useState(false);
   const [picksFreshness, setPicksFreshness] = useState<PolymarketDataFreshness>({
     lastUpdatedAt: null,
@@ -278,7 +281,9 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
 
   async function loadPicks() {
     const requestKey = walletScopedKeyRef.current;
-    if (!poly.client) {
+    const read = orderPoll.begin();
+    const client = poly.client;
+    if (!client) {
       setMarketPositions([]);
       setAllPositions([]);
       setRedeemablePositions([]);
@@ -293,9 +298,9 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
     setPicksFreshness((prev) => ({ ...prev, loading: true, error: null }));
     try {
       const [marketResult, portfolioResult, ordersResult] = await Promise.allSettled([
-        fetchMarketPositions(poly.client, slug),
-        fetchPortfolio(poly.client),
-        fetchOpenOrders(poly.client),
+        fetchMarketPositions(client, slug),
+        fetchPortfolio(client),
+        fetchOpenOrders(client),
       ]);
       if (walletScopedKeyRef.current !== requestKey) return;
       const now = Date.now();
@@ -310,14 +315,16 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
         setClosedPositions(portfolio.closedPositions ?? []);
         setActivityItems(portfolio.activity ?? []);
       }
-      if (orders) setOpenOrders(orders);
-      setPendingOpenOrders((pending) =>
-        prunePendingOpenOrders(pending, orders ?? [], [
+      const poll = orders && await read(pendingRef.current, orders, id => fetchOpenOrder(client, id));
+      if (walletScopedKeyRef.current !== requestKey) return;
+      if (poll?.current()) {
+        setOpenOrders(poll.snapshot);
+        setPendingOpenOrders(pending => prunePendingOpenOrders(poll.pending(pending), orders ?? [], [
           ...(market ?? marketPositions),
           ...(portfolio?.positions ?? allPositions),
           ...(portfolio?.redeemablePositions ?? redeemablePositions),
-        ], portfolio?.recentTrades ?? [])
-      );
+        ], portfolio?.recentTrades ?? []));
+      }
       const failed = marketResult.status === 'rejected' || portfolioResult.status === 'rejected' || ordersResult.status === 'rejected';
       setPicksFreshness({
         lastUpdatedAt: now,
@@ -335,6 +342,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
   const realtimeStatus = usePolymarketUserStream(
     poly.client,
     (event) => {
+      orderPoll.invalidate();
       setOpenOrders((orders) => applyPolymarketUserEvent(orders, event));
       setPendingOpenOrders(rows => rows.flatMap(row => row.order_type !== 'GTD' ? [row] :
         applyPolymarketUserEvent([row], event).filter(next => next.id === row.id)));
@@ -354,10 +362,11 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
     setCancellingOrderId(orderId);
     try {
       const result = await cancelOrder(poly.client, orderId);
+      if (walletScopedKeyRef.current !== walletScopedKey) return;
       if (result.ok) {
-        setOpenOrders((prev) => prev.map((order) =>
-          order.id === orderId ? { ...order, status: 'cancel_requested' } : order
-        ));
+        orderPoll.cancelled(orderId);
+        setOpenOrders(prev => prev.filter(order => order.id !== orderId));
+        setPendingOpenOrders(prev => prev.filter(order => order.id !== orderId));
         void loadPicks();
       } else {
         Alert.alert('Cancel failed', result.error ?? 'Try again in a moment.');
@@ -426,6 +435,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
       setComposerParams(null);
     }
     walletScopedKeyRef.current = walletScopedKey;
+    orderPoll.reset();
     reconcileTimeouts.current.forEach(clearTimeout);
     reconcileTimeouts.current = [];
     setMarketPositions([]);
@@ -438,7 +448,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
     setCashBalance(null);
     setCashOutPosition(null);
     setPicksFreshness({ lastUpdatedAt: null, loading: false, stale: false, error: null });
-  }, [walletScopedKey]);
+  }, [walletScopedKey, orderPoll]);
 
   useEffect(() => {
     void loadPicks();

@@ -10,7 +10,7 @@ import { limitBuy, recheckLimitBuy } from './limitBuy';
 import { marketBuy, type BuyContext } from './marketBuy';
 import * as minimum from './minimumOrderSize';
 import { navigationFixture } from './navigationSession.fixture';
-import { mergeOpenOrders, pendingLimit, prunePendingOpenOrders } from './pendingOpenOrders';
+import { createOrderPoll, datedUpdate, makePendingOpenOrder, mergeOpenOrders, pendingLimit, prunePendingOpenOrders } from './pendingOpenOrders';
 import type { OpenOrder, PortfolioData } from './polymarket.api';
 import type { Orderbook } from './polymarket.types';
 import { applyPolymarketUserEvent } from './usePolymarketUserStream';
@@ -203,6 +203,78 @@ test('SDK rejects missing deadlines without GTC fallback and preserves GTD metad
   assert.equal(reserve(cancelled), 0);
   assert.deepEqual(applyPolymarketUserEvent(cancelled, event('UPDATE', '9')), []);
   assert.equal(pendingLimit({ ...result, datedOrder: { ...pending, status: 'CANCELED' } }, params), null);
+});
+
+const local = makePendingOpenOrder({
+  id: 'order', slug: 'match', tokenID: '301', outcome: 'Under', price: .30, size: 5, matched: 2,
+  orderType: 'GTD', expiration: 1_900_000_000,
+});
+const remote = { ...local, status: 'LIVE', size_matched: '3', expiration: undefined };
+
+test('GTD dates and cumulative fills survive optional SDK fields after local handoff and on later refreshes', async () => {
+  const poll = createOrderPoll();
+  const unexpected = async () => assert.fail('listed order does not need an exact lookup');
+  const first = await poll.begin()([local], [remote], unexpected);
+  assert(first && first.current());
+  const listed = first.snapshot([]);
+  const pending = prunePendingOpenOrders(first.pending([local]), listed, []);
+  assert.deepEqual(pending, []);
+  const [current] = mergeOpenOrders(pending, listed);
+  assert.equal(current.expiration, local.expiration);
+  assert.equal(current.size_matched, '3');
+  const stale = await poll.begin()([], [{ ...remote, size_matched: '2' }], unexpected);
+  assert.deepEqual(stale?.snapshot(listed), listed);
+  assert.equal(datedUpdate(remote, local).expiration, local.expiration);
+  assert.equal(datedUpdate({ ...remote, expiration: 1_910_000_000 }, local).expiration, 1_910_000_000);
+  for (const change of [{ side: 'SELL' }, { id: 'other' }, { asset_id: '302' }]) {
+    assert.equal(datedUpdate({ ...remote, ...change }, local).expiration, undefined);
+  }
+});
+
+test('a missed stream event clears the unlisted GTD only with exact terminal evidence', async () => {
+  const poll = createOrderPoll();
+  const attempt = async (read: (id: string) => Promise<OpenOrder>) => {
+    const result = await poll.begin()([local], [], read);
+    assert(result && result.current());
+    return prunePendingOpenOrders(result.pending([local]), result.snapshot([]), []);
+  };
+  assert.deepEqual(await attempt(async () => { throw Error('not indexed'); }), [local]);
+  for (const change of [{ side: 'SELL' }, { id: 'other' }, { asset_id: '302' },
+    { size_matched: '-1' }, { size_matched: '' }, { original_size: '7' }]) {
+    assert.deepEqual(await attempt(async () => ({ ...remote, status: 'CANCELED', ...change })), [local]);
+  }
+  const partial = await attempt(async id => {
+    assert.equal(id, 'order');
+    return remote;
+  });
+  assert.deepEqual(partial, [{ ...local, size_matched: '3' }]);
+  assert.deepEqual(await attempt(async () => ({ ...remote, status: 'MATCHED', size_matched: '5' })), []);
+  assert.deepEqual(await attempt(async () => ({ ...remote, status: 'CANCELED' })), []);
+});
+
+test('late snapshots and lookups cannot reinstate a cancelled order, and unresolved reads rotate in bounded batches', async () => {
+  const poll = createOrderPoll();
+  const earlier = poll.begin();
+  poll.invalidate(); // cancellation arrived on the user stream
+  assert.equal(await earlier([local], [remote], async () => remote), undefined);
+  let resolve!: (row: OpenOrder) => void;
+  const late = poll.begin()([local], [], () => new Promise(done => { resolve = done; }));
+  poll.cancelled(local.id); // exact acknowledgement before the lookup completed
+  resolve(remote);
+  const result = await late;
+  assert(!result?.current());
+  assert.deepEqual(result?.pending([]), []);
+  const delayedList = await poll.begin()([], [remote], async () => remote);
+  assert.deepEqual(delayedList?.snapshot([]), []);
+  poll.reset();
+  const rows = Array.from({ length: 5 }, (_, i) => ({ ...local, id: 'id' + i }));
+  const seen = new Set<string>();
+  for (let i = 0; i < 5; i++) {
+    let calls = 0;
+    await poll.begin()(rows, [], async id => { calls++; seen.add(id); throw Error('not indexed'); });
+    assert(calls > 0 && calls <= 3);
+  }
+  assert.equal(seen.size, rows.length);
 });
 
 test('mounted ticket keeps price and cap drafts independent, shows UTC expiry and never auto-submits', async t => {

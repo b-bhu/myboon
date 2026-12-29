@@ -33,7 +33,7 @@ import { OrderComposerSheet, type ComposerMode } from '@/features/polymarket/com
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { buildExecutableBuyQuote, getBestAsk } from '@/features/polymarket/orderbookQuote';
 import { getMinimumOrderGuardrail, limitBuyShares } from '@/features/polymarket/minimumOrderSize';
-import { isOutstanding, pendingLimit } from '@/features/polymarket/pendingOpenOrders';
+import { datedUpdate, isOutstanding, pendingLimit, verifiesDatedOrder } from '@/features/polymarket/pendingOpenOrders';
 import { legacyDeadline, validGtd } from '@/features/polymarket/datedOrder';
 import { usePositionSellQuotes } from '@/features/polymarket/positionSellQuotes';
 import {
@@ -301,9 +301,9 @@ function PolymarketUpDownScreen() {
     const row = await fetchOpenOrder(poly.client, pendingId).catch(() => null);
     if (!current() || owner.current !== wallet || !row || row.id !== pendingId) return;
     setDated(old => {
-      if (!old || old.order.id !== row.id || old.order.asset_id !== row.asset_id || row.side !== old.order.side) return old;
+      if (!old || !verifiesDatedOrder(old.order, row)) return old;
       if (!isOutstanding(row)) return undefined;
-      return Number(row.size_matched) < Number(old.order.size_matched) ? old : { ...old, order: row };
+      return { ...old, order: datedUpdate(row, old.order) };
     });
   }, 5000, { enabled: !!pendingId && !!poly.client, resetKey: pendingId });
   const displayedRound = useRef(roundKey);
