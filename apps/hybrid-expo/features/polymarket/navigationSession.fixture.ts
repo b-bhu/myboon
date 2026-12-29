@@ -33,6 +33,7 @@ export function navigationFixture() {
     './position/OwnedPicks': { OwnedPicks: () => null },
     '@/components/ui/AmountInput': { AmountInput: 'AmountInput' },
     './usePolymarketUserStream': { usePolymarketUserStream() {} },
+    './fundingReturn': { beginFunding: () => ({ cancel() {}, credited: () => true }) },
     './MatchBrowser': { MatchBrowser: 'MatchBrowser' },
     './WatchSave': { WatchSaveScope: ({ children }: { children: React.ReactNode }) => children, SaveButton: () => null },
     './Watchlist': { Watchlist: () => null },

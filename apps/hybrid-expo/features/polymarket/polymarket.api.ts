@@ -709,11 +709,30 @@ export function decimalAmountToBaseUnits(amount: number, decimals: number): stri
   return `${whole}${fraction.padEnd(decimals, '0')}`.replace(/^0+(?=\d)/u, '');
 }
 
-export async function fetchDepositStatus(depositAddress: string): Promise<DepositBridgeTransaction[]> {
+export async function fetchDepositStatus(
+  depositAddress: string, strict = false, recentPage?: (truncated: boolean) => void,
+): Promise<DepositBridgeTransaction[]> {
   const baseUrl = resolveApiBaseUrl();
   const response = await fetchWithTimeout(`${baseUrl}/clob/deposit-status/${encodeURIComponent(depositAddress)}`);
+  if (strict && !response.ok) throw Error('Bridge status unavailable');
   if (!response.ok) return [];
   const data = await response.json() as Record<string, unknown>;
+  // The bridge omits timestamps while detecting a deposit and supplies a
+  // transaction hash on completion only. A cursor must be present, even null.
+  const truncated = typeof data.nextCursor === 'string' && !!data.nextCursor.trim();
+  if (strict && (!Array.isArray(data.transactions) || (data.nextCursor !== null && !(truncated && recentPage)) ||
+      data.hasMore || data.partial ||
+      data.transactions.some(row => !row || typeof row !== 'object' ||
+        !['DEPOSIT_DETECTED', 'PROCESSING', 'ORIGIN_TX_CONFIRMED', 'SUBMITTED', 'COMPLETED', 'FAILED'].includes(row.status) ||
+        ![row.fromChainId, row.fromTokenAddress, row.toChainId, row.toTokenAddress]
+          .every(value => typeof value === 'string' && value.trim()) ||
+        (row.status === 'COMPLETED' && (typeof row.txHash !== 'string' || !row.txHash.trim())) ||
+        typeof row.fromAmountBaseUnit !== 'string' || !/^\d+$/.test(row.fromAmountBaseUnit) ||
+        (!(row.status === 'DEPOSIT_DETECTED' && row.createdTimeMs == null) &&
+          (!Number.isSafeInteger(row.createdTimeMs) || row.createdTimeMs <= 0))))) {
+    throw Error('Incomplete bridge status');
+  }
+  recentPage?.(truncated);
   return Array.isArray(data.transactions)
     ? data.transactions.filter((entry): entry is DepositBridgeTransaction => !!entry && typeof entry === 'object')
     : [];

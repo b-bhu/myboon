@@ -11,6 +11,7 @@ import { OrderComposerSheet } from './components/OrderComposerSheet';
 import { initialLimitInput } from './components/orderComposerMath';
 import { accessCopy, accessState, resumeDraft, type AccessDraft, type DraftAccount } from './accessReturn';
 import { readDraft, type RequestedSelection } from './accessReads';
+import { beginFunding } from './fundingReturn';
 import { TicketRules } from './MarketRules';
 import type { ContractRules } from './catalog/marketRules';
 import { normalizePolymarketError } from './polymarket.errors';
@@ -111,6 +112,8 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   const connecting = useRef(false);
   const connected = useRef(false);
   const away = useRef(false);
+  const funding = useRef<ReturnType<typeof beginFunding> | null>(null);
+  useEffect(() => () => funding.current?.cancel(), []);
   const latest = useRef<AccessDraft | null>(null);
   const awaitingBook = !!request.inspection && !request.inspection.book;
   const scope = useMemo(() => ({
@@ -184,6 +187,14 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   // Returning from Wallet or foregrounding invalidates every prior read.
   // This callback has no signing, provisioning or order capability.
   useFocusEffect(useCallback(() => {
+    const handoff = funding.current;
+    funding.current = null;
+    if (handoff) {
+      const verified = handoff.credited();
+      handoff.cancel();
+      if (!verified) { close(); return; }
+      setRevision(r => r + 1);
+    }
     setVisible(true);
     return () => {
       sequence.current++;
@@ -291,6 +302,10 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
       connected.current = false;
       sheet.open('evm');
     } else if (display === 'fund' || display === 'close-only') {
+      if (display === 'fund') {
+        if (!user || !signer || !wallet) return;
+        funding.current = beginFunding({ user, signer, wallet });
+      }
       away.current = true;
       setVisible(false);
       setRead(undefined);

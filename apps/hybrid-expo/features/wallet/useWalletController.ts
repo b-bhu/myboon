@@ -4,6 +4,7 @@ import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
 import { useWalletProfileLauncher } from '@/features/perps/profile/launcher';
 import { openAppSelect } from '@/features/home/open-app-param';
 import { isPolymarketPreviewEnabled } from '@/features/polymarket/navigationSession';
+import { takeFunding } from '@/features/polymarket/fundingReturn';
 import type { PortfolioTabKey } from '@/features/portfolio/VenuePortfolioScreen';
 import type { AssetSelection } from './components/AssetTray';
 import type { SwapPrefill, WalletChartSelection } from './WalletActionPanel';
@@ -88,10 +89,12 @@ export function useWalletController({
   const inPolymarket = snapshot.surface.kind === 'app' && snapshot.surface.app === 'polymarket';
   const preview = isPolymarketPreviewEnabled();
   const marketEntry = useRef<number | null>(null);
+  const moveOrigin = useRef<{ id: number; deposit: string; direct: boolean; fromMarket: boolean; tab?: PortfolioTabKey } | null>(null);
   const selectedTab = useRef<{ id: number; tab: PortfolioTabKey } | null>(null);
   const opening = inPolymarket && openedPolymarket.current?.id === snapshot.id ? openedPolymarket.current : null;
   const depositKey = deposit?.toLowerCase();
   const replaced = snapshot.owner !== owner ||
+    (moveOrigin.current?.id === snapshot.id && !!depositKey && moveOrigin.current.deposit !== depositKey) ||
     (!!opening?.deposit && !!depositKey && opening.deposit !== depositKey);
   const state = replaced ? initial(owner, snapshot.id + 1) : snapshot;
   const { surface, id, busy, lastMode } = state;
@@ -175,6 +178,34 @@ export function useWalletController({
     handoff: routePending,
   });
 
+  function returnFromMove(opening: number) {
+    const prior = moveOrigin.current;
+    if (!prior || prior.id !== opening || !mounted.current || live.current.id !== opening || live.current.busy) return;
+    moveOrigin.current = null;
+    if (prior.direct && onReturnToMarket?.()) return;
+    if (transition({ kind: 'app', app: 'polymarket' })) {
+      if (prior.tab) selectedTab.current = { id: live.current.id, tab: prior.tab };
+      if (prior.fromMarket) marketEntry.current = live.current.id;
+    }
+  }
+
+  function predictionMove(move: MovePrefill, direct?: ReturnType<typeof takeFunding>) {
+    if (!depositKey) return;
+    const opening = live.current.id + 1;
+    let credited = false;
+    const onCredit: NonNullable<MovePrefill['onCredit']> = run => {
+      if (moveOrigin.current?.id !== opening || live.current.id !== opening || !mounted.current ||
+          run.polymarket?.owner.wallet.toLowerCase() !== depositKey) return;
+      credited = true;
+      direct?.(run);
+    };
+    const onComplete = () => { if (credited) returnFromMove(opening); };
+    if (transition({ kind: 'action', mode: 'move', move: { ...move, onCredit, onComplete } }, !active)) {
+      moveOrigin.current = { id: opening, deposit: depositKey, direct: !!direct, fromMarket: !!direct || fromMarket,
+        tab: selectedTab.current?.id === id ? selectedTab.current.tab : undefined };
+    }
+  }
+
   useLayoutEffect(() => {
     const mint = handled.current.mint !== prefillMint ? prefillMint : undefined;
     const destination = handled.current.app !== recognized ? recognized : undefined;
@@ -185,7 +216,11 @@ export function useWalletController({
       const next = destination === 'wallet' ? portfolio
         : destination && destination !== 'swap' ? { kind: 'app' as const, app: destination }
         : swap(mint);
-      if (!profile.isOpening() && transition(next, !active)) {
+      const funding = preview && destination === 'polymarket' && depositKey && !profile.isOpening() && !live.current.busy
+        ? takeFunding(depositKey) : undefined;
+      if (funding) {
+        predictionMove({ to: 'polymarket' }, funding);
+      } else if (!profile.isOpening() && transition(next, !active)) {
         origin.current = {};
         if (preview && destination === 'polymarket') marketEntry.current = live.current.id;
       }
@@ -247,6 +282,10 @@ export function useWalletController({
     else open({ kind: 'app', app, token: { mint } });
   }
   function openMove(move: MovePrefill) {
+    if (app === 'polymarket' && preview && depositKey && current()) {
+      predictionMove(move);
+      return;
+    }
     open({ kind: 'action', mode: 'move', move });
   }
   function openCashMove(move: MovePrefill) {
@@ -284,6 +323,7 @@ export function useWalletController({
     }
   }
   function pop() {
+    if (moveOrigin.current?.id === id && current()) return returnFromMove(id);
     if (fromMarket && current() && !live.current.busy && onReturnToMarket?.()) return;
     if (token && app) open({ kind: 'app', app });
     else open(portfolio);
