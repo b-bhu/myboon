@@ -163,6 +163,125 @@ function pending<T>(queue: { resolve: (data: T) => void; reject: () => void; sig
   return new Promise<T>((resolve, reject) => queue.push({ resolve, reject, signal }));
 }
 
+function loadMarkets(mocks: Record<string, unknown>) {
+  const source = readFileSync(new URL('./components/StoryMarketsSection.tsx', import.meta.url), 'utf8');
+  const code = ts.transpileModule(source, { compilerOptions: {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React,
+  } }).outputText;
+  const components = {} as { StoryMarketsSection: React.ComponentType<Record<string, unknown>> };
+  runInNewContext(code, { React, Date, AbortController, exports: components, require: (name: string) => name === '@/components/MarketCredit' ? creditFixture() : mocks[name] });
+  return components;
+}
+
+test('V5 chart binds identity, cancels stale reads, and highlights changes without reopening the report', async t => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const candles: Parameters<typeof pending<MarketCandle[]>>[0] = [];
+  const remote: Parameters<typeof pending<StoryMarker[]>>[0] = [];
+  const changes: string[] = [];
+  const { StoryMarketsSection } = loadMarkets({
+    react: React,
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: (x: unknown) => x } },
+    '@/features/charts/market-chart-toolbar': { MarketChartToolbar: 'Toolbar' },
+    '@/features/charts/story-market-plot': { StoryMarketPlot: 'Plot' },
+    './StoryChartEvent': { ReportChartEvent: 'Reports' }, '../feed-design': { FEED_TOKENS: { colors: {} } },
+    '../story-chart-cache': cache, '../story-markers': markers, '../feed-mosaic': mosaic,
+    '../stories.api': {
+      fetchStoryMarketCandles: (_: string, options: { signal: AbortSignal }) => pending(candles, options.signal),
+      fetchMarkers: (_: string, __: string, ___: string, ____: string, signal: AbortSignal) => pending(remote, signal),
+    },
+    './feed-section-state': { FeedSectionState: 'State' },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+  });
+  const eventAt = new Date(candle(1).timeMs + 1000).toISOString();
+  const a = { id: 'a', eventAt, text: 'A', imageKind: null, imageAttribution: null, imageUrl: null };
+  const b = { ...a, id: 'b', text: 'B' };
+  const c = { ...a, id: 'c', text: 'C', eventAt: new Date(candle(2).timeMs).toISOString() };
+  const entries = [b, a, c];
+  const market = { symbol: 'BTC', displaySymbol: 'BTC', displayName: 'Bitcoin', rank: 1,
+    price: 100, asOf: new Date(now).toISOString(), change24hPct: 1 };
+  const instrument = { provider: 'hyperliquid' as const, instrumentId: 'BTC', assetId: 'asset' };
+  const identity = { entityId: 'entity', instrument };
+  assert.notEqual(cache.chartKey('s', 'BTC', range, identity), cache.chartKey('s', 'BTC', range, { ...identity, entityId: 'other' }));
+  assert.equal(cache.matchingInstrument('BTC', { ...instrument, provider: 'coingecko' }), false);
+  assert.equal(cache.matchingInstrument('coin:bitcoin', { ...instrument, instrumentId: 'coin:bitcoin' }), false);
+  assert.equal(cache.matchingInstrument('coin:bitcoin', { ...instrument, provider: 'coingecko', instrumentId: 'bitcoin' }), true);
+  const open = async (id: string, _time: string, _signal: AbortSignal) => { changes.push(id); return true; };
+  const render = (assetId: string, selected = a, symbol = 'BTC', selectionRevision = 1, onOpen = open) => React.createElement(StoryMarketsSection, {
+    active: true, publish: () => {}, market, story: { storySlug: 's', markets: [market] },
+    select: () => changes.push('legacy'), selected: null,
+    reports: { ...identity, instrument: { ...instrument, assetId, instrumentId: symbol },
+      events: entries, selected, selectionRevision, hasMore: true, open: onOpen },
+  });
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(render('first')); });
+  const plot = () => view.root.findByType('Plot' as never).props;
+  const annotation = () => view.root.findByType('Reports' as never).props;
+  const interval = (value: string) => act(async () => { view.root.findByType('Toolbar' as never).props.onTimeframeChange(value); });
+  await act(async () => {
+    view.root.find(node => !!node.props.onLayout).props.onLayout({ nativeEvent: { layout: { width: 350 } } });
+    candles[0]!.resolve([candle(2), candle(1)]);
+  });
+  assert.equal(plot().selectedGroup, 1);
+  assert.equal(plot().groups[1].count, 2);
+  assert.equal(plot().groups[1].accessibilityLabel, 'Choose from 2 updates');
+  assert.equal(plot().groups[0].accessibilityLabel, 'Open update at 2026-12-14 09:00:00 UTC');
+  assert.equal(plot().selectedAt, -1, 'no price point at the event');
+  assert.equal(annotation().observed.observedAt, candle(1).timeMs + hour);
+  await act(async () => plot().onGroupPress(1));
+  assert.deepEqual(annotation().choices.map((m: StoryMarker) => m.developmentId), ['a', 'b']);
+  assert.deepEqual(changes, []);
+  await act(async () => { await annotation().choose(annotation().choices[1]); });
+  assert.deepEqual(changes, ['b']);
+  await act(async () => { view.update(render('first', c)); });
+  assert.equal(plot().selectedGroup, 0);
+  assert.deepEqual(changes, ['b']);
+  await act(async () => plot().onGroupPress(0));
+  assert.deepEqual(changes, ['b', 'c']);
+  let signal!: AbortSignal;
+  let finish!: (value: boolean) => void;
+  await act(async () => { view.update(render('first', c, 'BTC', 2, async (_, __, request) => {
+    signal = request;
+    return new Promise<boolean>(resolve => { finish = resolve; });
+  })); });
+  await act(async () => { plot().onGroupPress(0); });
+  assert.ok(view.root.findByProps({ title: 'Loading update' }));
+  await act(async () => { view.update(render('first', c, 'BTC', 3)); });
+  assert.equal(signal.aborted, true);
+  await act(async () => finish(false));
+  assert.equal(view.root.findAllByType('State' as never).length, 0);
+  await interval('4h');
+  assert.ok(remote[0]!.signal.aborted);
+  assert.equal(plot().selectedGroup, -1);
+  await act(async () => { view.update(render('second', c)); });
+  assert.ok(candles[1]!.signal.aborted);
+  await act(async () => { candles[1]!.resolve([candle(2), candle(1)]); remote[0]!.resolve([event]); });
+  assert.equal(plot().loading, true);
+  await act(async () => { candles[2]!.reject(); });
+  assert.ok(view.root.findByProps({ children: 'Price unavailable' }));
+  await act(async () => { view.root.findByProps({ children: 'Try again' }).parent!.props.onPress(); });
+  assert.equal(candles.length, 4);
+  await act(async () => { view.update(render('second', c, 'other')); });
+  assert.ok(candles[3]!.signal.aborted);
+  assert.equal(view.root.findByType('State' as never).props.title, 'Price unavailable');
+  assert.deepEqual(changes, ['b', 'c']);
+  await act(async () => view.unmount());
+});
+
+test('an absent bar never moves the event marker onto a later quote or reuses a Latest-only title', () => {
+  const bars = [candle(3), candle(1)];
+  const source = new Date(candle(2).timeMs + 1000).toISOString();
+  const item = { id: 'id', eventAt: source, text: 'Original', imageKind: null, imageUrl: null, imageAttribution: null };
+  const visible = markers.reportMarkers([item], [
+    { ...event, developmentId: item.id, text: 'Withdrawn' }, { ...event, updateId: 'legacy' },
+    { ...event, developmentId: 'older', text: 'Withdrawn older', occurredAt: new Date(candle(3).timeMs).toISOString() },
+  ]);
+  assert.deepEqual(visible.map(row => row.text), ['Original', 'Open report']);
+  assert.equal(markers.containingCandle(bars, Date.parse(source), hour), -1);
+  assert.equal(markers.firstLaterClose(bars, Date.parse(source), hour)?.observedAt, candle(1).timeMs + hour);
+  assert.deepEqual(markers.clusterMarkers(visible, bars, hour, 320).map(group => group.at), [0]);
+});
+
 test('range changes restore the last chart and timeline, ignore late requests and distinguish missing markers from empty', async t => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   t.mock.timers.enable({ apis: ['Date'], now });
@@ -194,12 +313,7 @@ test('range changes restore the last chart and timeline, ignore late requests an
     './feed-section-state': { FeedSectionState: 'State' },
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: (callback: () => void) => { tick = callback; } },
   };
-  const source = readFileSync(new URL('./components/StoryMarketsSection.tsx', import.meta.url), 'utf8');
-  const code = ts.transpileModule(source, { compilerOptions: {
-    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React,
-  } }).outputText;
-  const components = {} as { StoryMarketsSection: React.ComponentType<Record<string, unknown>> };
-  runInNewContext(code, { React, Date, AbortController, exports: components, require: (name: string) => name === '@/components/MarketCredit' ? creditFixture() : mocks[name] });
+  const components = loadMarkets(mocks);
   let timeline: StoryMarker[] = [];
   const publish = (rows: StoryMarker[]) => { timeline = rows; };
   let retries = 0;

@@ -1,17 +1,18 @@
 import { MarketCredit } from '@/components/MarketCredit';
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MarketChartToolbar } from '@/features/charts/market-chart-toolbar';
 import { StoryMarketPlot } from '@/features/charts/story-market-plot';
 import type { MarketChartMode } from '@/features/charts/market-chart.types';
-import { StoryChartEvent } from './StoryChartEvent';
+import { ReportChartEvent, StoryChartEvent } from './StoryChartEvent';
 import type { MarketCandle, StoryMarket, StoryMarker } from '@myboon/shared/stories';
 import type { StorySummary } from '../feed.types';
 import { formatMarketPrice, formatSignedPercent } from '../feed-mosaic';
 import { fetchStoryMarketCandles, fetchMarkers } from '../stories.api';
 import { FEED_TOKENS } from '../feed-design';
-import { clusterMarkers, containingCandle, rangeForEvent, selectedMarker, spotRanges, storyChartTime, storyRanges } from '../story-markers';
-import { chartKey, closedWindow, currentChart, storeMarkers, storeWindow, type ChartCache } from '../story-chart-cache';
+import { clusterMarkers, containingCandle, firstLaterClose, rangeForEvent, reportMarker, reportMarkers, reportTime,
+  selectedMarker, spotRanges, storyChartTime, storyRanges, type ReportChart } from '../story-markers';
+import { chartKey, closedWindow, currentChart, matchingInstrument, storeMarkers, storeWindow, type ChartCache } from '../story-chart-cache';
 import { SegmentedTabs } from './ui/SegmentedTabs';
 import { FeedSectionState } from './feed-section-state';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
@@ -23,11 +24,12 @@ function dollars(value: number) {
 
 const noMarkers: StoryMarker[] = [];
 const noCandles: MarketCandle[] = [];
-export function StoryMarketsSection({ story, market, onMarketChange, refreshRevision = 0, selected, select, publish, openPost, active, onRetryQuote }: {
+export function StoryMarketsSection({ story, market, onMarketChange, refreshRevision = 0, selected, select, publish, openPost, active, onRetryQuote, reports }: {
   story: StorySummary; market: StoryMarket; onMarketChange: (symbol: string) => void; refreshRevision?: number;
   selected: StoryMarker | null; select: (marker: StoryMarker | null) => void;
   publish: (markers: StoryMarker[]) => void; openPost: (id: string) => void; active: boolean;
   onRetryQuote?: (spot: boolean, current?: () => boolean) => void;
+  reports?: ReportChart;
 }) {
   const spot = market.symbol.startsWith('coin:');
   const ranges = spot ? spotRanges : storyRanges;
@@ -35,7 +37,8 @@ export function StoryMarketsSection({ story, market, onMarketChange, refreshRevi
   const range = ranges.find(option => option.interval === interval) ?? spotRanges[0]!;
   const step = range.hours * 3600000;
   const [cache, setCache] = useState<ChartCache>(() => new Map());
-  const key = chartKey(story.storySlug, market.symbol, range);
+  const compatible = matchingInstrument(market.symbol, reports?.instrument);
+  const key = chartKey(story.storySlug, market.symbol, range, reports);
   const [failedKey, fail] = useState<string | null>(null);
   const [failedWindow, failMarkers] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ key: string; items: StoryMarker[] } | null>(null);
@@ -51,7 +54,8 @@ export function StoryMarketsSection({ story, market, onMarketChange, refreshRevi
   const candles = chart?.candles ?? noCandles;
   // A primary perpetual can become secondary when the Story also has a spot
   // asset. Only explicit publications belong on that secondary chart.
-  const secondaryPerp = !spot && market.rank > 1;
+  const secondaryPerp = !reports && !spot && market.rank > 1;
+  const requestMarkers = !reports || (!!reports.entityId && reports.hasMore);
   const complete = chart?.markerRevision === refreshRevision ? chart.markers : undefined;
   const markers = useMemo(() => secondaryPerp && complete
     ? complete.filter(item => !!item.updateId) : complete ?? noMarkers, [secondaryPerp, complete]);
@@ -61,13 +65,13 @@ export function StoryMarketsSection({ story, market, onMarketChange, refreshRevi
     if (spot && (!market.asOf || Date.now() - Date.parse(market.asOf) >= 120_000)) onRetryQuote?.(true, current);
     // Keep the prior closed window visible while the provider publishes the last bar.
     if (spot && to && Date.parse(to) < period * step) reload(n => n + 1);
-  }, 60_000, { enabled: active, runImmediately: true });
+  }, 60_000, { enabled: active && compatible, runImmediately: true });
   const windowKey = JSON.stringify([key, from, to, refreshRevision]);
   const partial = !complete && active && preview?.key === windowKey && failedWindow !== windowKey;
   const visibleMarkers = partial ? (secondaryPerp ? preview.items.filter(item => !!item.updateId) : preview.items) : markers;
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || !compatible) return;
     fail(null);
     const controller = new AbortController();
     void fetchStoryMarketCandles(market.symbol, { signal: controller.signal, count: range.count + 1, interval: range.interval })
@@ -77,12 +81,12 @@ export function StoryMarketsSection({ story, market, onMarketChange, refreshRevi
         setCache(previous => storeWindow(previous, key, window));
       }).catch(() => { if (!controller.signal.aborted) fail(key); });
     return () => controller.abort();
-  }, [active, key, market.symbol, range, retry, period, spot]);
+  }, [active, compatible, key, market.symbol, range, retry, period, spot]);
 
   // Refresh warm windows in parallel. An advancing candle boundary cancels the old marker request.
   useEffect(() => {
     setPreview(null);
-    if (!active || !from || !to) return;
+    if (!active || !compatible || !requestMarkers || !from || !to) return;
     const controller = new AbortController();
     failMarkers(null);
     void fetchMarkers(story.storySlug, market.symbol, from, to, controller.signal, items => {
@@ -91,36 +95,85 @@ export function StoryMarketsSection({ story, market, onMarketChange, refreshRevi
       if (!controller.signal.aborted) setCache(previous => storeMarkers(previous, key, from, to, items, refreshRevision));
     }).catch(() => { if (!controller.signal.aborted) failMarkers(windowKey); });
     return () => controller.abort();
-  }, [active, from, to, markerRetry, market.symbol, story.storySlug, key, windowKey, refreshRevision]);
+  }, [active, compatible, requestMarkers, from, to, markerRetry, market.symbol, story.storySlug, key, windowKey, refreshRevision]);
 
   // Publish the same window to the timeline before paint, including cold and unpriced states.
-  useLayoutEffect(() => { publish(markers); }, [markers, publish]);
+  const legacyMarkers = reports ? noMarkers : markers;
+  useLayoutEffect(() => { publish(legacyMarkers); }, [legacyMarkers, publish]);
   useLayoutEffect(() => () => publish(noMarkers), [publish]);
-  const groups = useMemo(() => clusterMarkers(visibleMarkers, candles, step, width), [visibleMarkers, candles, step, width]);
-  const { group, event } = selectedMarker(groups, selected);
+  const reportEvents = reports?.events;
+  const detachedId = reports?.detachedId;
+  const selectedReport = reportMarker(reports?.selected);
+  const selectedItemId = selectedReport?.developmentId;
+  const groups = useMemo(() => clusterMarkers(reportEvents
+    ? reportMarkers(reportEvents, requestMarkers ? visibleMarkers : noMarkers, detachedId) : visibleMarkers,
+    candles, step, width, selectedItemId),
+    [reportEvents, requestMarkers, detachedId, visibleMarkers, candles, step, width, selectedItemId]);
+  const { group, event } = selectedMarker(groups, reports ? selectedReport : selected);
   useEffect(() => {
-    if (!selected || event) return;
+    if (reportEvents || !selected || event) return;
     const next = rangeForEvent(ranges, range, Date.parse(selected.occurredAt), Date.now());
     if (next !== range) setIntervalKey(next.interval);
-  }, [selected, event, ranges, range, period]);
+  }, [reportEvents, selected, event, ranges, range, period]);
   const at = event ? containingCandle(candles, Date.parse(event.occurredAt), step) : -1;
+  const observation = selectedReport && firstLaterClose(candles, Date.parse(selectedReport.occurredAt), step);
+  const [chooser, setChooser] = useState<string>();
+  const choices = groups.find(candidate => candidate.items[0]?.id === chooser)?.items ?? noMarkers;
+  const opening = useRef<AbortController | null>(null);
+  const [pending, setPending] = useState(false);
+  const [failedItem, setFailedItem] = useState<StoryMarker>();
+  useLayoutEffect(() => {
+    setChooser(undefined);
+    setPending(false);
+    setFailedItem(undefined);
+    return () => { opening.current?.abort(); opening.current = null; };
+  }, [active, windowKey, selectedReport?.id, reports?.selectionRevision]);
+  const choose = async (item: StoryMarker) => {
+    if (!active || !reports || !item.developmentId || opening.current) return;
+    const controller = new AbortController();
+    opening.current = controller;
+    setChooser(undefined);
+    setFailedItem(undefined);
+    setPending(true);
+    try {
+      const opened = await reports.open(item.developmentId, item.occurredAt, controller.signal);
+      if (!opened && !controller.signal.aborted) setFailedItem(item);
+    } catch {
+      if (!controller.signal.aborted) setFailedItem(item);
+    } finally {
+      if (opening.current === controller) {
+        opening.current = null;
+        setPending(false);
+      }
+    }
+  };
+  const pressGroup = (index: number) => {
+    const items = groups[index]?.items;
+    if (!reports) return select(items?.at(-1) ?? null);
+    if (!items?.length || pending) return;
+    setFailedItem(undefined);
+    if (items.length > 1) setChooser(items[0]!.id);
+    else void choose(items[0]!);
+  };
   const change = market.change24hPct;
   const part = range.interval === '5m' ? 'time' : range.interval === '1d' ? 'date' : 'axis';
   const intervalChanged = (interval: string) => {
     const next = ranges.find(option => option.interval === interval);
-    if (next && next !== range) { select(null); setIntervalKey(next.interval); }
+    if (next && next !== range) { if (!reports) select(null); setIntervalKey(next.interval); }
   };
 
+  if (!compatible) return <FeedSectionState title="Price unavailable" />;
   return <View style={styles.section}>
-    {story.markets.length > 1 ? <View style={styles.tabs}>
+    {!reports?.instrument && story.markets.length > 1 ? <View style={styles.tabs}>
       <SegmentedTabs value={market.symbol}
         options={story.markets.map(row => ({ key: row.symbol, label: row.displaySymbol }))}
-        onChange={value => { if (value !== market.symbol) { select(null); setIntervalKey(range.interval); onMarketChange(value); } }} />
+        onChange={value => { if (value !== market.symbol) { if (!reports) select(null); setIntervalKey(range.interval); onMarketChange(value); } }} />
     </View> : null}
     <View style={styles.instrument}>
       <Text style={styles.title} numberOfLines={1}
         accessibilityLabel={market.displayName + (spot ? ' · Spot price in US dollars' : ' · Hyperliquid perpetual in US dollars')}>
-        {market.displaySymbol} · {spot ? 'Spot' : 'Perpetual'} · USD
+        {reports ? [market.displaySymbol, spot ? 'Spot' : 'Perpetual', 'USD'].join(' ') :
+          market.displaySymbol + (spot ? ' · Spot · USD' : ' · Perpetual · USD')}
       </Text>
       {hasPrice && change !== null ? <Text style={[styles.move, { color: change > 0 ? c.up : change < 0 ? c.down : c.textDim }]}>
         {formatSignedPercent(change)} <Text style={styles.body}>24h</Text>
@@ -129,35 +182,46 @@ export function StoryMarketsSection({ story, market, onMarketChange, refreshRevi
     <MarketChartToolbar price={hasPrice ? dollars(market.price!) : '—'} timeframes={ranges} timeframeKey={range.interval}
       onTimeframeChange={intervalChanged} mode={mode} onModeChange={setMode} />
     <View style={styles.quote}>
-      {hasPrice ? <Text style={styles.body}>Current · {storyChartTime(Date.parse(market.asOf!), 'time')} UTC</Text>
+      {hasPrice ? <Text style={styles.body}>{reports ? 'Current at ' : 'Current · '}{storyChartTime(Date.parse(market.asOf!), 'time')} UTC</Text>
         : <Text style={styles.body}>Price unavailable</Text>}
       {!hasPrice && onRetryQuote ? <Pressable accessibilityRole="button" onPress={() => onRetryQuote(spot)} hitSlop={8}>
         <Text style={styles.retry}>Retry price</Text>
       </Pressable> : null}
       {(hasPrice || chart) && <MarketCredit style={styles.body} sources={spot ? 'coingecko' : 'Hyperliquid'} />}
     </View>
-    {at >= 0 ? <Text style={styles.close}>{range.label} close {dollars(candles[at]!.close)} · {storyChartTime(candles[at]!.timeMs + step)}</Text> : null}
+    {!reports && at >= 0 ? <Text style={styles.close}>{range.label} close {dollars(candles[at]!.close)} · {storyChartTime(candles[at]!.timeMs + step)}</Text> : null}
     <View style={styles.plot} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
       {!chart && failedKey === key
         ? <View style={styles.unavailable}>
-            <Text style={styles.body}>{range.label} candles unavailable</Text>
+            <Text style={styles.body}>{reports ? 'Price unavailable' : range.label + ' candles unavailable'}</Text>
             <Pressable accessibilityRole="button" onPress={() => reload(n => n + 1)}>
               <Text style={styles.link}>Try again</Text>
             </Pressable>
           </View>
         : <StoryMarketPlot width={width} candles={candles} mode={mode} step={step} loading={!chart}
-            formatTime={ms => storyChartTime(ms, part)} formatPrice={dollars} selectedAt={at} selectedGroup={group}
-            groups={groups.map(g => ({ at: g.at, count: g.items.length }))}
-            onGroupPress={i => select(groups[i]?.items.at(-1) ?? null)} />}
+            formatTime={ms => storyChartTime(ms, part)} formatPrice={dollars} selectedAt={reports ? -1 : at} selectedGroup={group}
+            groups={groups.map(g => ({ at: g.at, count: g.items.length,
+              accessibilityLabel: !reports ? undefined : g.items.length > 1 ? 'Choose from ' + g.items.length + ' updates' :
+                'Open update at ' + reportTime(Date.parse(g.items[0]!.occurredAt)) }))}
+            onGroupPress={pressGroup} />}
     </View>
     <View style={styles.events}>
       {chart && failedKey === key ? <Pressable accessibilityRole="button" onPress={() => reload(n => n + 1)}>
-        <Text style={styles.link}>Price history refresh failed · Retry</Text>
+        <Text style={styles.link}>{reports ? 'Price unavailable. Retry' : 'Price history refresh failed · Retry'}</Text>
       </Pressable> : null}
-      {complete && failedWindow === windowKey ? <Pressable accessibilityRole="button" onPress={() => reloadMarkers(n => n + 1)}>
-        <Text style={styles.link}>Marker refresh failed · Retry</Text>
+      {requestMarkers && (complete || reports) && failedWindow === windowKey ? <Pressable accessibilityRole="button" onPress={() => reloadMarkers(n => n + 1)}>
+        <Text style={styles.link}>{reports ? 'Older updates unavailable. Retry' : 'Marker refresh failed · Retry'}</Text>
       </Pressable> : null}
-      {chart && !complete && (!partial || !groups.length || (selected && !event)) ? failedWindow === windowKey
+      {reports ? <>
+        {pending ? <FeedSectionState title="Loading update" loading /> : null}
+        {failedItem ? <FeedSectionState title="This update is unavailable" onRetry={() => void choose(failedItem)} /> : null}
+        {chart ? <ReportChartEvent choices={choices} selected={selectedReport} missing={!event}
+          observed={observation ? { observedAt: observation.observedAt, price: dollars(observation.price) } : undefined}
+          choose={choose} dismiss={() => setChooser(undefined)} /> : null}
+        {chart && requestMarkers && !complete && failedWindow !== windowKey
+          ? <Text style={styles.body}>Loading older updates…</Text>
+          : chart && !groups.length && !selectedReport ? <Text style={styles.body}>No updates in this range.</Text> : null}
+      </> : chart && !complete && (!partial || !groups.length || (selected && !event)) ? failedWindow === windowKey
         ? <FeedSectionState title="Markers unavailable" onRetry={() => reloadMarkers(n => n + 1)} />
         : <View accessible accessibilityLabel="Loading developments" accessibilityState={{ busy: true }} style={styles.pending} />
         : groups.length || (chart && selected) ? <StoryChartEvent groups={groups} partial={partial} selected={selected} select={select}

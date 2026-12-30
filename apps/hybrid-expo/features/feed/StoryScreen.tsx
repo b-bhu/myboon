@@ -69,6 +69,9 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
     setRequestedPage(null);
   }, []);
   const [markers, publish] = useState<StoryMarker[]>([]);
+  // Only a chart tap requests a new scroll. Reader taps and refreshes merely
+  // update the marker, including when a previously selected ID is re-read.
+  const [chartJump, setChartJump] = useState({ itemId, sequence: 0 });
   const [chartY, setChartY] = useState(0);
   const rows = useMemo(() => feedV5 ? [] : mergeTimeline(detail?.events ?? [], markers), [feedV5, detail?.events, markers]);
   const { page, items, hasEarlier, selectedId } = timelinePage(rows, requestedPage, selected);
@@ -174,6 +177,14 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
             {refreshError ? <FeedSectionState title="Couldn’t refresh this story" text="Showing the last loaded updates." onRetry={retry} /> : null}
             {market ? <View onLayout={event => setChartY(event.nativeEvent.layout.y)}>
               <StoryMarketsSection onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
+                reports={feedV5 && detail ? {
+                  entityId: story.entityId, events: detail.events, selected: reader.selectedEvent,
+                  selectionRevision: reader.selectionRevision,
+                  hasMore: detail.pagination.hasMore, detachedId: detail.detachedId,
+                  open: (id, time, signal) => reader.openMarker(id, time, signal, () => {
+                    setChartJump(last => ({ itemId: id, sequence: last.sequence + 1 }));
+                  }),
+                } : undefined}
                 story={story} market={market} onMarketChange={setSymbol} selected={selected} select={select}
                 publish={publish} openPost={openPost} active={focused && !updateId} />
               {!feedV5 && selectedId ? <Pressable accessibilityRole="button" accessibilityLabel="View selected update in timeline" style={styles.readMoreHit} onPress={() => {
@@ -183,7 +194,7 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
                 scrollToSelection();
               }}><Text style={styles.readMore}>View in timeline ↓</Text></Pressable> : null}
             </View> : null}
-            {feedV5 ? <StoryReports reader={reader} itemId={itemId}
+            {feedV5 ? <StoryReports key={chartJump.sequence} reader={reader} itemId={chartJump.itemId}
               scrollTo={y => scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false })} /> : <>
             <StoryDestinations slug={story.storySlug} name={story.name} asset={asset} active={focused && !updateId} />
             <AlertSettings slug={story.storySlug} name={story.name} />

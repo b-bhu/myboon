@@ -11,7 +11,8 @@ import * as markers from './story-markers';
 import { FEED_TOKENS } from './feed-tokens';
 
 type EventView = typeof import('./components/StoryChartEvent').StoryChartEvent;
-function loadEvent(): EventView {
+type ReportView = typeof import('./components/StoryChartEvent').ReportChartEvent;
+function loadEvents() {
   const file = new URL('./components/StoryChartEvent.tsx', import.meta.url);
   const code = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React,
@@ -25,14 +26,52 @@ function loadEvent(): EventView {
       PanResponder: { create: (panHandlers: unknown) => ({ panHandlers }) },
     },
   };
-  const components = {} as { StoryChartEvent: EventView };
+  const components = {} as { StoryChartEvent: EventView; ReportChartEvent: ReportView };
   runInNewContext(code, { React, exports: components, require: (name: string) => mocks[name] });
-  return components.StoryChartEvent;
+  return components;
 }
+
+test('V5 groups simultaneous updates by ID and keeps the source clock separate from the later close', async () => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const { ReportChartEvent } = loadEvents();
+  const timeMs = Date.parse('2026-12-22T23:00:00Z');
+  const step = 3_600_000;
+  const bars = [timeMs, timeMs + step].map(timeMs => ({
+    timeMs, open: 10, high: 14, low: 9, close: 12, volume: null,
+  }));
+  const a: StoryMarker = { id: 'development:a', developmentId: 'a', kind: 'development',
+    text: 'First', occurredAt: '2026-12-23T01:45:07+02:00' };
+  const b = { ...a, id: 'development:b', developmentId: 'b', text: 'Second', occurredAt: '2026-12-22T23:45:07Z' };
+  const c = { ...a, id: 'development:c', developmentId: 'c', text: 'Third', occurredAt: '2026-12-22T23:58:00Z' };
+  const groups = markers.clusterMarkers([c, b, a], bars, step, 300);
+  assert.deepEqual(groups, [{ at: 0, items: [a, b, c] }]);
+  const source = Date.parse(a.occurredAt);
+  const close = markers.firstLaterClose(bars, source, step)!;
+  assert.deepEqual(close, { observedAt: timeMs + step, price: 12 });
+  assert.equal(markers.firstLaterClose(bars, timeMs - 1, step), undefined);
+  assert.equal(markers.firstLaterClose(bars, timeMs + 2 * step, step), undefined);
+  assert.equal(markers.firstLaterClose(bars, timeMs + step, step)?.observedAt, timeMs + 2 * step);
+  const clicked: string[] = [];
+  const props = { choices: groups[0]!.items, selected: a, missing: false, choose: (m: StoryMarker) => clicked.push(m.id),
+    dismiss: () => clicked.push('dismiss') };
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(React.createElement(ReportChartEvent, props)); });
+  const rows = view.root.findAll(node => typeof node.props.accessibilityState?.selected === 'boolean');
+  assert.deepEqual(rows.map(row => row.props.accessibilityState.selected), [true, false, false]);
+  rows[1]!.props.onPress();
+  assert.deepEqual(clicked, [b.id]);
+  await act(async () => { view.update(React.createElement(ReportChartEvent, { ...props, choices: [], selected: b,
+    observed: { observedAt: close.observedAt, price: '$12' } })); });
+  const text = JSON.stringify(view.toJSON());
+  assert.match(text, /Update at .*2026-12-22 23:45:07 UTC/);
+  assert.match(text, /First later close .*2026-12-23 00:00:00 UTC/);
+  assert.deepEqual(clicked, [b.id]);
+  await act(async () => view.unmount());
+});
 
 test('chart annotation opens newest, separates group navigation from swipes, and resolves timeline links', async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const Event = loadEvent();
+  const Event = loadEvents().StoryChartEvent;
   const first: StoryMarker = { id: '1', kind: 'development', text: 'First', occurredAt: '2026-12-10T11:00:00Z' };
   const middle = { ...first, id: '2', text: 'Middle', occurredAt: '2026-12-11T18:00:00Z' };
   const newest = { ...first, id: '3', developmentId: 'linked', updateId: 'post', text: 'Full text', occurredAt: '2026-12-11T18:12:00Z' };
