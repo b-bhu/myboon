@@ -70,6 +70,8 @@ test('Story assets bind chart and actions by UUID and exact instrument, even wit
   assert.equal(storyAssetSelection([related], markets, undefined, now).selected?.role, 'secondary');
   assert.equal(storyAssetSelection([], markets, undefined, now).selected, undefined);
   assert.equal(storyAssetSelection([primary], [quote], undefined, now).market, undefined);
+  assert.equal(storyAssetSelection([related], [{ ...quote, price: 0 }], undefined, now).market?.price, null);
+  assert.equal(storyAssetSelection([related], [{ ...quote, asOf: new Date(now + 1).toISOString() }], undefined, now).market?.price, null);
   assert.equal(storyAssetSelection([{ ...primary, instrument: related.instrument }], markets, start.selectionKey, now).selected, undefined);
   assert.equal(storyAssetSelection([{ ...related, assetId: primary.assetId }], markets, selected.selectionKey, now).selected, undefined);
   assert.equal(storyActionContext('entity', 'item', { ...primary, instrument: null }, now), undefined);

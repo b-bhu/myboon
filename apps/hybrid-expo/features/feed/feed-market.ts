@@ -28,7 +28,11 @@ export function storyAssetSelection(links: readonly StoryAssetLink[], markets: r
   const requested = requestedMarket && current.find(link => storyInstrumentSymbol(link) === requestedMarket);
   const selected = chosen === undefined ? requested || current[0] : current.find(link => storyAssetKey(link) === chosen);
   const symbol = selected && storyInstrumentSymbol(selected);
-  const market = symbol ? markets.find(quote => quote.symbol === symbol) : undefined;
+  const quote = symbol ? markets.find(row => row.symbol === symbol) : undefined;
+  const valid = quote?.price != null && quote.price > 0 && Number.isFinite(quote.price) &&
+    !!quote.asOf && Date.parse(quote.asOf) <= now;
+  const market = quote && selected ? { ...quote, displaySymbol: selected.symbol, displayName: selected.name,
+    ...(valid ? {} : { price: null, change24hPct: null, asOf: null }) } : undefined;
   const options = current.map(link => {
     let label = link.symbol;
     if (current.some(other => other !== link && other.symbol === link.symbol)) {

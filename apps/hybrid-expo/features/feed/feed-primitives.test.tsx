@@ -199,6 +199,7 @@ function makeReactNativeMocks() {
 }
 
 const SIBLING_PATHS: Record<string, string> = {
+  'story-assets': './components/story-assets.tsx',
   'story-reports': './components/story-reports.tsx',
   'feed-design': './feed-design.ts',
   MarketCredit: '../../components/MarketCredit.tsx',
@@ -844,6 +845,62 @@ test('Story links a measured timeline row to the chart and back, preserving the 
   await act(async () => { view.unmount(); });
 });
 
+test('Story tabs expire without a refresh, keep the primary visible and reset a displaced choice only on account change', async t => {
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now });
+  const primary = { role: 'primary', name: 'Orchard', symbol: 'ORC', type: 'stock',
+    assetId: '11111111-1111-4111-8111-111111111111',
+    instrument: { provider: 'hyperliquid', market: 'perp', instrumentId: 'xyz:ORC', currency: 'USD', baseUnit: 'ORC' } };
+  const secondary = { role: 'secondary', name: 'Orchard coin', symbol: 'ORC', type: 'coin',
+    assetId: '22222222-2222-4222-8222-222222222222',
+    instrument: { provider: 'coingecko', market: 'spot', instrumentId: 'orchard-token', currency: 'USD', baseUnit: 'ORC' },
+    observedAt: new Date(now - 1000).toISOString(), expiresAt: new Date(now + 1000).toISOString(),
+    category: 'reaction', sourceItemId: 'source', reason: 'Measured move' };
+  const module = loadFeedComponent('./components/story-assets.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), AppState: { addEventListener: () => ({ remove() {} }) } },
+    './feed-section-state': { FeedSectionState: 'State' }, './ui/SegmentedTabs': { SegmentedTabs: 'Tabs' },
+  } });
+  const Tabs = componentOf(module, 'StoryAssetTabs');
+  const useAssets = module.useStoryAssets as typeof import('./components/story-assets').useStoryAssets;
+  let selection!: ReturnType<typeof useAssets>;
+  let itemId = 'first';
+  const links = [primary, secondary];
+  function Harness() {
+    selection = useAssets({ entityId: 'entity', currentAssets: links,
+      markets: [{ symbol: 'xyz:ORC', price: 40, asOf: new Date(now).toISOString() },
+        { symbol: 'coin:orchard-token', price: 4, asOf: new Date(now).toISOString() }] } as unknown as StorySummary,
+      undefined, itemId);
+    return React.createElement(Tabs, { selection, events: [{ itemId: 'source', eventAt: secondary.observedAt,
+      text: 'Source headline' }] });
+  }
+  const view = await mount(Harness);
+  try {
+    assert.equal(selection.actionContext?.link.assetId, primary.assetId);
+    assert.equal(selection.market?.price, 40);
+    const tabs = () => view.root.findByType('Tabs' as never).props;
+    await act(async () => tabs().onChange(tabs().options[1].key));
+    assert.equal(selection.market?.price, 4);
+    assert.equal(selection.actionContext?.link.assetId, secondary.assetId);
+    const copy = () => textFromJson({ children: view.toJSON() }).join(' ');
+    assert.match(copy(), /Measured move.*Source headline.*11:59:59 UTC/);
+    itemId = 'next';
+    await act(async () => view.update(React.createElement(Harness)));
+    assert.equal(selection.actionContext?.itemId, itemId);
+    assert.equal(selection.actionContext?.link.assetId, secondary.assetId);
+    await act(async () => { t.mock.timers.tick(1000); });
+    assert.equal(tabs().options.length, 1);
+    assert.equal(tabs().value, '');
+    assert.equal(selection.market === undefined, true);
+    assert.equal(selection.actionContext, undefined);
+    assert.doesNotMatch(copy(), /Measured move/);
+    await act(async () => view.update(React.createElement(Harness, { key: 'new-account' })));
+    assert.equal(selection.market?.price, 40);
+    links.length = 0;
+    await act(async () => view.update(React.createElement(Harness, { key: 'new-account' })));
+    assert.equal(view.root.findAllByType('Tabs' as never).length, 0);
+  } finally { await act(async () => view.unmount()); }
+});
+
 test('V5 Story scrolls to the selected report, expands evidence in place and returns from the viewer without navigation', async () => {
   const opened: string[] = [];
   const routes: string[] = [];
@@ -859,6 +916,8 @@ test('V5 Story scrolls to the selected report, expands evidence in place and ret
   const eventAt = '2026-12-10T01:10:00Z';
   const source = { label: 'Document', publisher: 'Example', link: 'https://example.org/', publishedAt: eventAt };
   const older = { id: itemId, itemId, revision: '3', eventAt, text: 'Original text',
+    itemAssets: [{ role: 'secondary', name: 'Historic asset', symbol: 'OLD', assetId: 'old', sourceItemId: itemId,
+      reason: 'Earlier reaction', observedAt: eventAt, expiresAt: '2026-12-12T01:10:00Z', instrument: null }],
     report: { headline: 'Selected', summary: 'Summary', context: 'Context', interpretation: 'Likely',
       uncertainty: 'Unclear', whatToWatch: 'Next release' },
     sources: [source, { ...source, label: 'Price', link: null, measurement: {
@@ -903,8 +962,11 @@ test('V5 Story scrolls to the selected report, expands evidence in place and ret
     cards[0]!.props.onPosition(200);
     cards[1]!.props.onPosition(440);
     assert.deepEqual(offsets, [428]);
+    assert.doesNotMatch(copy(), /Earlier reaction/);
     await pressNode(view.root.findByProps({ accessibilityLabel: 'View evidence' }), 'Evidence');
     assert.match(copy(), /Original text.*Document.*18 USD.*Price/);
+    assert.match(copy(), /Assets at the time of this report.*Historic asset.*Earlier reaction.*Source update Selected.*Recorded expiry/);
+    assert.equal(view.root.findAllByProps({ accessibilityRole: 'tablist' }).length, 0);
     await pressNode(view.root.findByProps({ accessibilityRole: 'link' }), 'Document');
     resume('active');
     assert.equal(retries, 1);
