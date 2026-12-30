@@ -1,8 +1,16 @@
 import { defineConfig } from 'vitest/config';
 
-// The *.db.test.ts files each create a throwaway database on one shared Postgres
-// server, and the atlas migrations create cluster-wide roles (atlas_analyst), so
-// concurrent files race on pg_authid. Run test files one at a time.
+// Market Analyst and Entity Manager share the handoff contract and one CI
+// Postgres cluster. Migrations create cluster-wide roles, so serialize files
+// across both projects. Local package runs retain their original scope.
+const admin = process.env.CI === 'true' && process.env.EM_TEST_ADMIN_URL;
 export default defineConfig({
-  test: { fileParallelism: false },
+  test: {
+    fileParallelism: false,
+    ...(admin ? { projects: [
+      { extends: true, test: { name: 'entity-manager', include: ['src/**/*.test.ts'] } },
+      { extends: true, test: { name: 'market-analyst', include: ['../market-analyst/src/**/*.test.ts'],
+        env: { MARKET_ANALYST_TEST_ADMIN_URL: admin } } },
+    ] } : {}),
+  },
 });

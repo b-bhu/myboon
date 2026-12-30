@@ -2,6 +2,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createThrowawayDatabase } from '../../../atlas-schema/src/index.js';
 import type { Instrument } from '../../../entity-manager/src/market-evidence/anchors.js';
+import { handoffCases } from '../handoff/test-cases.js';
 import { breadth, type Reference } from '../breadth/index.js';
 import { detect, detectionId, SHADOW } from '../detection/index.js';
 import { createInvestigator } from '../investigation/index.js';
@@ -32,7 +33,8 @@ describe.skipIf(!url)('market watch receipts',()=>{
   const opts={clock,jev:async()=>yes()};
   const cycle=()=>({hour:currentHour(),batches:[],entityFor:()=>entityId});
   const key=()=>({observationId,hour:currentHour()});
-  const request=()=>({...key(),entityId,asOf:now,historical:true});
+  let historical=true;
+  const request=()=>({...key(),entityId,asOf:now,historical});
   const claim=()=>claimWatch(pool,key(),now);
   const prioritizeDue=(capacity=5)=>priorityWithWatches(pool,{...cycle(),capacity},opts);
   const trigger=()=>signalWindow(pool,{observationId,close:currentHour()},now);
@@ -68,8 +70,9 @@ describe.skipIf(!url)('market watch receipts',()=>{
     investigate=createInvestigator(pool,{clock,registry:[instrument],references:[ref],
       fetchImpl:async()=>{throw Error('No provider in replay');}});
   },90000);
-  afterAll(async()=>{await pool?.end();await admin?.end();await db?.drop();});
+  afterAll(async()=>{await pool?.end();await admin?.end();await db?.drop();},90000);
   beforeEach(async()=>{
+    historical=true;
     now=first;
     await admin.query(`truncate atlas.market_handoffs,atlas.market_watch_events,atlas.market_watches,atlas.market_investigations,
       atlas.market_priority_outcomes,atlas.market_priority_cycles,atlas.market_priority_votes,
@@ -122,6 +125,21 @@ describe.skipIf(!url)('market watch receipts',()=>{
     if (!lease) throw Error('Missing lease');
     return {lease,report:await assess()};
   }
+
+  handoffCases(()=>({admin,pool,connectionString:db.url,entityId,instrument,hour}),async(replay=false)=>{
+    historical=replay;
+    const original=await initial();
+    async function advance(price:number) {
+      now+=HOUR;
+      await capture(price);
+      if (price===111) expect(await trigger()).toBe('queued');
+      const {lease,report}=await next();
+      const result=await recordDecision(pool,report,now,lease);
+      if (result.status!=='applied') throw Error(result.status);
+      return result.receipt;
+    }
+    return {original,eligible:await advance(109),append:()=>advance(111)};
+  });
 
   it('leases one admitted check, advances once on confirmed hourly participation and appends later evidence',async()=>{
     const original=await initial();

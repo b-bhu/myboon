@@ -2,10 +2,12 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { parseAnalystHandoff, type AnalystHandoff } from '@myboon/contracts';
+import { parseEntityHandoff, type AnalystHandoff } from '@myboon/contracts';
 import pg from 'pg';
 
 import type { Jev, Llm } from './clients.js';
+import { claimEvent, compare, correct, guard } from './event-claims.js';
+import { processMarketHandoff as reviewMarket } from './market-handoff.js';
 import { captureCommitted, type Options as EvidenceOptions } from './market-evidence/store.js';
 import { durableProfiles, evidenceOptions, profileApprovals, type ClaimScope } from './config.js';
 import { decide, emOutcome, MAX_RECENT_ITEMS, signalImage, type DecideResult, type EntityRow, type RecentItem } from './decide.js';
@@ -44,6 +46,11 @@ export async function loadRecentItems(db: Q, entityId: string, cutoff?: string):
   return r.rows.map((x) => ({ id: x.id, title: x.title, summary: x.summary, date: x.date ? x.date.toISOString() : null }));
 }
 
+/** Explicit delivery only. The existing news daemon cannot activate this path. */
+export function processMarketHandoff(deps: Parameters<typeof reviewMarket>[0], key: string) {
+  return reviewMarket(deps, key, loadRecentItems);
+}
+
 /** Read-only inputs for #1690's operator replay, separate from live claims.
  * Atlas timestamps edits but has no historical copy of every summary or item.
  * Withhold anything we can't establish was already available at the cutoff. */
@@ -68,7 +75,9 @@ export async function loadReplayInputs(
 
 export async function loadHandoff(db: Q, decisionId: string): Promise<AnalystHandoff> {
   const r = await db.query<{ handoff: unknown }>('select handoff from atlas.decisions where id = $1', [decisionId]);
-  return parseAnalystHandoff(r.rows[0]?.handoff);
+  const parsed = parseEntityHandoff(r.rows[0]?.handoff);
+  if (parsed.kind !== 'news') throw Error('A market handoff cannot be a Scout decision');
+  return parsed.handoff;
 }
 
 /** Growth rows (keep, no entity) are out of scope for now: put them back untouched, retry in a day. */
@@ -101,11 +110,22 @@ export async function parkStaleNoEntity(db: Q, c: Claim): Promise<boolean> {
 }
 
 /** Apply one decision in one transaction, under the per-entity advisory lock. Returns false if the claim was lost. */
-export async function apply(pool: pg.Pool, c: Claim, h: AnalystHandoff, entity: EntityRow, d: DecideResult, inserted?: { itemId?: string }): Promise<boolean> {
+export async function apply(pool: pg.Pool, c: Claim, h: AnalystHandoff, entity: EntityRow, d: DecideResult, inserted?: { itemId?: string; final?: DecideResult }): Promise<boolean> {
   const db = await pool.connect();
   try {
     await db.query('begin');
-    await db.query("select pg_advisory_xact_lock(hashtext('atlas.entity:' || $1))", [entity.slug]);
+    const checked = await guard(db, entity) ? await compare(db, entity.id, h) : null;
+    const match = checked?.match;
+    if (match?.kind === 'review' || (match?.kind === 'linked' &&
+        ((match.correction && (d.decision !== 'story' || !d.readerValue || !d.readerReason)) ||
+         (d.decision === 'duplicate' && d.duplicate_of !== match.row.item_id)))) {
+      d = { ...d, decision: 'park', reason: 'Review required for uncertain event overlap or correction' };
+    } else if (checked && match?.kind === 'linked') {
+      const id = match.row.item_id;
+      await claimEvent(db, entity.id, id, h, checked.event, false, match.correction);
+      if (match.correction && d.decision === 'story') await correct(db, id, h.signal_id, d);
+      d = { ...d, decision: 'duplicate', duplicate_of: id, reason: 'Attached to the canonical event' };
+    }
     if (d.decision === 'story') {
       const ins = await db.query<{ id: string }>(
         `insert into atlas.entity_items (item_key, title, summary, main_entity_id, occurred_at, signal_id, angle, note, image_url, story_automated, story_reason, story_reviewed_at)
@@ -117,7 +137,8 @@ export async function apply(pool: pg.Pool, c: Claim, h: AnalystHandoff, entity: 
       const itemId = ins.rows[0]?.id;
       if (itemId) {
         if (inserted) inserted.itemId = itemId;
-        await db.query(`insert into atlas.item_signals (item_id, signal_id, role) values ($1, $2, 'origin') on conflict do nothing`, [itemId, h.signal_id]);
+        if (checked) await claimEvent(db, entity.id, itemId, h, checked.event, true);
+        else await db.query(`insert into atlas.item_signals (item_id, signal_id, role) values ($1, $2, 'origin') on conflict do nothing`, [itemId, h.signal_id]);
       }
     } else if (d.decision === 'park') {
       await db.query(
@@ -134,6 +155,7 @@ export async function apply(pool: pg.Pool, c: Claim, h: AnalystHandoff, entity: 
       return false;
     }
     await db.query('commit');
+    if (inserted) inserted.final = d;
     return true;
   } catch (e) {
     await db.query('rollback').catch(() => {});
@@ -216,10 +238,11 @@ export async function runOnce(deps: WorkerDeps): Promise<RunSummary> {
       const items = await loadRecentItems(deps.pool, entity.id);
       const { profile } = await loadEntityProfile(deps.pool, entity.id, cutoff, approvals, durableProfiles());
       enriched = profile !== null;
-      const d = await decide(entity, items, h, deps, profile);
-      const inserted: { itemId?: string } = {};
+      let d = await decide(entity, items, h, deps, profile);
+      const inserted: { itemId?: string; final?: DecideResult } = {};
       const ok = await apply(deps.pool, c, h, entity, d, inserted);
       if (!ok) { sum.lost++; continue; }
+      d = inserted.final ?? d;
       sum[d.decision === 'park' ? 'parked' : d.decision]++;
       // Initial revision is 1. A changed or withdrawn item fails the context check.
       if (inserted.itemId && evidence && h.signal.occurred_at) {

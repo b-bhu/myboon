@@ -91,6 +91,13 @@ create policy qualified on atlas.market_handoffs for insert to market_analyst_wo
     and r.report#>'{window,retrievedAt}'=payload->'availableAt'
     and r.report#>'{observation,changePct}'=payload->'changePct'
     and r.report#>'{observation,direction}'=payload->'direction'
+    and not exists (
+      select 1 from jsonb_array_elements_text(payload->'evidenceIds') ids(id)
+      where not exists(select 1 from jsonb_array_elements(r.report->'facts') fact
+        where fact->>'status'='supported' and fact->'evidenceIds' ? ids.id
+          and (fact->>'availableAt')::bigint<=r.cutoff_ms and (fact->>'publishedAt')::bigint<=r.cutoff_ms
+          and (fact->>'observedAt')::bigint<=r.cutoff_ms and jsonb_array_length(fact->'references')>0)
+    )
     and (mode='shadow' or not exists(select 1 from atlas.market_investigations h
       where h.observation_id=e.observation_id and h.version<=e.version and h.historical))
 ));
@@ -121,11 +128,19 @@ returns void language plpgsql security definer set search_path = '' as $$
 declare
   v bigint;
 begin
-  update atlas.entity_items i set title=p_title,summary=p_summary
-    where i.id=p_item and (i.title,i.summary) is distinct from (p_title,p_summary)
+  -- Evidence can be corrected even if the headline stays unchanged. The
+  -- review trigger also sets old+1 for a text edit, never a second bump.
+  update atlas.entity_items i set title=p_title,summary=p_summary,story_revision=i.story_revision+1
+    where i.id=p_item
       and exists(select 1 from atlas.public_story_items p where p.id=i.id)
       and exists(select 1 from atlas.item_event_claims c where c.item_id=i.id and c.entity_id=i.main_entity_id
-        and c.correction and c.story_revision=i.story_revision+1 and coalesce(c.signal_id,c.handoff_key)=p_source)
+        and c.correction and c.story_revision=i.story_revision+1 and coalesce(c.signal_id,c.handoff_key)=p_source
+        and (exists(select 1 from atlas.market_handoffs h where h.handoff_key=c.handoff_key and h.mode='live'
+          and h.outcome is null and h.payload->>'entityId'=i.main_entity_id::text)
+          or exists(select 1 from atlas.decisions d where d.signal_id=c.signal_id and d.em_status='claimed'
+            and d.em_claim_expires_at>=now() and d.handoff#>>'{entity,slug}'=(select e.slug from atlas.entities e where e.id=i.main_entity_id)
+            and d.handoff#>>'{signal,raw_ids,corrects}' in
+              (select prior.signal_id from atlas.item_event_claims prior where prior.item_id=i.id and not prior.correction))))
     returning i.story_revision into strict v;
   update atlas.entity_items set story_automated=true,story_reviewed_at=clock_timestamp(),story_reason=p_reason
     where id=p_item and story_revision=v;
