@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchCalendarHistory } from './calendar.api';
+import { fetchCalendar, fetchCalendarHistory } from './calendar.api';
 
 /** A complete /calendar/history answer the validator must accept (#703). */
 const validHistory = {
@@ -11,6 +11,45 @@ const validHistory = {
     unit: null, actual: 3.1, estimate: 3.3, previous: 3.0, moves: [{ symbol: 'BTC', changePct: null }],
   }],
 };
+
+const calendarEnvelope = {
+  range: { from: '2026-10-13', to: '2026-10-13', timeZone: 'UTC' as const },
+  sources: [], status: 'ready' as const, partial: false, stale: false,
+  generatedAt: '2026-10-13T12:00:00.000Z', nextRefreshAt: null,
+};
+
+const calendarEvent = {
+  id: 'backpack:economic:5b5484444fc1a4ffb6901f23', type: 'economic' as const, title: 'Inflation Rate YoY (Oct)',
+  date: '2026-10-13', startsAt: '2026-10-13T13:30:00.000Z', timePrecision: 'time' as const, source: 'backpack' as const,
+  sourceUrl: 'https://backpack.exchange/stocks/calendar', entitySlug: 'us-cpi', country: 'US',
+};
+
+test('fetchCalendar keeps a verified storyTarget and drops a malformed one without failing the read', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => Response.json({
+      ...calendarEnvelope,
+      events: [
+        { ...calendarEvent, storyTarget: { entityId: '0f10c100-0000-7000-8000-0000000000c1', storySlug: 'us-cpi', itemId: '0f10c100-0000-7000-8000-0000000000a1' } },
+        { ...calendarEvent, id: 'second', storyTarget: { entityId: '0f10c100-0000-7000-8000-0000000000c1', storySlug: 'us-cpi' } },
+        { ...calendarEvent, id: 'bad', storyTarget: { storySlug: 'us-cpi' } },
+        { ...calendarEvent, id: 'also-bad', storyTarget: 'us-cpi' },
+      ],
+    });
+    const result = await fetchCalendar('2026-10-13', '2026-10-13');
+    assert.deepEqual(result.events[0]?.storyTarget, {
+      entityId: '0f10c100-0000-7000-8000-0000000000c1', storySlug: 'us-cpi', itemId: '0f10c100-0000-7000-8000-0000000000a1',
+    });
+    assert.deepEqual(result.events[1]?.storyTarget, {
+      entityId: '0f10c100-0000-7000-8000-0000000000c1', storySlug: 'us-cpi',
+    });
+    assert.equal(result.events[2]?.storyTarget, undefined);
+    assert.equal(result.events[3]?.storyTarget, undefined);
+    assert.equal(result.events.length, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test('fetchCalendarHistory requests entity and before on /calendar/history', async () => {
   const originalFetch = globalThis.fetch;

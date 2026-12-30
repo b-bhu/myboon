@@ -1,6 +1,29 @@
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
-import type { CalendarHistoryMove, CalendarHistoryRelease, CalendarHistoryResponse } from '@myboon/shared/calendar';
+import type { CalendarHistoryMove, CalendarHistoryRelease, CalendarHistoryResponse, CalendarStoryTarget } from '@myboon/shared/calendar';
 import type { CalendarResult } from './calendar.types';
+
+function parseStoryTarget(value: unknown): CalendarStoryTarget | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const row = value as { entityId?: unknown; storySlug?: unknown; itemId?: unknown };
+  if (typeof row.entityId !== 'string' || row.entityId === '' || typeof row.storySlug !== 'string' || row.storySlug === '') {
+    return undefined;
+  }
+  if (row.itemId === undefined) return { entityId: row.entityId, storySlug: row.storySlug };
+  if (typeof row.itemId !== 'string' || row.itemId === '') return undefined;
+  return { entityId: row.entityId, storySlug: row.storySlug, itemId: row.itemId };
+}
+
+function parseCalendarEvents(events: unknown[]): CalendarResult['events'] {
+  return events.map((event) => {
+    if (typeof event !== 'object' || event === null) return event as CalendarResult['events'][number];
+    const row = event as CalendarResult['events'][number] & { storyTarget?: unknown };
+    if (!('storyTarget' in row)) return row;
+    const storyTarget = parseStoryTarget(row.storyTarget);
+    if (storyTarget) return { ...row, storyTarget };
+    const { storyTarget: _dropped, ...rest } = row;
+    return rest;
+  });
+}
 
 export async function fetchCalendar(from: string, to: string, signal?: AbortSignal): Promise<CalendarResult> {
   const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/calendar?from=${from}&to=${to}`, { signal });
@@ -8,7 +31,9 @@ export async function fetchCalendar(from: string, to: string, signal?: AbortSign
   // An unavailable provider has a useful 503 status envelope; keep its meaning in the UI.
   if ((response.ok || response.status === 503) && payload?.range?.from === from && payload?.range?.to === to
     && payload.range.timeZone === 'UTC' && Array.isArray(payload.events) && Array.isArray(payload.sources)
-    && ['ready', 'partial', 'stale', 'unavailable'].includes(payload.status)) return payload;
+    && ['ready', 'partial', 'stale', 'unavailable'].includes(payload.status)) {
+    return { ...payload, events: parseCalendarEvents(payload.events) };
+  }
   throw new Error('Calendar could not be loaded. Try again.');
 }
 

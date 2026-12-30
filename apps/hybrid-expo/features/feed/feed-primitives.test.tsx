@@ -1627,7 +1627,9 @@ function calendarSheet(overrides: PropsTable) {
   const mocks: PropsTable = {
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
     '@react-navigation/native': { useIsFocused: () => true },
-    '../feed-stories': { storyHref: (slug: string) => '/story/' + slug },
+    '../feed-stories': { storyHref: (slug: string, _market?: string | null, itemId?: string) => itemId ? '/story/' + slug + '?itemId=' + itemId : '/story/' + slug },
+    '../stories.api': { StoryRequestError: class StoryRequestError extends Error { constructor(readonly status: number) { super('Story request failed'); } }, fetchStoryItemResponse: async () => ({ item: {}, currentAssets: [] }) },
+    'expo-router': { useRouter: () => ({ push: () => {} }) },
     './feed-notifications': { ReminderButton: host('Reminder') },
     './feed-section-state': { FeedSectionState: host('Status') },
     ...overrides,
@@ -1813,9 +1815,85 @@ test('Calendar history keeps facts on failure, retries in place and groups verif
   await act(() => renderer.unmount());
 });
 
+test('Calendar sheet shows Related story only for a verified target and keeps reminders', async () => {
+  const routes: unknown[] = [];
+  const Sheet = calendarSheet({
+    'expo-router': { useRouter: () => ({ push: (route: unknown) => routes.push(route) }) },
+    './ui/FeedSheet': { FeedSheet: host('Sheet') },
+    './calendar.api': { fetchCalendarHistory: async () => ({ entity: { slug: 'us-cpi', name: 'US CPI' }, markets: [], releases: [] }) },
+  });
+  const base = {
+    id: 'cpi', title: 'Inflation Rate YoY', type: 'economic', entitySlug: 'us-cpi', date: '2024-12-10',
+    startsAt: null, timePrecision: 'date', actual: 3.1, estimate: null, previous: null, unit: '%', country: 'US',
+  };
+  const plain = await mount(Sheet, { event: base });
+  assert.doesNotMatch(textNodes(plain).join(''), /Related story/);
+  assert.equal(plain.root.findAllByType('Reminder' as never).length, 1);
+  await act(() => plain.unmount());
+
+  const linked = await mount(Sheet, { event: { ...base, storyTarget: { entityId: 'entity', storySlug: 'us-cpi' } } });
+  const labels = textNodes(linked).join('');
+  assert.match(labels, /Related story/);
+  assert.equal(linked.root.findAllByType('Reminder' as never).length, 1);
+  const story = linked.root.findAllByType('Pressable' as never).find(node => node.props.accessibilityRole === 'link');
+  assert.ok(story);
+  await pressNode(story, 'related story');
+  await pressNode(story, 'related story again');
+  assert.deepEqual(routes, ['/story/us-cpi']);
+  await act(() => linked.unmount());
+});
+
+test('Calendar sheet revalidates an exact item, stays put when it is gone, and retries a transient read', async () => {
+  const routes: unknown[] = [];
+  let mode: 'ok' | 'gone' | 'offline' = 'ok';
+  let reads = 0;
+  const Sheet = calendarSheet({
+    'expo-router': { useRouter: () => ({ push: (route: unknown) => routes.push(route) }) },
+    './ui/FeedSheet': { FeedSheet: host('Sheet') },
+    './calendar.api': { fetchCalendarHistory: async () => ({ entity: { slug: 'us-cpi', name: 'US CPI' }, markets: [], releases: [] }) },
+    '../stories.api': {
+      StoryRequestError: class StoryRequestError extends Error { constructor(readonly status: number) { super('fail'); } },
+      fetchStoryItemResponse: async () => {
+        reads++;
+        if (mode === 'gone') throw Object.assign(new Error('gone'), { status: 404 });
+        if (mode === 'offline') throw new Error('offline');
+        return { item: { itemId: 'item-1' }, currentAssets: [] };
+      },
+    },
+  });
+  const event = {
+    id: 'cpi', title: 'Inflation Rate YoY', type: 'economic', entitySlug: 'us-cpi', seriesId: 'economic',
+    date: '2024-12-10', startsAt: null, timePrecision: 'date', storyTarget: { entityId: 'entity', storySlug: 'us-cpi', itemId: 'item-1' },
+  };
+  let renderer = await mount(Sheet, { event });
+  const labels = () => textNodes(renderer).join('');
+  const related = () => renderer.root.findAllByType('Pressable' as never).find(node => node.props.accessibilityRole === 'link')!;
+  assert.match(labels(), /Previous releases.*Related story|Related story/);
+  await pressNode(related(), 'open exact item');
+  assert.deepEqual(routes, ['/story/us-cpi?itemId=item-1']);
+  await act(() => renderer.unmount());
+  mode = 'gone';
+  renderer = await mount(Sheet, { event });
+  await pressNode(related(), 'withdrawn item');
+  assert.equal(routes.length, 1);
+  assert.match(labels(), /This update is unavailable/);
+  await act(() => renderer.unmount());
+  mode = 'offline';
+  renderer = await mount(Sheet, { event });
+  await pressNode(related(), 'transient failure');
+  const retry = renderer.root.findAllByType('Status' as never).find(node => typeof node.props.onRetry === 'function');
+  assert.ok(retry);
+  mode = 'ok';
+  await act(async () => retry.props.onRetry());
+  assert.equal(reads >= 3, true);
+  assert.equal(routes.at(-1), '/story/us-cpi?itemId=item-1');
+  await act(() => renderer.unmount());
+});
+
 function calendarScreen(read: (from: string, to: string, signal: AbortSignal) => Promise<unknown[]>) {
   const offsets: number[] = [];
   const synced: { from: string; to: string }[] = [];
+  let focused = true;
   const ScrollView = React.forwardRef(function CalendarScroll(props: PropsTable, ref) {
     React.useImperativeHandle(ref, () => ({ scrollTo: ({ y }: { y: number }) => offsets.push(y) }));
     return React.createElement('ScrollView', props);
@@ -1825,6 +1903,7 @@ function calendarScreen(read: (from: string, to: string, signal: AbortSignal) =>
     'expo-router': { useRouter: () => ({}) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+    '@react-navigation/native': { useIsFocused: () => focused },
     './components/feed-notifications': { reconcileReminders: (data: { range: { from: string; to: string } }) => synced.push(data.range) },
     './components/feed-section-state': { FeedSectionState: host('SectionState') },
     './calendar.api': {
@@ -1841,7 +1920,7 @@ function calendarScreen(read: (from: string, to: string, signal: AbortSignal) =>
       CalendarEventSheet: host('EventSheet'),
     },
   } }), 'default');
-  return { Calendar, offsets, synced };
+  return { Calendar, offsets, synced, setFocused: (value: boolean) => { focused = value; } };
 }
 
 test('Calendar refreshes an open release, follows a unique correction and retires a withdrawn event', async () => {
@@ -2194,6 +2273,32 @@ test('Calendar agenda labels impact and released values and opens the selected e
   const hidden = renderer.root.findByType('EventSheet' as never);
   assert.equal(hidden.props.event, reported);
   assert.equal(hidden.props.active, false);
+  await act(() => renderer.unmount());
+});
+
+test('Calendar restores the local day, occurrence and scroll after Story back', async () => {
+  const event = {
+    type: 'economic', id: 'cpi', title: 'Inflation Rate YoY', date: '2026-10-13', country: 'US',
+    entitySlug: 'us-cpi', timePrecision: 'date', startsAt: null,
+  };
+  const { Calendar, offsets, setFocused } = calendarScreen(async (from, to) =>
+    from <= event.date && to >= event.date ? [event] : []);
+  const renderer = await mount(Calendar, { day: event.date });
+  renderer.root.findByType('ScrollView' as never).props.onScroll({ nativeEvent: { contentOffset: { y: 180 } } });
+  const card = renderer.root.findAllByType('Pressable' as never)
+    .find(row => row.props.accessibilityLabel?.startsWith(event.title));
+  assert.ok(card);
+  await pressNode(card, event.title);
+  assert.equal(renderer.root.findByType('EventSheet' as never).props.event.id, event.id);
+  await act(() => renderer.root.findByType('EventSheet' as never).props.onBeforeStoryNavigation());
+  setFocused(false);
+  await act(() => renderer.update(React.createElement(Calendar, { day: event.date })));
+  await pressNode(renderer.root.findByProps({ accessibilityLabel: 'Day 14, 0 events' }), 'Day 14');
+  setFocused(true);
+  await act(() => renderer.update(React.createElement(Calendar, { day: event.date })));
+  assert.ok(textNodes(renderer).includes(event.date));
+  assert.equal(renderer.root.findByType('EventSheet' as never).props.event.id, event.id);
+  assert.equal(offsets.at(-1), 180);
   await act(() => renderer.unmount());
 });
 

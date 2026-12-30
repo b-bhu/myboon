@@ -90,3 +90,11 @@ test('failed correction removes the obsolete time, still cancels other events an
   await queue.remove(reminderFor(corrected)!);
   assert.equal(entries.size, 0);
 });
+
+test('reminders stay eligible when a storyTarget is present or an item was withdrawn', () => {
+  const linked = { ...event, storyTarget: { entityId: 'entity', storySlug: 'us-cpi', itemId: 'item' } };
+  const withdrawn = { ...event, storyTarget: { entityId: 'entity', storySlug: 'us-cpi' } };
+  assert.deepEqual(reminderFor(linked), reminderFor(event));
+  assert.deepEqual(reminderFor(withdrawn), reminderFor(event));
+  assert.equal(reminderFor(linked)?.eventId, event.id);
+});
