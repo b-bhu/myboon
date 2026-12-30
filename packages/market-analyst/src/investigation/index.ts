@@ -48,15 +48,29 @@ async function admission(db:pg.PoolClient,input:Request) {
   const {close}=candidate.representative;
   if (close<=input.hour-HOUR) {
     // A due watch must not jump ahead of its pending first assessment.
-    const pending=await db.query(`select 1 from atlas.market_priority_cycles y
+    const pending=await db.query(`select y.hour_ms from atlas.market_priority_cycles y
       join atlas.market_priority_outcomes o using(hour_ms)
       cross join lateral jsonb_array_elements(y.candidates) c
       where y.version=$1 and y.hour_ms>=$2 and y.hour_ms<$3 and o.outcome='investigate'
         and c->>'key'=o.candidate_key and c#>>'{representative,id}'=$4 and not exists (
           select 1 from atlas.market_investigations r where r.hour_ms=y.hour_ms
-            and r.candidate_key=o.candidate_key and r.report is not null) limit 1`,
+            and r.candidate_key=o.candidate_key and r.report is not null)`,
       [POLICY,close,input.hour,input.observationId]);
-    if (pending.rowCount) return {status:'pending_prior'} as const;
+    if (pending.rowCount) {
+      // A timed-out reassessment must not block the next scheduled check.
+      // Only a committed watch advancement after a completed first report
+      // can retire an unfinished slot. Older deployments still fail closed.
+      const installed=await db.query("select to_regclass('atlas.market_watches') is not null as installed");
+      if (!installed.rows[0].installed) return {status:'pending_prior'} as const;
+      const retired=await db.query(`select distinct (e.receipt->>'reviewHour')::bigint as hour_ms
+        from atlas.market_watches w join atlas.market_watch_events e using(observation_id)
+        join atlas.market_investigations first on first.observation_id=w.observation_id and first.version=1
+        where w.observation_id=$1 and first.report is not null and e.receipt->>'kind'='deferred'
+          and (e.receipt->>'reviewHour')::bigint=any($2::bigint[])
+          and (e.receipt->>'reviewHour')::bigint between first.hour_ms+1 and w.last_hour_ms`,
+        [input.observationId,pending.rows.map(row=>row.hour_ms)]);
+      if (retired.rowCount!==pending.rowCount) return {status:'pending_prior'} as const;
+    }
   }
   return {status:'ready',candidate,cutoff} as const;
 }
