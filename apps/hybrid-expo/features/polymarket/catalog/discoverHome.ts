@@ -39,6 +39,20 @@ export type QuestionPreview = PreviewBase & {
 
 export type Preview = FixturePreview | QuestionPreview;
 
+const scoreSentinel = /^(missing|placeholder|unknown|tbd|n\/a|na|-)$/i;
+const scorePair = /^\d+\s*[-/:]\s*\d+(?:\s*\(\d+\s*[-/:]\s*\d+\))?$/;
+const scoreSeries = /^bo\d+$/i;
+
+export function verifiedScore(value?: string | null) {
+  const score = value?.trim();
+  if (!score) return undefined;
+  const parts = score.split(/[|,]/).map(part => part.trim());
+  if (parts.some(part => !part || scoreSentinel.test(part))) return undefined;
+  if (!parts.some(part => scorePair.test(part))) return undefined;
+  if (parts.some(part => !scorePair.test(part) && !scoreSeries.test(part))) return undefined;
+  return score;
+}
+
 export function fixtureStart(event: Match) {
   const line = event.markets.find(m => m.sports.sportsMarketType === 'moneyline' && m.sports.gameStartTime);
   return kickoff(line?.sports.gameStartTime ?? event.schedule.startTime);

@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { semantic, tokens } from '@/theme';
 import { formatUsdCompact } from '@/lib/format';
 import type { UpDownRound } from './polymarket.api';
-import { currentStatus, type Preview } from './catalog/discoverHome';
+import { currentStatus, verifiedScore, type Preview } from './catalog/discoverHome';
 
 type Open = (trigger: RefObject<View | null>) => void;
 
@@ -55,7 +55,7 @@ export function DiscoverCard({ item, league, prices, now, connected, width, onOp
   const game = item.type === 'match';
   const status = game && currentStatus(item, now, connected);
   const date = game ? status === 'live'
-    ? ['Live', item.score, item.period].filter(Boolean).join('  ')
+    ? ['Live', verifiedScore(item.score), item.period].filter(Boolean).join('  ')
     : status === 'upcoming' ? localDate(item.start) : 'Status unavailable'
     : item.endDate ? localDate(Date.parse(item.endDate)) : '';
   const sport = league || (game ? item.sport.toUpperCase() : item.category);

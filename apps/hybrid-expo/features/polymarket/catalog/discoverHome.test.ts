@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createPublicClient } from '@polymarket/client';
 import {
-  categoryFor, currentStatus, discoverHome, rankPreviews, verifiedSportsStatus,
+  categoryFor, currentStatus, discoverHome, rankPreviews, verifiedScore, verifiedSportsStatus,
   type FixturePreview, type QuestionPreview,
 } from './discoverHome';
 import { isCurrentRound } from './rounds';
@@ -59,6 +59,12 @@ test('a live fixture stays grouped when its score is missing, zero or restored a
   assert.equal(restored?.id, '55');
   assert.equal(restored?.score, '2-1');
   assert.equal(currentStatus(restored!, now, true), 'live');
+  for (const score of ['missing,missing', '  ', 'placeholder', '2-', '-1', '2']) {
+    assert.equal(verifiedScore(score), undefined, score);
+  }
+  assert.equal(verifiedScore('0-0'), '0-0');
+  assert.equal(verifiedScore('0-6, 0-0'), '0-6, 0-0');
+  assert.equal(verifiedScore('7-6(7-5), 5-1'), '7-6(7-5), 5-1');
 });
 
 test('disconnect, missing verification, elapsed kickoff and stale play never imply live or final', async () => {
