@@ -30,10 +30,7 @@ flowchart TD
     D --> E[PR: Closes #n]
     E --> F[CI green]
     F --> G[CTO review, comments only]
-    G --> H{Money, wallet or DB?}
-    H -- Yes --> I[needs-bucket]
-    H -- No --> J[Bibhu merges]
-    I --> J
+    G --> J[Bibhu merges]
     J --> K[Ledger logs]
     D -- Retry cap or issue wrong --> L[blocked]
     L --> B

@@ -17,8 +17,6 @@ new → grooming → agent-ready → building → pr-ready-to-review → pr-read
 
 There is no device-test stage and no QA label. Agents never merge, push to `main` or deploy.
 
-`needs-bucket` stays for work that touches money, wallets, the database or migrations. Keep it through review. Bibhu alone merges.
-
 Do not route work to Frontend Dev, Backend Dev, `in-progress` or a `ready:*` label. Older `agent:*` labels stay retired.
 
 `agent-ready` does not bypass the computer's safety approval cards: if a task hits one, the bot adds `blocked` and asks Bibhu in its own direct chat.
@@ -29,4 +27,4 @@ For frontend work, land shared API types in `packages/shared` in their own small
 
 Issues don't carry a build or release checklist. Bibhu handles app builds, version bumps and dApp Store updates by hand at release.
 
-When a spec gets `spec-approved`, and when a `needs-bucket` PR merges, the acting bot posts a one-line comment starting with `Decision:` on the spec PR, issue or PR so Ledger can log it to Notion.
+When a spec gets `spec-approved`, the acting bot posts a one-line comment starting with `Decision:` on the spec PR, issue or PR so Ledger can log it to Notion.

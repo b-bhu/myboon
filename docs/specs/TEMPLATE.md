@@ -24,4 +24,3 @@ What outcome should this spec deliver?
 - Touches money: [ ] Yes [ ] No
 - Touches wallet: [ ] Yes [ ] No
 - Touches DB or migrations: [ ] Yes [ ] No
-- If any answer is yes, add the `needs-bucket` label.

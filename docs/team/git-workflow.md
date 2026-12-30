@@ -14,7 +14,7 @@ For a bug use `fix/123-short-slug`; for maintenance use `chore/123-short-slug`. 
 
 Use Conventional Commit messages, for example `feat(api): add market endpoint` or `fix(wallet): handle reconnect`. Keep each commit focused.
 
-Push the issue branch and open a PR with `Closes #123` in its description. Never push to `main` and never merge. Bucket is the only merger. Follow [labels and flow](labels-and-flow.md); money, wallet, database or migration changes need `needs-bucket`.
+Push the issue branch and open a PR with `Closes #123` in its description. Never push to `main` and never merge. Bucket is the only merger. Follow [labels and flow](labels-and-flow.md).
 
 After the PR is merged, remove the worktree, delete its local branch from the shared clone, and delete the remote branch:
 
