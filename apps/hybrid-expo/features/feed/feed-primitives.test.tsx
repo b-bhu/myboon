@@ -910,6 +910,7 @@ test('V5 pinned actions recheck the report and venue, cancel cleanly and never s
   let writes = 0;
   let account = 'A';
   let network = 137;
+  let solanaEnvironment = 'mainnet';
   let connected = true;
   const sign = () => { writes++; };
   const app = { currentState: 'active', addEventListener(_: string, listener: (state: string) => void) {
@@ -941,6 +942,7 @@ test('V5 pinned actions recheck the report and venue, cancel cleanly and never s
     'react-native': { ...makeReactNativeMocks(), AppState: app },
     'react-native-svg': { SvgXml: 'Mark' }, '@expo/vector-icons/MaterialIcons': 'Icon',
     '../../home/marketBrandAssets': {}, '../feed-design': { FEED_TOKENS: { colors: {} } },
+    '../../perps/pacific.config': { get PACIFIC_ENV() { return solanaEnvironment; } },
     'expo-router': { useRouter: () => ({ push: (route: unknown) => routes.push(route) }) },
     '@/hooks/useWallet': { useWallet: () => ({ connected, address: account, source: 'mwa',
       sessionKey: 'mwa:' + account, signMessage: sign, signTransaction: sign, signAndSendTransaction: sign }) },
@@ -1013,11 +1015,29 @@ test('V5 pinned actions recheck the report and venue, cancel cleanly and never s
     current = [{ ...link, assetId: 'SOL-2' }];
     await press('Swap');
     assert.match(copy(), /No actions available/);
+    solanaEnvironment = 'testnet';
+    await render();
+    for (const app of ['Swap', 'Spot', 'Phoenix', 'Meteora']) assert.equal(find(app), undefined);
+    assert.ok(find('Polymarket'));
     network = 1;
     await render();
     assert.equal(find('Polymarket'), undefined);
+    assert.match(copy(), /No actions available/);
+    solanaEnvironment = 'mainnet';
+    await render();
+    assert.ok(find('Phoenix'));
     connected = false;
     await render();
+    assert.match(copy(), /No actions available/);
+    connected = true;
+    const secondary = { ...link, role: 'secondary', category: 'reaction', sourceItemId: 'item', reason: 'Reaction',
+      observedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() } as const;
+    props.context = storyActionContext('entity', 'item', secondary, Date.now());
+    current = [{ ...secondary, expiresAt: new Date(Date.now() + 500).toISOString() }];
+    await render();
+    const before = paths.length;
+    await press('Phoenix');
+    assert.equal(paths.length, before, 'a changed expiry voids the tap before the venue read');
     assert.match(copy(), /No actions available/);
     assert.equal(routes.length, 5);
     assert.equal(writes, 0);

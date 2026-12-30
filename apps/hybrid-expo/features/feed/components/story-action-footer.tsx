@@ -7,6 +7,7 @@ import { useWallet } from '@/hooks/useWallet';
 import { useChainSigner } from '@/features/chain/useChainSigner';
 import { POLYMARKET_REQUIREMENT, POLYGON_CHAIN_ID } from '@/features/chain/chain.contract';
 import { METEORA_MARK_SVG, PHOENIX_MARK_SVG, POLYMARKET_MARK_SVG } from '../../home/marketBrandAssets';
+import { PACIFIC_ENV } from '../../perps/pacific.config';
 import { FEED_TOKENS } from '../feed-design';
 import { storyAssetKey } from '../feed-market';
 import { destinationPath, type Destinations } from '../latest-destination-model';
@@ -30,7 +31,7 @@ export function StoryActionFooter(props: Props) {
   const polygon = useChainSigner(POLYMARKET_REQUIREMENT);
   const account = polygon.signer?.descriptor;
   const access = {
-    solana: !!(!wallet.isPreparing && wallet.connected && wallet.address &&
+    solana: !!(PACIFIC_ENV === 'mainnet' && !wallet.isPreparing && wallet.connected && wallet.address &&
       wallet.sessionKey === wallet.source + ':' + wallet.address),
     polygon: !!(polygon.status === 'ready' && polygon.privyOwner && account?.address &&
       account.chain === 'evm' && account.chainId === POLYGON_CHAIN_ID && account.canSignTypedData),
@@ -50,7 +51,13 @@ async function stillPublic({ slug, entityId, itemId, context }: Props, signal: A
   if (!('item' in current) && (current.entityId !== entityId || current.storySlug !== slug)) return false;
   if (!context) return true;
   const link = current.currentAssets?.find(row => storyAssetKey(row) === context.selectionKey);
-  return !!link && link.role === context.link.role && link.symbol === context.link.symbol;
+  if (!link || link.symbol !== context.link.symbol) return false;
+  const selected = context.link;
+  if (link.role === 'primary') return selected.role === 'primary';
+  // An identical instrument may have been reattached for another event
+  // or given an earlier deadline. Only the original grant can be tapped.
+  return selected.role === 'secondary' && link.sourceItemId === selected.sourceItemId &&
+    link.observedAt === selected.observedAt && link.expiresAt === selected.expiresAt;
 }
 
 function ActionStrip(props: Props & { access: StoryAccess }) {
