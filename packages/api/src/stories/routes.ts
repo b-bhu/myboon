@@ -1,11 +1,12 @@
 import { SAFE_STORY_SLUG_RE } from './slug.js'
+import { editionReader, latestDestination } from './editions.js'
 import { rankedFields, readRankedCursor, readRankedPage } from './ranked.js'
 import { cursorFor, readCursor, markerPage, markerRequest, type MarkerRow } from './markers.js'
 import { assetParams, spotMarkets, type AssetLink } from './spot.js'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import { rankedMinutes, RANKED_MAX_AGE_MINUTES, type StoryMarket } from '@myboon/shared/stories'
+import { rankedMinutes, RANKED_MAX_AGE_MINUTES, type StoryMarket, type StoryItemResponse } from '@myboon/shared/stories'
 import { createSupabaseRest } from '@myboon/shared/supabase-rest'
 import type { HyperliquidQuoteMap, HyperliquidQuotes } from '../hyperliquid/prices.js'
 import { hyperliquidDisplayName, hyperliquidDisplaySymbol } from '../hyperliquid/names.js'
@@ -122,6 +123,8 @@ export interface StoryRoutesConfig {
   /** Emergency rollback to the bounded seven-day reader, still using public visibility. */
   legacyDiscovery?: boolean
   rankedDiscovery?: boolean
+  /** Independent of both ranked discovery and legacy Latest publication. */
+  itemEditions?: boolean
   /** Hyperliquid price reader (#691); injected like `fetch` and `now`. Absent keeps links but sends null prices. */
   prices?: HyperliquidQuotes
   coingecko?: CoingeckoClient
@@ -280,7 +283,24 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
   const listEntities = atlasSelectedEntities
   const listMemories = atlasStoryMemories
   const entityBySlug = atlasSelectedEntityBySlug
-  const memoryPage = atlasItemPage
+  const editionsEnabled = () => config.itemEditions ?? process.env.STORY_ITEM_EDITIONS === 'true'
+  const editions = () => editionReader(rest,(config.now ?? Date.now)())
+
+  async function detailPage(entityId: string, limit: number, offset: number) {
+    if (editionsEnabled()) {
+      const page = await editions().page(entityId,limit,offset)
+      if (!page) return null
+      return {
+        fields:{entityId,currentAssets:page.currentAssets}, events:page.events, total:page.total,
+        latest:{...page.latest,entityId,summary:page.latest.text},
+      }
+    }
+    const page = await atlasItemPage(entityId,limit,offset)
+    const events: StoryEvent[] = page.memories.map(({entityId:_,summary,...event}) => ({
+      ...event,text:summary,
+    }))
+    return {fields:{},events,total:page.total,latest:page.latest}
+  }
 
   interface EntityMarketRow {
     entity_id: unknown
@@ -514,6 +534,28 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     } catch { return c.json({error:'Markers unavailable'},503) }
   })
 
+  app.get('/legacy/:latestId', async c => {
+    const latestId = c.req.param('latestId').toLowerCase()
+    if (!UUID_RE.test(latestId)) return c.json({error:'Invalid Latest ID'},400)
+    try {
+      return c.json(await latestDestination(rest,latestId))
+    } catch { return c.json({error:'Latest destination unavailable'},503) }
+  })
+
+  app.get('/:storySlug/items/:itemId', async c => {
+    const storySlug = c.req.param('storySlug')
+    const itemId = c.req.param('itemId').toLowerCase()
+    if (!SAFE_STORY_SLUG_RE.test(storySlug) || !UUID_RE.test(itemId)) return c.json({error:'Invalid story item'},400)
+    if (!editionsEnabled()) return c.json({error:'Story item not found'},404)
+    try {
+      const entity = await entityBySlug(storySlug)
+      if (!entity || entity.slug !== storySlug) return c.json({error:'Story item not found'},404)
+      const found = await editions().exact(entity.id,itemId)
+      if (!found) return c.json({error:'Story item not found'},404)
+      return c.json({storySlug,entityId:entity.id,...found} satisfies StoryItemResponse)
+    } catch { return c.json({error:'Unable to load story item'},503) }
+  })
+
   app.get('/:storySlug', async (c) => {
     const storySlug = c.req.param('storySlug')
     if (!SAFE_STORY_SLUG_RE.test(storySlug)) {
@@ -522,23 +564,17 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
 
     try {
       const entity = await entityBySlug(storySlug)
-      if (!entity) return c.json({ error: 'Story not found' }, 404)
+      if (!entity || entity.slug !== storySlug) return c.json({ error: 'Story not found' }, 404)
 
       const limit = boundedInteger(c.req.query('limit'), DEFAULT_STORY_EVENT_LIMIT, 1, MAX_STORY_EVENT_LIMIT)
       const offset = boundedInteger(c.req.query('offset'), 0, 0, MAX_STORY_EVENT_OFFSET)
-      const page = await memoryPage(entity.id, limit, offset)
+      const page = await detailPage(entity.id, limit, offset)
+      if (!page) return c.json({ error: 'Story not found' }, 404)
       const story = storySummary(entity, page.latest ? [page.latest] : [], page.total)
       if (!story) return c.json({ error: 'Story not found' }, 404)
       const marketsByEntity = await marketsFor([entity.id], c.req.query('markets') === 'spot')
 
-      const events: StoryEvent[] = page.memories.map((memory) => ({
-        ...(memory.id ? {id: memory.id} : {}),
-        text: memory.summary,
-        eventAt: memory.eventAt,
-        imageUrl: memory.imageUrl,
-        imageKind: memory.imageKind,
-        imageAttribution: memory.imageAttribution,
-      }))
+      const { events } = page
       const nextOffset = offset + events.length
       const pagination: StoryPagination = {
         limit,
@@ -547,8 +583,9 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
         hasMore: nextOffset < page.total,
         nextOffset: nextOffset < page.total ? nextOffset : null,
       }
-      return c.json({ story: { ...story, markets: marketsByEntity.get(entity.id) ?? [] }, events, pagination })
+      return c.json({ story: { ...story, ...page.fields, markets: marketsByEntity.get(entity.id) ?? [] }, events, pagination })
     } catch (error) {
+      if (editionsEnabled()) return c.json({error:'Unable to load Stories'},503)
       return storyError(c, error, 'GET /stories/:storySlug')
     }
   })

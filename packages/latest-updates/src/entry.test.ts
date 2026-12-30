@@ -20,3 +20,26 @@ it.each([
   })).toBe(0);
   expect(warn.mock.calls).toEqual(missing ? [[`latest-updates: publishing text only, missing ${missing}`]] : []);
 });
+
+it.each([false,true].flatMap(editor=>[false,true].flatMap(retire=>[false,true].map(reads=>[editor,retire,reads]))))(
+  'keeps item writing (%s), legacy retirement (%s) and public reads (%s) independent',
+  async (editor,retire,reads)=>{
+    vi.resetModules();
+    const writes=vi.fn(async()=>({failed:0}));
+    const legacy=vi.fn(async()=>({failed:0}));
+    vi.doMock('./item-reports.js',()=>({itemReportOptions:()=>({}),runItemReports:writes}));
+    vi.doMock('./runner.js',()=>({runOnce:legacy}));
+    vi.spyOn(console,'warn').mockImplementation(()=>{});
+    vi.spyOn(console,'log').mockImplementation(()=>{});
+    try {
+      const {runLatestUpdates}=await import('./entry.js');
+      const code=await runLatestUpdates({LATEST_UPDATES_DATABASE_URL:'fixture-db',OLLAMA_API_KEY:'fixture-key',
+        FEED_ITEM_EDITOR_ENABLED:String(editor),LATEST_UPDATES_RETIRE_WRITES:String(retire),STORY_ITEM_EDITIONS:String(reads)});
+      expect(code).toBe(0);
+      expect(legacy).toHaveBeenCalledTimes(retire?0:1);
+      expect(writes).toHaveBeenCalledTimes(editor?1:0);
+    } finally {
+      vi.doUnmock('./item-reports.js'); vi.doUnmock('./runner.js');
+    }
+  },
+);
