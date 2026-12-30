@@ -87,6 +87,12 @@ export async function fetchStoryDetail(
 
 /** Exact reads do not advance the offset of the paginated Story. */
 export async function fetchStoryItem(slug: string, entityId: string, requestedId: string, signal: AbortSignal) {
+  return (await fetchStoryItemResponse(slug, entityId, requestedId, signal)).item;
+}
+
+/** An older report can carry a fresher list of currently eligible links.
+ * Never use its historical associations to populate that list. */
+export async function fetchStoryItemResponse(slug: string, entityId: string, requestedId: string, signal: AbortSignal) {
   const itemId = requestedId.toLowerCase();
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(itemId)) throw new StoryRequestError(404);
   const response = await fetchWithTimeout(
@@ -98,7 +104,7 @@ export async function fetchStoryItem(slug: string, entityId: string, requestedId
   if (!isRecord(payload) || payload.storySlug !== slug || payload.entityId !== entityId) throw new StoryRequestError(404);
   const item = parseStoryEvent(payload.item);
   if (!item || item.itemId !== itemId) throw new StoryRequestError(404);
-  return item;
+  return { item, currentAssets: parseStoryAssets(payload.currentAssets, Date.now()) };
 }
 
 function parseStoryPagination(

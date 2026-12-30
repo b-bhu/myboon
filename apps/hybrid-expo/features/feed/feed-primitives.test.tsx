@@ -974,6 +974,37 @@ test('V5 Story scrolls to the selected report, expands evidence in place and ret
     assert.deepEqual(opened, ['https://example.org/']);
     assert.deepEqual(routes, []);
     assert.match(copy(), /Summary.*Document/);
+    const secondary = { role: 'secondary', assetId: '22222222-2222-4222-8222-222222222222',
+      symbol: 'ABC', name: 'Orchard token', sourceItemId: itemId, reason: 'New association',
+      observedAt: new Date(Date.now() - 60000).toISOString(), expiresAt: new Date(Date.now() + 60000).toISOString(),
+      instrument: { provider: 'coingecko', market: 'spot', instrumentId: 'orchard-token', currency: 'USD' } };
+    const primary = { role: 'primary', assetId: '11111111-1111-4111-8111-111111111111', symbol: 'ABC', name: 'Orchard',
+      instrument: { provider: 'hyperliquid', market: 'perp', instrumentId: 'xyz:ABC', currency: 'USD' } };
+    Object.assign(story, { entityId: 'orchard-id', currentAssets: [primary, secondary], markets: [
+      { symbol: 'coin:orchard-token', price: 3, rank: 1, asOf: new Date().toISOString() },
+      { symbol: 'xyz:ABC', price: 17, rank: 2, asOf: new Date().toISOString() },
+    ] });
+    await rerender();
+    const chart = () => view.root.findByType('Chart' as never);
+    const originalChart = chart();
+    assert.equal(chart().props.reports.instrument.assetId, primary.assetId);
+    assert.equal(chart().props.market.price, 17);
+    await pressNode(view.root.findByProps({ children: 'ABC Spot' }).parent!, 'Switch to the related spot instrument');
+    assert.notEqual(chart(), originalChart);
+    assert.equal(chart().props.reports.instrument.assetId, secondary.assetId);
+    assert.equal(chart().props.reports.instrument.provider, 'coingecko');
+    assert.equal(chart().props.reports.instrument.instrumentId, 'orchard-token');
+    assert.equal(chart().props.market.price, 3);
+    assert.equal(chart().props.reports.selected.id, itemId);
+    assert.match(copy(), /New association.*Earlier reaction/);
+    Object.assign(story, { currentAssets: [primary] });
+    await rerender();
+    assert.equal(view.root.findAllByType('Chart' as never).length, 0);
+    assert.equal(view.root.findByType('State' as never).props.title, 'Selected asset is no longer available');
+    assert.doesNotMatch(copy(), /New association/);
+    assert.match(copy(), /Earlier reaction/);
+    Object.assign(story, { currentAssets: [] });
+    await rerender();
     await pressNode(view.root.findByProps({ children: 'Selected' }).parent!, 'Collapse');
     assert.doesNotMatch(copy(), /Summary|Document/);
     pageFilled = true;
