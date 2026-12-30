@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react';
 import type MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import type { RankedStoryFields, StoryMarket } from '@myboon/shared/stories';
+import type { RankedStoryFields, StoryItem, StoryMarket } from '@myboon/shared/stories';
 
 export type FeedCategory = string;
 
@@ -53,7 +53,7 @@ export interface StorySummary extends Partial<RankedStoryFields> {
   markets: StoryMarket[];
 }
 
-export interface StoryEvent {
+export interface StoryEvent extends Partial<Pick<StoryItem, 'itemId' | 'revision' | 'originalTitle' | 'report' | 'sources'>> {
   id?: string;
   text: string;
   eventAt: string;

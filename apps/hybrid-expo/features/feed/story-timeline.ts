@@ -6,6 +6,21 @@ export function developmentKey(event: StoryEvent) {
   return event.id ? 'development:' + event.id : 'legacy:' + JSON.stringify([event.eventAt, event.text]);
 }
 
+/** Keep copy and evidence together. A fresh read at the same revision may
+ * withdraw citations. Revision strings can exceed Number.MAX_SAFE_INTEGER. */
+export function reportHistory(events: readonly StoryEvent[]) {
+  const items = new Map<string, StoryEvent>();
+  for (const event of events) {
+    const key = developmentKey(event);
+    const previous = items.get(key)?.revision;
+    const next = event.revision;
+    if (previous && next && (previous.length > next.length ||
+        (previous.length === next.length && previous > next))) continue;
+    items.set(key, event);
+  }
+  return [...items.values()].sort((a, b) => Date.parse(b.eventAt) - Date.parse(a.eventAt));
+}
+
 /** Keep the development's identity and copy when a chart update links to it. */
 export function mergeTimeline(events: readonly StoryEvent[], markers: readonly StoryMarker[]) {
   const rows: StoryMarker[] = [];

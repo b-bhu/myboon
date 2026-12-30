@@ -181,6 +181,74 @@ test('spot quote refresh stays on the linked coin, preserves reading state and i
   }
 });
 
+test('V5 resolves a selected report beyond page one, keeps it through overlap and refresh, and drops withdrawn data', async () => {
+  const original = globalThis.fetch;
+  const itemId = '30000000-0000-4000-8000-000000000001';
+  const eventAt = '2026-12-11T00:15:00Z';
+  const source = { kind: 'original', itemId, revision: '1', publisher: 'News', label: 'Document', link: null,
+    publishedAt: eventAt, observedAt: eventAt, availableAt: eventAt };
+  const item = { id: itemId, itemId, eventAt, revision: '1', text: 'Original', sources: [source],
+    report: { headline: 'Edited', summary: 'Withdrawn summary', itemId, revision: '1' } };
+  const newer = { id: 'newer', eventAt: '2026-12-11T02:00:00Z', text: 'Newer' };
+  const first = { id: 'first', eventAt: '2026-12-11T01:00:00Z', text: 'First' };
+  const story = { storySlug: 'orchard', entityId: 'tree', name: 'Orchard', latestDevelopment: newer.text,
+    updatedAt: newer.eventAt, eventCount: 21 };
+  const requests: string[] = [];
+  let mode = 'initial';
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/items/' + itemId)) {
+      requests.push('direct');
+      return mode === 'missing' ? new Response(null, { status: 404 }) :
+        Response.json({ storySlug: story.storySlug, entityId: story.entityId, item });
+    }
+    const offset = Number(url.searchParams.get('offset'));
+    requests.push(String(offset));
+    if (mode === 'failed') return new Response(null, { status: 503 });
+    if (mode === 'initial') return Response.json({ story, events: offset ? [first, item] : [first],
+      pagination: { total: 21, offset, limit: 20, nextOffset: offset ? null : 20, hasMore: !offset } });
+    const visible = mode === 'missing' ? [] : [mode === 'revoked' ? { ...item, report: null, sources: [] } : item];
+    return Response.json({ story, events: [newer, first, ...visible],
+      pagination: { total: 3, offset: 0, limit: 20, nextOffset: null, hasMore: false } });
+  };
+  let state!: ReturnType<typeof useStoryDetail>;
+  function Harness({ id }: { id?: string }) { state = useStoryDetail('orchard', { itemId: id }); return null; }
+  let view!: ReactTestRenderer;
+  try {
+    await act(async () => { view = create(createElement(Harness, { id: itemId })); });
+    assert.deepEqual(requests, ['0', 'direct']);
+    assert.equal(state.selectedEvent?.report?.headline, 'Edited');
+    assert.equal(state.expanded, true);
+    assert.equal(state.detail?.detachedId, itemId);
+    await act(async () => { await state.loadEarlierMemories(); });
+    assert.deepEqual(requests, ['0', 'direct', '20']);
+    assert.deepEqual(state.detail?.events.map(e => e.id), ['first', itemId]);
+    assert.equal(state.detail?.detachedId, undefined);
+    mode = 'newer';
+    await act(async () => { await state.retry(); });
+    assert.deepEqual(state.detail?.events.map(e => e.id), ['newer', 'first', itemId]);
+    assert.equal(state.selectedEvent?.itemId, itemId);
+    mode = 'failed';
+    const previous = state.detail;
+    await act(async () => { await state.retry(); });
+    assert.equal(state.detail, previous);
+    assert.equal(state.refreshError, true);
+    mode = 'revoked';
+    await act(async () => { await state.retry(); });
+    assert.equal(state.selectedEvent?.text, 'Original');
+    assert.doesNotMatch(JSON.stringify(state.detail), /Withdrawn summary|Document/);
+    mode = 'missing';
+    await act(async () => { await state.retry(); });
+    assert.equal(state.unavailable, true);
+    assert.equal(state.detail, null);
+    await act(async () => { view.update(createElement(Harness, { key: 'default' })); });
+    assert.equal(state.selectedEvent?.id, 'newer');
+    await act(async () => { state.selectEvent(state.detail!.events[1]!); });
+    await act(async () => { await state.retry(); });
+    assert.equal(state.selectedEvent?.id, 'first');
+  } finally { if (view) await act(async () => view.unmount()); globalThis.fetch = original; }
+});
+
 test('closing/switching/retrying Story aborts older-page requests and cannot leak their failures into the new view', async () => {
   const original = globalThis.fetch;
   let resolveEarlier!: (value: Response) => void;

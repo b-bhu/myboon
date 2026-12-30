@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StoryMarket } from '@myboon/shared/stories';
-import { fetchStoryDetail, fetchStoryQuotes, StoryRequestError } from './stories.api';
-import type { StoryDetail } from './feed.types';
-import { developmentKey, timelinePageSize } from './story-timeline';
+import { fetchStoryDetail, fetchStoryItem, fetchStoryQuotes, StoryRequestError } from './stories.api';
+import type { StoryDetail, StoryEvent } from './feed.types';
+import { developmentKey, reportHistory, timelinePageSize } from './story-timeline';
 
 type Quote = Pick<StoryMarket, 'price' | 'asOf' | 'change24hPct'>;
 
-function withNewerQuotes(detail: StoryDetail, prices: ReadonlyMap<string, Quote>) {
+type LoadedStory = StoryDetail & { detachedId?: string };
+
+function withNewerQuotes(detail: LoadedStory, prices: ReadonlyMap<string, Quote>) {
   const markets = detail.story.markets.map(market => {
     const quote = prices.get(market.symbol);
     if (!quote?.asOf || !quote.price || quote.price <= 0 || Date.parse(quote.asOf) > Date.now()) return market;
@@ -17,12 +19,13 @@ function withNewerQuotes(detail: StoryDetail, prices: ReadonlyMap<string, Quote>
 }
 
 function removed(error: unknown) {
-  return error instanceof StoryRequestError && (error.status === 404 || error.status === 410);
+  return error instanceof StoryRequestError && [400, 401, 403, 404, 410].includes(error.status);
 }
 
 async function readPage(slug: string, limit: number, offset: number, signal: AbortSignal) {
   const page = await fetchStoryDetail(slug, limit, offset, { signal });
-  if (page.story.storySlug !== slug || page.pagination.offset !== offset) throw new Error('Wrong story page');
+  if (page.story.storySlug !== slug) throw new StoryRequestError(404);
+  if (page.pagination.offset !== offset) throw new Error('Wrong story page');
   const { nextOffset, total } = page.pagination;
   if (nextOffset === null || nextOffset <= offset || nextOffset > 10_000 || nextOffset >= total) {
     page.pagination = { ...page.pagination, hasMore: false, nextOffset: null };
@@ -41,14 +44,25 @@ function mergePages(head: StoryDetail, tail?: StoryDetail): StoryDetail {
   return { story: head.story, events, pagination: tail?.pagination ?? head.pagination };
 }
 
-export function useStoryDetail(storySlug: string | undefined) {
-  const [value, setValue] = useState<StoryDetail | null>(null);
-  const latest = useRef<StoryDetail | null>(null);
-  const publish = useCallback((next: StoryDetail | null) => {
+export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?: string }) {
+  const reports = !!reader;
+  const requestedId = reader?.itemId;
+  const [selection, setSelection] = useState<{ key: string; expanded: boolean }>();
+  const chosenKey = useRef<string | undefined>(undefined);
+  const selectEvent = useCallback((event: StoryEvent, expanded = true) => {
+    const key = developmentKey(event);
+    chosenKey.current = key;
+    setSelection({ key, expanded });
+  }, []);
+  const [unavailable, setUnavailable] = useState(false);
+  const [value, setValue] = useState<LoadedStory | null>(null);
+  const latest = useRef<LoadedStory | null>(null);
+  const publish = useCallback((next: LoadedStory | null) => {
     latest.current = next;
     setValue(next);
   }, []);
   const detail = value?.story.storySlug === storySlug ? value : null;
+  const selectedEvent = selection && detail?.events.find(event => developmentKey(event) === selection.key);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [loading, setLoading] = useState(Boolean(storySlug));
   const [error, setError] = useState(false);
@@ -66,31 +80,59 @@ export function useStoryDetail(storySlug: string | undefined) {
     request.current = storySlug ? controller : null;
     const previous = latest.current?.story.storySlug === storySlug ? latest.current : null;
     if (!previous) publish(null);
+    setUnavailable(false);
     setError(false);
     setLoadMoreError(false);
     setLoadingMore(false);
     setLoading(Boolean(storySlug));
     if (!storySlug) return;
+    let confirmed: StoryEvent[] = [];
     try {
       // Rebuild the loaded window from offset zero. A new head can shift every
       // subsequent offset, so never splice a stale tail onto a refreshed head.
-      const target = previous?.events.length ?? 0;
+      const target = (previous?.events.length ?? 0) - (previous?.detachedId ? 1 : 0);
       const limit = Math.min(50, Math.max(timelinePageSize, target));
       const loaded = await readPage(storySlug, limit, 0, signal);
+      const entityId = loaded.story.entityId;
+      if (reports && previous?.story.entityId && entityId !== previous.story.entityId) throw new StoryRequestError(404);
+      if (reports && previous) confirmed = loaded.events;
       while (!signal.aborted && loaded.pagination.hasMore && loaded.pagination.nextOffset !== null &&
           loaded.pagination.nextOffset < target) {
         const offset = loaded.pagination.nextOffset;
         const tail = await readPage(storySlug, Math.min(50, target - offset), offset, signal);
+        if (reports && tail.story.entityId !== entityId) throw new StoryRequestError(404);
         loaded.events.push(...tail.events);
         loaded.pagination = tail.pagination;
       }
       if (signal.aborted) return;
-      const next = mergePages(loaded);
+      const next: LoadedStory = reports ? { ...loaded, events: reportHistory(loaded.events) } : mergePages(loaded);
+      if (reports) {
+        const active = previous?.events.find(item => developmentKey(item) === chosenKey.current);
+        const id = active ? active.id : requestedId;
+        let selected = active ? next.events.find(item => developmentKey(item) === chosenKey.current) :
+          id === undefined ? next.events[0] : next.events.find(item => item.id === id);
+        if (!selected && id !== undefined) {
+          if (!entityId) throw new StoryRequestError(404);
+          selected = await fetchStoryItem(storySlug, entityId, id, signal);
+          if (signal.aborted) return;
+          next.events = reportHistory([...next.events, selected]);
+          if (next.pagination.hasMore) next.detachedId = id;
+        }
+        if (selected && !active) selectEvent(selected);
+      }
       if (previous) setRefreshRevision(revision => revision + 1);
       publish(previous ? withNewerQuotes(next, new Map(previous.story.markets.map(m => [m.symbol, m]))) : next);
     } catch (reason) {
       if (signal.aborted) return;
-      if (removed(reason)) publish(null);
+      if (removed(reason)) {
+        publish(null);
+        setUnavailable(reports && (requestedId !== undefined || !!chosenKey.current));
+      } else if (previous && confirmed.length) {
+        // A later page failing must not restore evidence already withdrawn
+        // on a successfully revalidated page. Keep the prior window and cursor.
+        const replacements = new Map(confirmed.map(event => [developmentKey(event), event]));
+        publish({ ...previous, events: previous.events.map(event => replacements.get(developmentKey(event)) ?? event) });
+      }
       setError(true);
     } finally {
       if (request.current === controller) {
@@ -98,7 +140,7 @@ export function useStoryDetail(storySlug: string | undefined) {
         setLoading(false);
       }
     }
-  }, [storySlug, publish]);
+  }, [storySlug, publish, reports, requestedId, selectEvent]);
 
   useEffect(() => {
     void retry();
@@ -128,13 +170,14 @@ export function useStoryDetail(storySlug: string | undefined) {
         request.current = null;
         setLoadingMore(false);
         publish(null);
+        setUnavailable(reports && !!chosenKey.current);
         setError(true);
       }
       // Keep the last valid quote until it ages out. Price retry stays separate from timeline retry.
     } finally {
       if (quoteRequest.current === controller) quoteRequest.current = null;
     }
-  }, [loading, publish, storySlug]);
+  }, [loading, publish, storySlug, reports]);
 
   const loadEarlierMemories = useCallback(async () => {
     const source = latest.current;
@@ -146,11 +189,25 @@ export function useStoryDetail(storySlug: string | undefined) {
     setLoadMoreError(false);
     try {
       const next = await readPage(storySlug, timelinePageSize, source.pagination.nextOffset, controller.signal);
-      if (!controller.signal.aborted && latest.current) publish(mergePages(latest.current, next));
+      if (controller.signal.aborted || !latest.current) return;
+      if (!reports) return publish(mergePages(latest.current, next));
+      if (source.story.entityId !== next.story.entityId) throw new StoryRequestError(404);
+      const detachedId = source.detachedId;
+      const reached = next.events.some(event => event.id === detachedId);
+      // If the server ran out of pages without returning the direct item,
+      // verify it still exists before treating the history as complete.
+      if (detachedId && !reached && !next.pagination.hasMore && source.story.entityId) {
+        next.events.push(await fetchStoryItem(storySlug, source.story.entityId, detachedId, controller.signal));
+        if (controller.signal.aborted || !latest.current) return;
+      }
+      const events = reportHistory([...latest.current.events, ...next.events]);
+      publish({ story: latest.current.story, events, pagination: next.pagination,
+        detachedId: reached || !next.pagination.hasMore ? undefined : detachedId });
     } catch (reason) {
       if (controller.signal.aborted) return;
       if (removed(reason)) {
         publish(null);
+        setUnavailable(reports && !!chosenKey.current);
         setError(true);
       } else setLoadMoreError(true);
     } finally {
@@ -159,7 +216,8 @@ export function useStoryDetail(storySlug: string | undefined) {
         setLoadingMore(false);
       }
     }
-  }, [publish, storySlug]);
-  return { detail, loading: loading && !detail, error: error && !detail, refreshing: loading && !!detail,
+  }, [publish, storySlug, reports]);
+  return { detail, selectedEvent, selectEvent, expanded: selection?.expanded ?? false, unavailable,
+    loading: loading && !detail, error: error && !detail, refreshing: loading && !!detail,
     refreshRevision, refreshError: error && !!detail, loadingMore, loadMoreError, loadEarlierMemories, refreshMarkets, retry };
 }

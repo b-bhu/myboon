@@ -8,8 +8,10 @@ import { useReading, useReadingKey, useSavedPosts } from './use-timeline';
 import { useReducedMotion } from './use-reduced-motion';
 import { UpdateDetail } from './components/update-detail';
 import { StoryDestinations } from './components/latest-destinations';
+import { StoryReports } from './components/story-reports';
+import { isFeedV5Enabled } from './feed-home';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedSectionState } from './components/feed-section-state';
@@ -20,24 +22,25 @@ import { storyChartTime } from './story-markers';
 import { useStoryDetail } from './use-story-detail';
 import { mergeTimeline, timelinePage, timelinePageSize } from './story-timeline';
 
-/**
- * Topic detail. Real story fields fill the header, latest development and
- * timeline. The price section appears only when the story has linked
- * markets. Causal chain and a separate news list are not
- * returned by the API, so they stay off this screen.
- */
 export default function StoryScreen() {
-  const params = useLocalSearchParams<{ slug?: string | string[]; market?: string | string[] }>();
+  const params = useLocalSearchParams<{ slug?: string | string[]; market?: string | string[]; itemId?: string | string[] }>();
   const slug = Array.isArray(params.slug) ? params.slug[0] : params.slug;
   const marketParam = Array.isArray(params.market) ? params.market[0] : params.market;
-  return <StoryReader key={JSON.stringify([slug, marketParam])} slug={slug} marketParam={marketParam} />;
+  const feedV5 = isFeedV5Enabled();
+  const storageKey = useReadingKey();
+  const itemId = Array.isArray(params.itemId) ? '' : params.itemId;
+  return <StoryReader key={JSON.stringify([slug, marketParam, feedV5 && itemId, feedV5 && storageKey])}
+    slug={slug} marketParam={marketParam} feedV5={feedV5} itemId={itemId} storageKey={storageKey} />;
 }
 
-function StoryReader({ slug, marketParam }: { slug?: string; marketParam?: string }) {
+function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
+  slug?: string; marketParam?: string; feedV5: boolean; itemId?: string; storageKey: string;
+}) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const reader = useStoryDetail(slug, feedV5 ? { itemId } : undefined);
   const { detail, loading, error, loadingMore, loadMoreError, loadEarlierMemories, retry, refreshMarkets,
-    refreshing, refreshError, refreshRevision } = useStoryDetail(slug);
+    refreshing, refreshError, refreshRevision, unavailable } = reader;
   const story = detail?.story ?? null;
   const [symbol, setSymbol] = useState(marketParam);
   const market = story && pickDetailMarket(story.markets, symbol);
@@ -45,6 +48,12 @@ function StoryReader({ slug, marketParam }: { slug?: string; marketParam?: strin
   const now = new Date();
   const focused = useIsFocused();
   useEffect(() => readingAlert('story', focused ? story?.storySlug : undefined), [focused, story?.storySlug]);
+  // Returning from an external document must not restore a stale edition.
+  useEffect(() => {
+    if (!feedV5 || !focused || !story?.storySlug) return;
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') void retry(); });
+    return () => subscription.remove();
+  }, [feedV5, focused, story?.storySlug, retry]);
   const scroll = useRef<ScrollView>(null);
   const [selected, setSelected] = useState<StoryMarker | null>(null);
   const [requestedPage, setRequestedPage] = useState<number | null>(null);
@@ -61,7 +70,7 @@ function StoryReader({ slug, marketParam }: { slug?: string; marketParam?: strin
   }, []);
   const [markers, publish] = useState<StoryMarker[]>([]);
   const [chartY, setChartY] = useState(0);
-  const rows = useMemo(() => mergeTimeline(detail?.events ?? [], markers), [detail?.events, markers]);
+  const rows = useMemo(() => feedV5 ? [] : mergeTimeline(detail?.events ?? [], markers), [feedV5, detail?.events, markers]);
   const { page, items, hasEarlier, selectedId } = timelinePage(rows, requestedPage, selected);
   function scrollToSelection() {
     if (!jumpTo.current) return;
@@ -83,7 +92,6 @@ function StoryReader({ slug, marketParam }: { slug?: string; marketParam?: strin
     scroll.current?.scrollTo({ y: timelineY.current, animated: false });
   }, [page]);
   const [updateId, openPost] = useState<string | null>(null);
-  const storageKey = useReadingKey();
   const [openEvents, setOpenEvents] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
@@ -116,7 +124,7 @@ function StoryReader({ slug, marketParam }: { slug?: string; marketParam?: strin
         }} style={styles.iconButton}>
           <Text style={styles.backGlyph}>‹</Text>
         </Pressable>
-        <Text style={styles.barLabel}>Developing story</Text>
+        <Text style={styles.barLabel}>{feedV5 ? 'Story' : 'Developing story'}</Text>
         <Pressable accessibilityRole="button" accessibilityLabel="Share topic" disabled={!story} onPress={share} style={styles.iconButton}>
           <Text style={styles.shareGlyph}>↑</Text>
         </Pressable>
@@ -144,17 +152,23 @@ function StoryReader({ slug, marketParam }: { slug?: string; marketParam?: strin
             </View>)}
           </View>
         ) : null}
-        {error && !detail ? (
+        {unavailable ? <>
+          <FeedSectionState title="This update is unavailable" />
+          <Pressable accessibilityRole="button" accessibilityLabel="Open Stories" style={styles.loadEarlier}
+            onPress={() => router.replace({ pathname: '/feed', params: { tab: 'Stories' } })}>
+            <Text style={styles.loadEarlierLabel}>Open Stories</Text>
+          </Pressable>
+        </> : error && !detail ? (
           <FeedSectionState title="Story unavailable" text="This story could not be loaded. If you are offline, reconnect and try again." onRetry={retry} />
         ) : null}
         {!story && !loading && !error ? <FeedSectionState title="Story unavailable" text="This story could not be loaded." /> : null}
         {story ? (
           <>
             <View style={styles.intro}>
-              <View style={styles.kicker}>
+              {!feedV5 ? <View style={styles.kicker}>
                 <Text style={styles.kickerText} numberOfLines={1}>{storyCountLabel(story.eventCount)}</Text>
                 <Text style={styles.kickerText} numberOfLines={1}>{storyAge(story.updatedAt, now)}</Text>
-              </View>
+              </View> : null}
               <Text accessibilityRole="header" style={styles.title}>{story.name}</Text>
             </View>
             {refreshError ? <FeedSectionState title="Couldn’t refresh this story" text="Showing the last loaded updates." onRetry={retry} /> : null}
@@ -162,13 +176,15 @@ function StoryReader({ slug, marketParam }: { slug?: string; marketParam?: strin
               <StoryMarketsSection onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
                 story={story} market={market} onMarketChange={setSymbol} selected={selected} select={select}
                 publish={publish} openPost={openPost} active={focused && !updateId} />
-              {selectedId ? <Pressable accessibilityRole="button" accessibilityLabel="View selected update in timeline" style={styles.readMoreHit} onPress={() => {
+              {!feedV5 && selectedId ? <Pressable accessibilityRole="button" accessibilityLabel="View selected update in timeline" style={styles.readMoreHit} onPress={() => {
                 jumpTo.current = selectedId;
                 pendingPage.current = null;
                 setRequestedPage(null);
                 scrollToSelection();
               }}><Text style={styles.readMore}>View in timeline ↓</Text></Pressable> : null}
             </View> : null}
+            {feedV5 ? <StoryReports reader={reader} itemId={itemId}
+              scrollTo={y => scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false })} /> : <>
             <StoryDestinations slug={story.storySlug} name={story.name} asset={asset} active={focused && !updateId} />
             <AlertSettings slug={story.storySlug} name={story.name} />
             <View style={styles.sectionHead} onLayout={event => { timelineY.current = event.nativeEvent.layout.y; }}>
@@ -218,6 +234,7 @@ function StoryReader({ slug, marketParam }: { slug?: string; marketParam?: strin
                 <Text style={styles.loadEarlierLabel}>{loadingMore ? 'Loading…' : 'Load earlier'}</Text>
               </Pressable>
             ) : null}
+            </>}
           </>
         ) : null}
       </ScrollView>
