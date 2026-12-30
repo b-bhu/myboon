@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { coinIdentity, eligibleActionKinds, SOL_MINT, SOL_POOL } from '@myboon/shared/latest-updates';
 import { resolveActions } from './takeAction.routes';
+import { reviewedStoryAsset, storyActionContext, storyTargets } from './story-action';
 
 function asset(key: string) {
   return { ...coinIdentity(key)!, actions: eligibleActionKinds(key), chart: null };
@@ -29,4 +30,32 @@ test('a pool needs three distinct Solana addresses and a question cannot carry a
     { ...question, mint: SOL_MINT }, { ...question, symbol: 'SOL' }, { ...question, endDate: '2000-01-01' },
   ]), []);
   assert.deepEqual(resolveActions(undefined, [question])[0]?.route.params, { slug: question.id });
+});
+
+test('Story actions use the selected registry binding and current chain access, never generic browsing', () => {
+  const instrument = { provider: 'coingecko', market: 'spot', currency: 'USD', baseUnit: 'SOL', instrumentId: 'solana' } as const;
+  const link = { role: 'primary', assetId: 'asset-1', symbol: 'SOL', name: 'Solana', type: 'crypto', instrument } as const;
+  const bound = storyActionContext('solana', 'report-1', link, Date.now())!;
+  const selected = reviewedStoryAsset(bound);
+  assert.equal(selected?.mint, SOL_MINT);
+  for (const invalid of [
+    { ...link, symbol: 'WSOL' }, { ...link, instrument: { ...instrument, baseUnit: 'WSOL' } },
+    { ...link, instrument: { ...instrument, instrumentId: 'wrapped-solana' } },
+    { ...link, instrument: { ...instrument, network: 'other', contract: SOL_MINT } },
+    { ...link, instrument: { ...instrument, network: 'solana', contract: SOL_POOL } },
+  ]) assert.equal(reviewedStoryAsset(storyActionContext('solana', undefined, invalid, Date.now())), undefined);
+  assert.equal(reviewedStoryAsset({ ...bound, link: { ...bound.link, assetId: 'another' } }), undefined);
+  const question = { kind: 'prediction', label: 'Question?', id: 'question',
+    conditionId: '0x' + 'a'.repeat(64), endDate: '2099-01-01T00:00:00Z' } as const;
+  const perps = { kind: 'perps', label: 'SOL perpetual', symbol: 'SOL-PERP' } as const;
+  const data = { actions: [perps, question], related: [], failed: [], partial: false };
+  const all = { solana: true, polygon: true };
+  assert.deepEqual(storyTargets(selected, data, { solana: false, polygon: false }), []);
+  assert.deepEqual(storyTargets(selected, data, { ...all, polygon: false }).map(t => t.app), ['phoenix']);
+  assert.deepEqual(storyTargets(undefined, data, all).map(t => t.route.params), [{ slug: 'question' }]);
+  const specific = { ...question, outcome: 'YES' };
+  for (const actions of [[], [specific], [question, question], [{ ...question, endDate: '2000-01-01' }],
+    [{ ...question, conditionId: 'ambiguous' }], [perps, { ...perps, symbol: 'WSOL-PERP' }]]) {
+    assert.deepEqual(storyTargets(selected, { ...data, actions }, all), []);
+  }
 });

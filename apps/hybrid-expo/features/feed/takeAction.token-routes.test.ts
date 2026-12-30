@@ -2,6 +2,25 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { tokenTradeRoutes } from './takeAction.routes';
+import { SOL_MINT, SOL_POOL, editorialIdentities, eligibleActionKinds } from '@myboon/shared/latest-updates';
+import { storyTargets } from './story-action';
+
+test('Story token actions preserve approved routes and identities when rechecking a changed pool pair', () => {
+  const selected = { ...editorialIdentities.find(i => i.assetKey === 'solana')!, actions: eligibleActionKinds('solana'), chart: null };
+  const pairMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const targets = (pair: string) => storyTargets(selected, { actions: [
+    { kind: 'swap', label: 'Swap', mint: SOL_MINT },
+    { kind: 'spot', label: 'Spot', mint: SOL_MINT },
+    { kind: 'pool', label: 'Pool', id: SOL_POOL, mint: SOL_MINT, pairMint: pair },
+  ], related: [], partial: false, failed: [] }, { solana: true, polygon: false });
+  assert.deepEqual(targets(pairMint).map(t => t.route), [
+    { pathname: '/swap', params: { mode: 'buy', token: SOL_MINT, caller: 'feed' } },
+    { pathname: '/spot', params: { token: SOL_MINT } },
+    { pathname: '/markets/meteora/[poolAddress]', params: { poolAddress: SOL_POOL } },
+  ]);
+  assert.equal(targets(SOL_MINT).length, 2);
+  assert.notEqual(targets(pairMint)[2]?.identity, targets('11111111111111111111111111111111')[2]?.identity);
+});
 
 // Canonical wrapped-SOL mint (NATIVE_SOL_MINT in features/swap); matches the
 // mint shape SpotScreen.tsx:17 gates on.

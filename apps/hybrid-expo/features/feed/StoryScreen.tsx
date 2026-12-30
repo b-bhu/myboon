@@ -8,6 +8,7 @@ import { useReading, useReadingKey, useSavedPosts } from './use-timeline';
 import { useReducedMotion } from './use-reduced-motion';
 import { UpdateDetail } from './components/update-detail';
 import { StoryDestinations } from './components/latest-destinations';
+import { StoryActionFooter } from './components/story-action-footer';
 import { StoryReports } from './components/story-reports';
 import { StoryAssetTabs, useStoryAssets } from './components/story-assets';
 import { isFeedV5Enabled } from './feed-home';
@@ -255,6 +256,9 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
           </>
         ) : null}
       </ScrollView>
+      {feedV5 && story && !unavailable ? <StoryActionFooter slug={story.storySlug} entityId={story.entityId ?? ''}
+        active={focused && !updateId} context={actionContext} itemId={reader.selectedEvent?.itemId}
+        revision={reader.selectionRevision} /> : null}
       <View style={{ height: insets.bottom }} />
       {story && updateId ? <OriginalUpdate key={JSON.stringify([storageKey, updateId])} id={updateId} storySlug={story.storySlug}
         storageKey={storageKey} active={focused} onClose={() => openPost(null)} /> : null}
