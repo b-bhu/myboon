@@ -199,6 +199,62 @@ test('Discover and Trending reject resolved and timestamp-closed v2 questions an
   assert.equal(previewFor(parent.items.find(item => item.id === '6')!, Date.parse(first)), null);
 });
 
+async function liveFixture(score?: string | null, period = '2H') {
+  const raw = {
+    ...event(55), slug: 'cs2-5s-lvg-2026-12-30', title: '5star vs. Lynn Vision',
+    live: true, score, period, volume24hr: 300,
+    markets: fixture().map(m => ({ ...m, gameStartTime: '2020-01-01T10:00:00Z' })),
+  };
+  const sdk = createPublicClient({ fetch: async () => Response.json(raw) });
+  return sdk.fetchEvent({ id: '55' });
+}
+
+test('Discover omits missing, placeholder and incomplete live scores and keeps the fixture', async () => {
+  const now = Date.now();
+  for (const score of ['missing,missing', '  ', 'placeholder', '2-', '-1', '2', '8-13,missing,NA|0-2|Bo3']) {
+    const match = previewFor(await liveFixture(score), now);
+    assert.ok(match && match.type === 'match', String(score));
+    assert.equal(match.score, undefined, String(score));
+    assert.equal(match.period, '2H');
+    assert.equal(match.status, 'live');
+    assert.equal(match.slug, 'cs2-5s-lvg-2026-12-30');
+    assert.equal(match.id, '55');
+  }
+  const absent = previewFor(await liveFixture(null), now);
+  assert.ok(absent && absent.type === 'match');
+  assert.equal(absent.score, undefined);
+  assert.equal(absent.period, '2H');
+  assert.equal(absent.status, 'live');
+});
+
+test('Discover keeps a verified zero and a supported multi-part live score', async () => {
+  const now = Date.now();
+  for (const score of ['0-0', '2-1', '0-6, 0-0', '7-6(7-5), 5-1', '000-000|0-0|Bo3']) {
+    const match = previewFor(await liveFixture(score), now);
+    assert.ok(match && match.type === 'match', score);
+    assert.equal(match.score, score);
+    assert.equal(match.period, '2H');
+    assert.equal(match.status, 'live');
+  }
+});
+
+test('a valid then invalid then valid score refresh restores the same live fixture', async () => {
+  const now = Date.now();
+  const first = previewFor(await liveFixture('2-1'), now);
+  const invalid = previewFor(await liveFixture('missing,missing'), now);
+  const restored = previewFor(await liveFixture('0-0'), now);
+  assert.ok(first && first.type === 'match' && invalid && invalid.type === 'match' && restored && restored.type === 'match');
+  assert.equal(first.score, '2-1');
+  assert.equal(invalid.score, undefined);
+  assert.equal(restored.score, '0-0');
+  for (const match of [first, invalid, restored]) {
+    assert.equal(match.id, '55');
+    assert.equal(match.slug, 'cs2-5s-lvg-2026-12-30');
+    assert.equal(match.status, 'live');
+    assert.equal(match.period, '2H');
+  }
+});
+
 test('multi-market questions open an exact grouped line with both assets, including No-first ordering', async () => {
   const question = { ...event(81), markets: [
     { ...contract(82, 'one'), outcomes: '["No","Yes"]', volume24hr: 15 },

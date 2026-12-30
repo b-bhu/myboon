@@ -36,6 +36,31 @@ test('without BTC, the first fixture and two distinct questions win by event vol
   assert.deepEqual(discoverHome(pool.filter(i => i.id !== '1'), now, true).featured.map(i => i.id), ['2', 'a', 'c']);
 });
 
+test('a live fixture stays grouped when its score is missing, zero or restored after an invalid update', () => {
+  const live = (score?: string): FixturePreview => ({
+    ...game('55', 200, now - 30_000, 'live'), score, period: '2H',
+  });
+  const grouped = (item: FixturePreview) => discoverHome([item], now, true).groups.get('nhl')?.[0];
+  const missing = grouped(live());
+  assert.equal(missing?.id, '55');
+  assert.equal(missing?.score, undefined);
+  assert.equal(missing?.period, '2H');
+  assert.equal(currentStatus(missing!, now, true), 'live');
+  const zero = grouped(live('0-0'));
+  assert.equal(zero?.score, '0-0');
+  const multi = grouped(live('0-6, 0-0'));
+  assert.equal(multi?.score, '0-6, 0-0');
+  const observed = grouped(live('missing,missing'));
+  assert.equal(observed?.id, '55');
+  assert.equal(currentStatus(observed!, now, true), 'live');
+  const incomplete = grouped(live('2-'));
+  assert.equal(incomplete?.id, '55');
+  const restored = grouped(live('2-1'));
+  assert.equal(restored?.id, '55');
+  assert.equal(restored?.score, '2-1');
+  assert.equal(currentStatus(restored!, now, true), 'live');
+});
+
 test('disconnect, missing verification, elapsed kickoff and stale play never imply live or final', async () => {
   const event = {
     id: '1', slug: 'btc-updown-5m-test', active: true, closed: false,
