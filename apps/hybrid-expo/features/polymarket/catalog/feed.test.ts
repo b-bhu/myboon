@@ -211,7 +211,7 @@ async function liveFixture(score?: string | null, period = '2H') {
 
 test('Discover omits missing, placeholder and incomplete live scores and keeps the fixture', async () => {
   const now = Date.now();
-  for (const score of ['missing,missing', '  ', 'placeholder', '2-', '-1', '2', '8-13,missing,NA|0-2|Bo3']) {
+  for (const score of ['missing,missing', '  ', 'placeholder', '2-', '-1', '2']) {
     const match = previewFor(await liveFixture(score), now);
     assert.ok(match && match.type === 'match', String(score));
     assert.equal(match.score, undefined, String(score));
@@ -235,6 +235,24 @@ test('Discover keeps a verified zero and a supported multi-part live score', asy
     assert.equal(match.score, score);
     assert.equal(match.period, '2H');
     assert.equal(match.status, 'live');
+  }
+});
+
+test('Discover keeps real Counter-Strike map and series scores after trailing placeholders', async () => {
+  const now = Date.now();
+  const cases = [
+    ['5-2,missing,missing|0-0|Bo3', '5-2|0-0|Bo3'],
+    ['8-13,missing,NA|0-2|Bo3', '8-13|0-2|Bo3'],
+    ['missing,missing|0-0|Bo3', '0-0|Bo3'],
+    ['missing,5-2|0-0|Bo3', '0-0|Bo3'],
+  ] as const;
+  for (const [raw, shown] of cases) {
+    const match = previewFor(await liveFixture(raw), now);
+    assert.ok(match && match.type === 'match', raw);
+    assert.equal(match.score, shown, raw);
+    assert.equal(match.period, '2H');
+    assert.equal(match.status, 'live');
+    assert.equal(match.slug, 'cs2-5s-lvg-2026-12-30');
   }
 });
 

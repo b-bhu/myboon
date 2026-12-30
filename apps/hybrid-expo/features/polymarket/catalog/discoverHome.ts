@@ -46,11 +46,36 @@ const scoreSeries = /^bo\d+$/i;
 export function verifiedScore(value?: string | null) {
   const score = value?.trim();
   if (!score) return undefined;
-  const parts = score.split(/[|,]/).map(part => part.trim());
-  if (parts.some(part => !part || scoreSentinel.test(part))) return undefined;
-  if (!parts.some(part => scorePair.test(part))) return undefined;
-  if (parts.some(part => !scorePair.test(part) && !scoreSeries.test(part))) return undefined;
-  return score;
+  const kept: string[] = [];
+  let sawPair = false;
+  let stripped = false;
+  for (const segment of score.split('|')) {
+    const entries = segment.split(',').map(part => part.trim());
+    if (entries.some(part => !part)) return undefined;
+    if (entries.some(part => !scorePair.test(part) && !scoreSeries.test(part) && !scoreSentinel.test(part))) {
+      return undefined;
+    }
+    if (entries.length === 1 && scoreSeries.test(entries[0])) {
+      kept.push(entries[0]);
+      continue;
+    }
+    const firstPlaceholder = entries.findIndex(part => scoreSentinel.test(part));
+    if (firstPlaceholder === -1) {
+      if (!entries.every(part => scorePair.test(part))) return undefined;
+      kept.push(entries.join(', '));
+      sawPair = true;
+      continue;
+    }
+    stripped = true;
+    if (entries.slice(firstPlaceholder).some(part => !scoreSentinel.test(part))) continue;
+    const leading = entries.slice(0, firstPlaceholder);
+    if (!leading.length) continue;
+    if (!leading.every(part => scorePair.test(part))) return undefined;
+    kept.push(leading.join(', '));
+    sawPair = true;
+  }
+  if (!sawPair) return undefined;
+  return stripped ? kept.join('|') : score;
 }
 
 export function fixtureStart(event: Match) {

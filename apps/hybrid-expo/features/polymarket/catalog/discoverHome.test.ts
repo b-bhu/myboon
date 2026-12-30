@@ -65,6 +65,10 @@ test('a live fixture stays grouped when its score is missing, zero or restored a
   assert.equal(verifiedScore('0-0'), '0-0');
   assert.equal(verifiedScore('0-6, 0-0'), '0-6, 0-0');
   assert.equal(verifiedScore('7-6(7-5), 5-1'), '7-6(7-5), 5-1');
+  assert.equal(verifiedScore('5-2,missing,missing|0-0|Bo3'), '5-2|0-0|Bo3');
+  assert.equal(verifiedScore('8-13,missing,NA|0-2|Bo3'), '8-13|0-2|Bo3');
+  assert.equal(verifiedScore('missing,missing|0-0|Bo3'), '0-0|Bo3');
+  assert.equal(verifiedScore('missing,5-2|0-0|Bo3'), '0-0|Bo3');
 });
 
 test('disconnect, missing verification, elapsed kickoff and stale play never imply live or final', async () => {
