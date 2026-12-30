@@ -395,7 +395,7 @@ test('rollback exposes unresolved operations only to their owner and permits che
   assert.deepEqual(h.operations, []);
 });
 
-test('legacy API rejects a lost FOK, exact cancellation and claim after rollback, including missing or corrupt storage', async t => {
+function legacySdk(t: TestContext) {
   const api = protectedSdk(t);
   const disk = store();
   const key = require.resolve('@react-native-async-storage/async-storage');
@@ -403,6 +403,39 @@ test('legacy API rejects a lost FOK, exact cancellation and claim after rollback
   require.cache[key] = { loaded: true, exports: { default: disk } } as NodeModule;
   t.after(() => { if (previous) require.cache[key] = previous; else delete require.cache[key]; });
   const journal = guard.createOperationGuard(disk, yes);
+  return { api, journal, disk };
+}
+
+test('a pending setup prevents legacy FOK and GTC allowance recovery until the grant is verified', async t => {
+  const { api, journal, disk } = legacySdk(t);
+  const setup = { owner, kind: 'setup' as const, subject: 'allowance', target };
+  const submitted = await journal.start(setup, null, yes, async request => {
+    await request.beforeDispatch({ transactionId: 'approval' });
+    return 'pending';
+  });
+  assert(submitted);
+  const writes: string[] = [];
+  const client = {
+    account: owner, estimateMarketPrice: async () => .5,
+    placeMarketOrder: async () => { writes.push('market'); return { ok: true, status: 'matched' }; },
+    placeLimitOrder: async () => { writes.push('limit'); return { ok: true, status: 'live' }; },
+    waitForOrderFillSettlement: async () => {},
+  } as unknown as SecureClient;
+  const fok = { tokenID: target.assetId, side: 'BUY' as const, price: .5, amount: 3, orderType: 'FOK' as const };
+  const gtc = { tokenID: 'different-asset', side: 'SELL' as const, price: .5, size: 6, orderType: 'GTC' as const };
+  assert.equal((await api.placeBet(client, fok)).code, 'RECOVERY_REQUIRED');
+  assert.equal((await api.placeBet(client, gtc)).code, 'RECOVERY_REQUIRED');
+  assert.deepEqual(writes, []);
+  const rollback = guard.createOperationGuard(disk, () => false);
+  await rollback.check(setup, submitted.id, yes, async () => 'completed');
+  assert.deepEqual(writes, [], 'a successful status check cannot trigger a submission');
+  assert.equal((await api.placeBet(client, fok)).success, true);
+  assert.equal((await api.placeBet(client, gtc)).success, true);
+  assert.deepEqual(writes, ['market', 'limit']);
+});
+
+test('legacy API rejects a lost FOK, exact cancellation and claim after rollback, including missing or corrupt storage', async t => {
+  const { api, journal, disk } = legacySdk(t);
   await journal.start(buy, null, yes, async ctx => {
     await ctx.beforeDispatch({ orderType: 'FOK' });
     throw Error('lost ACK');

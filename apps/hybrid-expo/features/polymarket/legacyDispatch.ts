@@ -17,6 +17,9 @@ export function legacyConflict(rows: OperationAttempt[], action: Action) {
       return row.kind === 'claim' && (row.target?.conditionId ?? row.subject).toLowerCase() === action.claim.toLowerCase();
     }
     if (action === 'setup') return row.kind === 'setup';
+    // Both SDK place*Order paths can recover an allowance by issuing a
+    // grant. Do not let them repeat an unverified approval after rollback.
+    if (action === 'order' && row.kind === 'setup') return true;
     if (action === 'deposit') return row.kind === 'move';
     // An unacknowledged FOK may already have consumed cash or inventory.
     // Neither an empty open-order page nor an old wallet balance clears it.
