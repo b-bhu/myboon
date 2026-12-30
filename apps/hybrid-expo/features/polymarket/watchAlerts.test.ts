@@ -572,6 +572,77 @@ test('a mounted Watchlist reviews replacements, handles Back, and keeps alerts a
   assert.ok(!find('Watchlist alerts'));
 });
 
+test('a live book older than subscribe still yields a probability reading, while a stale book does not', async t => {
+  time(t);
+  const event = await fixture();
+  const contract = feeds.alertContract(side, event, event, now);
+  t.mock.method(client, 'fetchOrderBooks', async () => []);
+  let socket!: ReadableStreamDefaultController<unknown>;
+  t.mock.method(client, 'subscribe', async () => {
+    const source = new ReadableStream({ start: controller => { socket = controller; } });
+    return { [Symbol.asyncIterator]: () => source.values(), close: async () => {} };
+  });
+  const received: Array<number | null> = [];
+  const stop = feeds.watchAlertQuotes([{ subject: side, kind: 'probability', contract }], null,
+    (_, sample) => { received.push(sample?.value ?? null); });
+  t.after(stop);
+  await flush();
+  const book = (timestamp: number) => ({
+    type: 'book', payload: { assetId: '101', conditionId: condition, timestamp,
+      sequence: { epoch: 'a', value: timestamp }, bids: [{ price: '0.34', size: '4' }],
+      asks: [{ price: '0.36', size: '8' }] },
+  });
+  socket.enqueue(book(now - 15_001));
+  await flush();
+  t.mock.timers.tick(120);
+  await flush();
+  assert.equal(received.at(-1) ?? null, null, 'a book older than the freshness window cannot qualify');
+  socket.enqueue(book(now - 2_000));
+  await flush();
+  t.mock.timers.tick(120);
+  await flush();
+  assert.equal(received.at(-1), 35, 'a live book from 2s before subscribe is still a fresh reading');
+});
+
+test('a TWAP named feed allows Price to save from a live update and still rejects snapshots and the wrong source', async t => {
+  time(t);
+  const twap = await fixture(true, { resolutionSource: 'https://data.chain.link/streams/btc-usd-twap-60s-streams' });
+  const contract = feeds.alertContract(fast, twap, twap, now);
+  assert.equal(contract.round?.source, 'chainlink');
+  const input: feeds.Input = { subject: fast, kind: 'price', contract };
+  const received: number[] = [];
+  const topics: string[] = [];
+  const secure = {
+    async subscribe(rows: { topic: string; symbols: string[]; onSubscribed: () => void }[]) {
+      topics.push(rows[0].topic);
+      assert.deepEqual(rows[0].symbols, ['btcusd']);
+      rows[0].onSubscribed();
+      return {
+        close: async () => {},
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'subscribe', topic: 'prices.crypto.twap', payload: {
+            symbol: 'btcusd', source: 'chainlink', windowSeconds: 60,
+            data: [{ timestamp: now, value: '79999.00' }],
+          } };
+          yield { type: 'update', topic: 'prices.crypto.twap', payload: {
+            symbol: 'btcusd', source: 'binance', value: '80010.00', timestamp: now + 10, windowSeconds: 60,
+          } };
+          yield { type: 'update', topic: 'prices.crypto.twap', payload: {
+            symbol: 'btcusd', source: 'chainlink', value: '80000.22', timestamp: now + 20, windowSeconds: 60,
+          } };
+        },
+      };
+    },
+  } as unknown as SecureClient;
+  const stop = feeds.watchAlertQuotes([input], secure, (_, price) => { if (price) received.push(price.value); });
+  await flush();
+  stop();
+  assert.deepEqual(topics, ['prices.crypto.twap']);
+  assert.deepEqual(received, [80000.22]);
+  const wrong = await fixture(true, { resolutionSource: 'https://data.chain.link/streams/eth-usd-twap-60s-streams' });
+  assert.equal(feeds.alertContract(fast, wrong, wrong, now).round?.source, null);
+});
+
 test('the application listener stays inert behind the preview gate and tears down on background and owner change', async t => {
   const f = navigationFixture();
   let enabled = false;
