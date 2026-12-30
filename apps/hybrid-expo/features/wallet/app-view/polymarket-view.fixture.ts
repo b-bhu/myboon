@@ -20,7 +20,7 @@ const waiting: OpenOrder = {
 
 // Mount the shell, venue, tab builders and accessible tab controls together.
 // Stub account reads, native hosts and all operations that require a wallet.
-export function polymarketView(realPositions = false, realCards = false, preview = false) {
+export function polymarketView(realPositions = false, realCards = false, preview = false, ProfileOperations: unknown = () => null) {
   const bars: string[] = [];
   const bodies: string[] = [];
   const markets: string[] = [];
@@ -57,7 +57,7 @@ export function polymarketView(realPositions = false, realCards = false, preview
       ActionTray: (props: Props) => props.visible && React.createElement('Tray', props, props.children as React.ReactNode),
     },
     '@/features/polymarket/navigationSession': { isPolymarketPreviewEnabled: () => preview },
-    '@/features/polymarket/TradingConfirmation': { operationsEnabled: () => false, ProfileOperations: () => null },
+    '@/features/polymarket/TradingConfirmation': { operationsEnabled: () => false, ProfileOperations },
     '@/features/polymarket/position/positionLink': require('../../polymarket/position/positionLink'),
     '@/theme': { semantic: { background: {}, text: {}, border: {}, sentiment: {} }, tokens: { colors: {} } },
     '@/features/swap/swap.theme': { swapTheme: {} },
@@ -73,7 +73,7 @@ export function polymarketView(realPositions = false, realCards = false, preview
     '@/hooks/usePolymarketWallet': {
       usePolymarketWallet: () => ({
         signer: { descriptor: { address: 'owner' } }, isReady: data.account === 'ready',
-        polygonAddress: 'owner', tradingAddress: data.deposit, client: realPositions ? data.client : { account: { wallet: data.deposit } },
+        polygonAddress: 'owner', tradingAddress: data.deposit, client: realPositions ? data.client : { account: { wallet: data.deposit, signer: 'owner' } },
         canSignLocally: true, disable: forbidden, enable: forbidden,
       }),
     },

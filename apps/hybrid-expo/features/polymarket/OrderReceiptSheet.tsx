@@ -19,7 +19,7 @@ import { OrderManager } from './OrderManager';
 
 type Account = { client: SecureClient; owner: OperationOwner };
 type Entry = Account & { attempt: OperationAttempt };
-type Props = Entry & { close(): void; onOpenOrder?: (id: string) => void };
+type Props = Entry & { close(): void; onOpenOrder?: (id: string) => void; recoveryOnly?: boolean };
 const Show = createContext<((entry: Entry) => void) | null>(null);
 export const useOrderReceipt = () => useContext(Show);
 
@@ -43,7 +43,7 @@ function AfterOrder(props: Props) {
   return same ? <OrderReceiptSheet {...props} /> : null;
 }
 
-export function OrderReceipts({ client, owner, rows }: Account & { rows: OperationAttempt[] }) {
+export function OrderReceipts({ client, owner, rows, recoveryOnly }: Account & { rows: OperationAttempt[]; recoveryOnly?: boolean }) {
   const [id, select] = useState<string>();
   const [count, more] = useState(4);
   const triggers = useRef(new Map<string, View>());
@@ -73,7 +73,7 @@ export function OrderReceipts({ client, owner, rows }: Account & { rows: Operati
     {count < receipts.length && <Pressable accessibilityRole="button" style={s.link} onPress={() => more(n => n + 8)}>
       <Text style={s.text}>More receipts</Text>
     </Pressable>}
-    {!!selected && <OrderReceiptSheet owner={owner} client={client} attempt={selected} close={close} />}
+    {!!selected && <OrderReceiptSheet owner={owner} client={client} attempt={selected} close={close} recoveryOnly={recoveryOnly} />}
   </View>;
 }
 
@@ -98,7 +98,7 @@ export function OrderReceiptSheet(props: Props) {
     onOpenOrder={props.onOpenOrder ? id => { props.close(); props.onOpenOrder?.(id); } : manage} />;
 }
 
-function ReadReceipt({ owner, client, attempt, close, onOpenOrder }: Props) {
+function ReadReceipt({ owner, client, attempt, close, onOpenOrder, recoveryOnly }: Props) {
   const router = useRouter();
   const target = attempt.target!;
   const id = attempt.orderId;
@@ -155,11 +155,11 @@ function ReadReceipt({ owner, client, attempt, close, onOpenOrder }: Props) {
     go();
   };
   return <OrderReceiptDetail {...{ attempt, receipt, market, read, refresh, close }}
-    marketLink={() => open(() => router.push(getPolymarketInspectionHref(target)))}
-    positionLink={receipt.filled ? () => open(() => router.push(ownedPositionHref({
+    marketLink={recoveryOnly ? undefined : () => open(() => router.push(getPolymarketInspectionHref(target)))}
+    positionLink={!recoveryOnly && receipt.filled ? () => open(() => router.push(ownedPositionHref({
       proxyWallet: wallet, conditionId: target.conditionId, asset: target.assetId,
     }))) : undefined}
-    orderLink={onOpenOrder && id && receipt.remainder === 'resting' ?
+    orderLink={!recoveryOnly && onOpenOrder && id && receipt.remainder === 'resting' ?
       () => { if (matchesOwner(client, owner)) onOpenOrder(id); } : undefined} />;
 }
 

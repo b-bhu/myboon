@@ -5,6 +5,7 @@ import { resolveApiBaseUrl, fetchWithTimeout } from '@/lib/api';
 import { normalizePolymarketError } from './polymarket.errors';
 import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
 import { validGtd } from './datedOrder';
+import { legacyAllowed, recoveryRequired } from './legacyDispatch';
 import type { DispatchContext, OperationAttempt, OperationOwner, OperationResult } from './operationGuard';
 import type { OrderEvidence } from './orderReceipt';
 import type { OrderSnapshot } from './orderLifecycle';
@@ -237,6 +238,7 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
       return { success: false, status: 'not_filled', code: 'INVALID_EXPIRATION',
         error: 'Dated orders require a verified expiry at least 3 minutes ahead.' };
     }
+    const { signer, wallet } = client.account;
     const isMarket = params.orderType === 'FOK' || params.orderType === 'FAK';
     let estimatedPrice: number | undefined;
     if (isMarket) {
@@ -265,6 +267,9 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
           estimatedPrice,
         };
       }
+    }
+    if (!(await legacyAllowed(client, 'order', { signer, wallet }))) {
+      return { success: false, status: 'failed', code: 'RECOVERY_REQUIRED', error: recoveryRequired };
     }
     const response = isMarket
       ? await client.placeMarketOrder(params.side === 'BUY'
@@ -439,18 +444,21 @@ async function listOrders(client: SecureClient, owner?: string): Promise<OpenOrd
 
 export async function fetchOpenOrders(client: SecureClient, includeUnverified = false): Promise<OrderSnapshot> {
   if (process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW !== '1') return listOrders(client);
-  // Only the preview consumes the shared operation log. Sizing reads fail
-  // closed. Profile and review surfaces can opt into visibly stale rows.
-  const { readOrderSnapshot } = await import('./orderSource');
-  const rows = await readOrderSnapshot(client, owner => listOrders(client, owner), id => fetchOpenOrder(client, id));
+  const rows = await reconciledOrders(client);
   if (rows.incomplete && !includeUnverified) throw Error('Open orders pending verification');
   return rows;
 }
 
-export async function fetchOpenOrder(client: SecureClient, orderId: string): Promise<OpenOrder> {
+// A rollback can still require authoritative evidence for a prior cancel.
+export async function reconciledOrders(client: SecureClient): Promise<OrderSnapshot> {
+  const { readOrderSnapshot } = await import('./orderSource');
+  return readOrderSnapshot(client, owner => listOrders(client, owner), id => fetchOpenOrder(client, id, true));
+}
+
+export async function fetchOpenOrder(client: SecureClient, orderId: string, verifyOwner = false): Promise<OpenOrder> {
   const typedOrderId = orderId as Parameters<SecureClient['fetchOrder']>[0]['orderId'];
   const preview = process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW === '1';
-  const owner = preview && client.account.wallet.toLowerCase();
+  const owner = (preview || verifyOwner) && client.account.wallet.toLowerCase();
   const row = await client.fetchOrder({ orderId: typedOrderId });
   if (row.id !== orderId || (owner && (row.makerAddress?.toLowerCase() !== owner ||
       client.account.wallet.toLowerCase() !== owner))) throw Error('Wrong order or wallet');
@@ -500,6 +508,9 @@ export async function cancelOrder(
   orderId: string,
   authorized?: () => boolean,
 ): Promise<{ ok: boolean; error?: string; rejected?: boolean } & PolymarketOperationMeta> {
+  if (process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW !== '1' && !(await legacyAllowed(client, { cancel: orderId }))) {
+    return { ok: false, status: 'failed', code: 'RECOVERY_REQUIRED', error: recoveryRequired };
+  }
   if ((process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW === '1' || authorized) && !authorized?.()) {
     return { ok: false, status: 'failed', error: 'Review this order first.' };
   }
@@ -1217,6 +1228,11 @@ export async function preparePolymarketWithdrawal(
   if (!Number.isFinite(params.amount) || params.amount <= 0) {
     throw new Error('Enter a valid withdrawal amount.');
   }
+  // Legacy Settings can open a withdrawal without going through Wallet Move.
+  // Stop before creating its separate submission-tracking record.
+  if (process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW !== '1' && !(await legacyAllowed(client, 'withdraw'))) {
+    throw Error(recoveryRequired);
+  }
   // Re-quote at submission time. The modal's quote is only for review.
   const { asset, quote } = await fetchWithdrawalQuote(params.amount, params.solanaAddress);
   const bridgeAddress = await fetchExpectedWithdrawBridgeAddress(client, params, asset);
@@ -1224,10 +1240,13 @@ export async function preparePolymarketWithdrawal(
 }
 
 /** Submit without waiting so the caller can durably save the handle first. */
-export function submitPreparedWithdrawal(
+export async function submitPreparedWithdrawal(
   client: SecureClient,
   prepared: PreparedWithdrawal,
 ): Promise<TransactionHandle> {
+  if (process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW !== '1' && !(await legacyAllowed(client, 'withdraw'))) {
+    throw Error(recoveryRequired);
+  }
   return client.transferErc20({
     tokenAddress: POLYMARKET_PUSD,
     recipientAddress: prepared.bridgeAddress,
@@ -1268,6 +1287,9 @@ export async function redeemPosition(
   position: RedeemPositionInput,
 ): Promise<RedeemResult> {
   try {
+    if (!(await legacyAllowed(client, { claim: position.conditionId }))) {
+      return { ok: false, status: 'failed', code: 'RECOVERY_REQUIRED', error: recoveryRequired };
+    }
     const handle = await client.redeemPositions(
       position.positionId
         ? { positionId: position.positionId }

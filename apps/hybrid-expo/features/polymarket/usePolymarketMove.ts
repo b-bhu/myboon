@@ -57,7 +57,7 @@ export function usePolymarketMove(poly: { client: unknown; depositWalletAddress:
     error?: string; checked?: number;
   }>();
   useEffect(() => {
-    if (!selected || !preview || !session?.current() || !solana || !client) {
+    if (!selected || !session?.current() || !solana || !client) {
       setData(undefined);
       return;
     }
@@ -86,6 +86,10 @@ export function usePolymarketMove(poly: { client: unknown; depositWalletAddress:
             if (valid()) setData({ session, sourceDebitRisk, error: 'Check the original transfer in Wallet Move' });
             return;
           }
+        }
+        if (!preview) {
+          if (valid()) setData({ session, checked: Date.now() });
+          return;
         }
         const checked = Date.now();
         const result = await accountLimits(client, session.owner.wallet);

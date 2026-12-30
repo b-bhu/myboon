@@ -198,6 +198,17 @@ for (const direction of ['withdraw', 'deposit'] as const) {
     h.context.review!.reviewedId = attempt.id;
     await assert.rejects(h.send(direction), /Review the current wallet/);
     assert.equal(h.state.sends, 1);
+    h.context.preview = false;
+    h.state.release = false;
+    await h.restart();
+    await h.send(direction);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(store.moveRunSnapshot().phase, 'failed');
+    assert.match(store.moveRunSnapshot().run?.failedMessage ?? '', /previous Polymarket request/);
+    await h.check();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal((await h.attempt()).state, 'pending');
+    assert.equal(h.state.sends, 1, 'legacy retry cannot resend the outstanding debit');
   });
 }
 

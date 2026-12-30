@@ -11,6 +11,8 @@ import * as contract from '@/features/chain/chain.contract';
 import * as resolution from '@/features/chain/chain.resolution';
 import * as signers from '@/features/chain/chain.signers';
 import type { PolymarketWallet } from './usePolymarketWallet';
+import * as legacy from '@/features/polymarket/legacyDispatch';
+import { createOperationGuard } from '@/features/polymarket/operationGuard';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -100,7 +102,9 @@ function harness(env: Record<string, string> = {}) {
     '@/features/chain/chain.contract': contract,
     '@/features/chain/chain.resolution': resolution,
     '@/features/chain/chain.signers': signers,
+    '@/features/polymarket/legacyDispatch': legacy,
     '@react-native-async-storage/async-storage': {
+      getItem: async (key: string) => saved.get(key) ?? null,
       getAllKeys: async () => [...saved.keys()],
       multiGet: async (keys: string[]) => {
         const values = keys.map((key) => [key, saved.get(key) ?? null]);
@@ -531,6 +535,26 @@ test('background releases an activated client during a delayed save, even if res
   assert.equal(h.current.client, h.sdk.getActivePolymarketClient(A));
   assert.equal(h.current.isReady, true);
   assert.deepEqual(h.approvals, []);
+  await h.unmount();
+});
+
+test('after rollback a pending grant permits authentication and status reads without bulk setup', async () => {
+  const h = harness();
+  h.saved.clear();
+  const journal = createOperationGuard({
+    getItem: async key => h.saved.get(key) ?? null,
+    setItem: async (key, value) => { h.saved.set(key, value); },
+  }, () => true);
+  const owner = { signer: A, wallet: deposit };
+  await journal.start({ kind: 'setup', subject: 'allowance', owner }, null, () => true, async request => {
+    await request.beforeDispatch();
+    return 'pending';
+  });
+  await h.mount();
+  await act(async () => h.current.enable());
+  assert.equal(h.current.isReady, true);
+  assert.deepEqual(h.approvals, []);
+  assert.equal((await journal.list(owner))[0].state, 'pending');
   await h.unmount();
 });
 

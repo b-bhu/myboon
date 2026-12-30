@@ -340,6 +340,17 @@ test('mounted profile keeps both purchases separate after a sale, supports Back 
   assert.deepEqual(next, navigation.getPolymarketInspectionHref(target));
 });
 
+test('rollback keeps historical receipts readable without a link to a trading surface', async t => {
+  const h = mountedReceipt(t);
+  await h.mount(React.createElement(h.sheets.OrderReceipts, {
+    client: h.client, owner, rows: h.rows, recoveryOnly: true,
+  }));
+  await h.press('Open receipt original');
+  assert.match(h.text(), /Order resting/);
+  assert.doesNotMatch(h.text(), /View market|View open order|View total position/);
+  await h.press('Close receipt');
+});
+
 test('receipt loading, empty, failed and stale reads retry in place. Stream hints invalidate lagging reads', async t => {
   const h = mountedReceipt(t);
   let resolve!: (result: OrderEvidence) => void;
