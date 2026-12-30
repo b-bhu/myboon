@@ -7,7 +7,7 @@ const publisher = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_. -]{0,100}$/)
 const key = z.string().min(1).max(181)
 const identity = z.object({itemId:z.uuid(),revision:z.string().regex(/^[1-9]\d*$/)})
 const origin = z.object({
-  sourceId:key, provider:publisher, reference:z.unknown(), publishedAt:time, availableAt:time,
+  sourceId:key, provider:publisher, reference:z.unknown(), publishedAt:time, availableAt:time, support:z.unknown().optional(),
 }).refine(v => v.publishedAt <= v.availableAt)
 const history = identity.and(origin)
 const prose = z.string().min(1).max(900).regex(/^(?!.*(?:https?:\/\/|<[^>]*>))[^\u0000-\u001f]+$/i)
@@ -23,6 +23,14 @@ const citation = identity.extend({
   entityId:z.uuid(), id:key, sourceId:key, provider:publisher, reference:z.string().min(1),
   observedAt:time, publishedAt:time, availableAt:time,
 })
+const attached = z.discriminatedUnion('kind', [
+  citation.omit({id:true}).extend({kind:z.literal('news'),reference:z.unknown(),correction:z.boolean()}),
+  citation.extend({
+    kind:z.literal('measurement'),...measurement.shape,id:z.string().regex(/^market:[0-9a-f]{64}$/),
+    provider:z.enum(['hyperliquid','coingecko']),metric:z.literal('change'),unit:z.literal('%'),
+    period:z.enum(['1h','4h']),
+  }),
+])
 const draft = report.extend({
   entityId:z.uuid(), promptVersion:z.literal('feed-item-v1'), cutoff:time, eventAt:time,
   recordedAt:time, sourceIds:z.array(key).length(1),
@@ -60,6 +68,32 @@ type Citation = z.infer<typeof draft>['cited'][number]
 type Item = Pick<StoryItem,'itemId'|'revision'|'eventAt'|'text'|'originalTitle'>
 type Support = Pick<StoryItem,'sources'|'report'>
 
+// A corroboration is attached to the event, independently of the editorial
+// cutoff. Only publish approved fields from the current revision. Neither
+// private provider references nor raw signal text are public sources.
+function corroboration(o: z.infer<typeof origin>, entityId: string, item: Item, now: number) {
+  const extra = new Map<string,StoryItemSource>()
+  if (!Array.isArray(o.support)) return extra
+  for (const raw of o.support) {
+    const part = attached.safeParse(raw)
+    if (!part.success) continue
+    const c = part.data
+    if (c.entityId !== entityId || c.itemId !== item.itemId || c.revision !== item.revision ||
+      Math.max(c.observedAt,c.publishedAt) > c.availableAt || c.availableAt > now) continue
+    if (c.kind === 'news') {
+      if (c.sourceId === o.sourceId) continue
+      extra.set('news:'+c.sourceId,{kind:'fact',itemId:c.itemId,revision:c.revision,publisher:c.provider,
+        label:c.correction ? 'Correction' : 'Additional reporting',link:publicLink(c.reference),
+        observedAt:date(c.observedAt),publishedAt:date(c.publishedAt),availableAt:date(c.availableAt)})
+    } else {
+      if (c.id !== c.sourceId || c.through-c.from !== (c.period === '1h' ? 1 : 4)*3600000) continue
+      const s = source(c,[],'',now)
+      if (s) extra.set(c.id,s)
+    }
+  }
+  return extra
+}
+
 function source(c: Citation, origins: unknown[], claim: string, cutoff: number): StoryItemSource | null {
   const parts = {
     kind:c.kind, itemId:c.itemId, revision:c.revision, publisher:c.provider, link:null,
@@ -88,7 +122,7 @@ function source(c: Citation, origins: unknown[], claim: string, cutoff: number):
  * checked visibility, including each cited item. Never serialize draft JSON. */
 export function storySupport(entityId: string, item: Item, row: {
   origin: unknown; history_origins: unknown; report: unknown
-}): Support {
+}, now: number): Support {
   const parsed = origin.safeParse(row.origin)
   if (!parsed.success) return {report:null,sources:[]}
   const o = parsed.data
@@ -97,7 +131,8 @@ export function storySupport(entityId: string, item: Item, row: {
     label:item.originalTitle, link:publicLink(o.reference), observedAt:item.eventAt,
     publishedAt:date(o.publishedAt), availableAt:date(o.availableAt),
   }
-  const fallback = {report:null,sources:[original]}
+  const extra = corroboration(o,entityId,item,now)
+  const fallback = {report:null,sources:[original,...extra.values()]}
   const result = draft.safeParse(row.report)
   if (!result.success) return fallback
   const d = result.data
@@ -133,5 +168,6 @@ export function storySupport(entityId: string, item: Item, row: {
     }
   }
   if (sources.size !== citations.size + 1) return fallback
+  for (const [id,s] of extra) if (!sources.has(id)) sources.set(id,s)
   return {report:report.parse(d),sources:[...sources.values()]}
 }
