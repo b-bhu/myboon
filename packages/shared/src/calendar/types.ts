@@ -4,6 +4,13 @@
  * market linked to that entity (Feed calendar "Last 3 times", part 3).
  */
 
+/** Optional verified destination on one calendar occurrence. */
+export interface CalendarStoryTarget {
+  entityId: string
+  storySlug: string
+  itemId?: string
+}
+
 /** One Hyperliquid market linked to the entity, lead first. */
 export interface CalendarHistoryMarket {
   /** Exact Hyperliquid name, e.g. `BTC`, `xyz:CL`. */

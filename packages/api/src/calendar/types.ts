@@ -1,5 +1,8 @@
+import type { CalendarStoryTarget } from '@myboon/shared/calendar'
+
 export type CalendarCategory = 'earnings' | 'economic'
 export type CalendarStatus = 'ready' | 'partial' | 'stale' | 'unavailable'
+export type { CalendarStoryTarget }
 
 export interface CalendarRange {
   from: string
@@ -23,6 +26,7 @@ interface CalendarEventBase {
    */
   entitySlug: string | null
   seriesId?: CalendarCategory
+  storyTarget?: CalendarStoryTarget
 }
 
 export interface EarningsEvent extends CalendarEventBase {

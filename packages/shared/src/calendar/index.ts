@@ -3,4 +3,5 @@ export type {
   CalendarHistoryMove,
   CalendarHistoryRelease,
   CalendarHistoryResponse,
+  CalendarStoryTarget,
 } from './types.js'
