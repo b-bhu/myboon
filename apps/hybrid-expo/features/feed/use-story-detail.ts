@@ -22,6 +22,20 @@ function removed(error: unknown) {
   return error instanceof StoryRequestError && [400, 401, 403, 404, 410].includes(error.status);
 }
 
+// A complete response from offset zero has the same visibility rules as
+// the exact read. An absent ID is definitive even if a later lookup fails.
+function completeHistory(page: StoryDetail) {
+  return !page.pagination.hasMore && page.events.length >= page.pagination.total;
+}
+
+/** Apply every confirmed withdrawal, including on a partial read for a
+ * quote. Never combine an old report with the latest item's citations. */
+function replaceConfirmed(previous: LoadedStory, page: StoryDetail): LoadedStory {
+  const replacements = new Map(page.events.map(event => [developmentKey(event), event]));
+  return { ...previous, story: { ...page.story, markets: previous.story.markets },
+    events: previous.events.map(event => replacements.get(developmentKey(event)) ?? event) };
+}
+
 async function readPage(slug: string, limit: number, offset: number, signal: AbortSignal) {
   const page = await fetchStoryDetail(slug, limit, offset, { signal });
   if (page.story.storySlug !== slug) throw new StoryRequestError(404);
@@ -46,7 +60,7 @@ function mergePages(head: StoryDetail, tail?: StoryDetail): StoryDetail {
 
 export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?: string }) {
   const reports = !!reader;
-  const requestedId = reader?.itemId;
+  const requestedId = reader?.itemId?.toLowerCase();
   const [selection, setSelection] = useState<{ key: string; expanded: boolean }>();
   const chosenKey = useRef<string | undefined>(undefined);
   const selectEvent = useCallback((event: StoryEvent, expanded = true) => {
@@ -86,7 +100,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     setLoadingMore(false);
     setLoading(Boolean(storySlug));
     if (!storySlug) return;
-    let confirmed: StoryEvent[] = [];
+    let confirmed: StoryDetail | undefined;
     try {
       // Rebuild the loaded window from offset zero. A new head can shift every
       // subsequent offset, so never splice a stale tail onto a refreshed head.
@@ -95,7 +109,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
       const loaded = await readPage(storySlug, limit, 0, signal);
       const entityId = loaded.story.entityId;
       if (reports && previous?.story.entityId && entityId !== previous.story.entityId) throw new StoryRequestError(404);
-      if (reports && previous) confirmed = loaded.events;
+      if (reports && previous) confirmed = loaded;
       while (!signal.aborted && loaded.pagination.hasMore && loaded.pagination.nextOffset !== null &&
           loaded.pagination.nextOffset < target) {
         const offset = loaded.pagination.nextOffset;
@@ -106,19 +120,29 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
       }
       if (signal.aborted) return;
       const next: LoadedStory = reports ? { ...loaded, events: reportHistory(loaded.events) } : mergePages(loaded);
-      if (reports) {
-        const active = previous?.events.find(item => developmentKey(item) === chosenKey.current);
+      // A reader can switch reports while an off-page read is pending. Only
+      // resolve (or fail) the current choice, never the superseded one.
+      while (reports) {
+        const key = chosenKey.current;
+        const active = previous?.events.find(item => developmentKey(item) === key);
         const id = active ? active.id : requestedId;
-        let selected = active ? next.events.find(item => developmentKey(item) === chosenKey.current) :
+        let selected = active ? next.events.find(item => developmentKey(item) === key) :
           id === undefined ? next.events[0] : next.events.find(item => item.id === id);
         if (!selected && id !== undefined) {
-          if (!entityId) throw new StoryRequestError(404);
-          selected = await fetchStoryItem(storySlug, entityId, id, signal);
+          if (!entityId || completeHistory(next)) throw new StoryRequestError(404);
+          try { selected = await fetchStoryItem(storySlug, entityId, id, signal); }
+          catch (reason) {
+            if (signal.aborted) return;
+            if (chosenKey.current !== key) continue;
+            throw reason;
+          }
           if (signal.aborted) return;
+          if (chosenKey.current !== key) continue;
           next.events = reportHistory([...next.events, selected]);
           if (next.pagination.hasMore) next.detachedId = id;
         }
         if (selected && !active) selectEvent(selected);
+        break;
       }
       if (previous) setRefreshRevision(revision => revision + 1);
       publish(previous ? withNewerQuotes(next, new Map(previous.story.markets.map(m => [m.symbol, m]))) : next);
@@ -127,11 +151,8 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
       if (removed(reason)) {
         publish(null);
         setUnavailable(reports && (requestedId !== undefined || !!chosenKey.current));
-      } else if (previous && confirmed.length) {
-        // A later page failing must not restore evidence already withdrawn
-        // on a successfully revalidated page. Keep the prior window and cursor.
-        const replacements = new Map(confirmed.map(event => [developmentKey(event), event]));
-        publish({ ...previous, events: previous.events.map(event => replacements.get(developmentKey(event)) ?? event) });
+      } else if (previous && confirmed) {
+        publish(replaceConfirmed(previous, confirmed));
       }
       setError(true);
     } finally {
@@ -158,14 +179,24 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     const controller = new AbortController();
     quoteRequest.current = controller;
     const keys = source.story.markets.filter(m => m.symbol.startsWith('coin:')).map(m => m.symbol.slice(5));
+    const quotesOnly = spot && keys.length > 0;
     try {
-      const prices = spot && keys.length
-        ? await fetchStoryQuotes(keys, controller.signal)
-        : new Map((await readPage(storySlug, 1, 0, controller.signal)).story.markets.map(m => [m.symbol, m]));
-      if (controller.signal.aborted || !current() || !latest.current) return;
-      publish(withNewerQuotes(latest.current, prices));
+      const page = quotesOnly ? null : await readPage(storySlug, 1, 0, controller.signal);
+      const prices = page ? new Map(page.story.markets.map(m => [m.symbol, m])) : await fetchStoryQuotes(keys, controller.signal);
+      if (controller.signal.aborted || !latest.current) return;
+      let next = latest.current;
+      if (reports && page) {
+        if (next.story.entityId !== page.story.entityId) throw new StoryRequestError(404);
+        if (completeHistory(page)) {
+          if (chosenKey.current && !page.events.some(event => developmentKey(event) === chosenKey.current))
+            throw new StoryRequestError(404);
+          next = { ...page, story: { ...page.story, markets: next.story.markets } };
+        } else next = replaceConfirmed(next, page);
+      }
+      if (current()) publish(withNewerQuotes(next, prices));
+      else if (next !== latest.current) publish(next);
     } catch (reason) {
-      if (!controller.signal.aborted && current() && !spot && removed(reason)) {
+      if (!controller.signal.aborted && (current() || reports) && !quotesOnly && removed(reason)) {
         request.current?.abort();
         request.current = null;
         setLoadingMore(false);
@@ -194,13 +225,24 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
       if (source.story.entityId !== next.story.entityId) throw new StoryRequestError(404);
       const detachedId = source.detachedId;
       const reached = next.events.some(event => event.id === detachedId);
-      // If the server ran out of pages without returning the direct item,
-      // verify it still exists before treating the history as complete.
-      if (detachedId && !reached && !next.pagination.hasMore && source.story.entityId) {
-        next.events.push(await fetchStoryItem(storySlug, source.story.entityId, detachedId, controller.signal));
-        if (controller.signal.aborted || !latest.current) return;
+      // A final tail read is not a complete snapshot. If the detached row
+      // fell out of the window, revalidate it only while still selected.
+      const missing = detachedId && !reached && !next.pagination.hasMore;
+      if (missing && source.story.entityId) {
+        const key = chosenKey.current;
+        const target = source.events.find(event => event.id === detachedId);
+        if (target && key === developmentKey(target)) {
+          try {
+            const item = await fetchStoryItem(storySlug, source.story.entityId, detachedId, controller.signal);
+            if (chosenKey.current === key) next.events.push(item);
+          } catch (reason) {
+            if (chosenKey.current === key) throw reason;
+          }
+          if (controller.signal.aborted || !latest.current) return;
+        }
       }
-      const events = reportHistory([...latest.current.events, ...next.events]);
+      const retained = missing ? latest.current.events.filter(event => event.id !== detachedId) : latest.current.events;
+      const events = reportHistory([...retained, ...next.events]);
       publish({ story: latest.current.story, events, pagination: next.pagination,
         detachedId: reached || !next.pagination.hasMore ? undefined : detachedId });
     } catch (reason) {

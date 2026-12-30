@@ -84,7 +84,8 @@ export async function fetchStoryDetail(
 }
 
 /** Exact reads do not advance the offset of the paginated Story. */
-export async function fetchStoryItem(slug: string, entityId: string, itemId: string, signal: AbortSignal) {
+export async function fetchStoryItem(slug: string, entityId: string, requestedId: string, signal: AbortSignal) {
+  const itemId = requestedId.toLowerCase();
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(itemId)) throw new StoryRequestError(404);
   const response = await fetchWithTimeout(
     resolveApiBaseUrl() + '/stories/' + encodeURIComponent(slug) + '/items/' + encodeURIComponent(itemId),

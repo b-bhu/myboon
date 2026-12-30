@@ -93,7 +93,7 @@ export function StoryReports({ reader, itemId, scrollTo }: {
   const events = detail?.events ?? [];
   const detached = detail?.detachedId;
   const [requested, setRequested] = useState<number>();
-  const jump = useRef(itemId);
+  const jump = useRef(itemId?.toLowerCase());
   const pendingPage = useRef<number | undefined>(undefined);
   const count = events.length - (detached ? 1 : 0);
   const last = Math.max(0, Math.ceil(count / timelinePageSize) - 1);

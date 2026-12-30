@@ -249,6 +249,92 @@ test('V5 resolves a selected report beyond page one, keeps it through overlap an
   } finally { if (view) await act(async () => view.unmount()); globalThis.fetch = original; }
 });
 
+test('V5 complete history, price retries and superseded direct reads respect current report visibility', async () => {
+  const original = globalThis.fetch;
+  const itemId = '3a000000-0000-4000-8000-000000000001';
+  const eventAt = '2026-12-11T00:15:00Z';
+  const source = { kind: 'original', itemId, revision: '1', publisher: 'News', label: 'Withdrawn document', link: null,
+    publishedAt: eventAt, observedAt: eventAt, availableAt: eventAt };
+  const a = { id: itemId, itemId, eventAt, revision: '1', text: 'Original A', sources: [source],
+    report: { headline: 'Edited', summary: 'Withdrawn summary', itemId, revision: '1' } };
+  const b = { id: '3b000000-0000-4000-8000-000000000002', eventAt: '2026-12-11T00:01:00Z', text: 'Original B' };
+  const story = { storySlug: 'orchard', entityId: 'tree', name: 'Orchard', latestDevelopment: a.text,
+    updatedAt: eventAt, eventCount: 2, markets: [{ symbol: 'ABC', displaySymbol: 'ABC', displayName: 'ABC', rank: 1, price: null }] };
+  const page = (events: unknown[], total = events.length, offset = 0, entityId = 'tree') => {
+    const hasMore = offset + events.length < total;
+    return Response.json({ story: { ...story, entityId, eventCount: total }, events, pagination: {
+      limit: events.length, offset, total, hasMore, nextOffset: hasMore ? offset + events.length : null } });
+  };
+  const head = { id: 'new', eventAt: '2026-12-12T00:15:00Z', text: 'New arrival' };
+  let read = () => page([a, b]);
+  let exact = async () => new Response(null, { status: 503 });
+  let limit = '';
+  let directReads = 0;
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname.includes('/items/')) {
+      assert.equal(url.pathname.split('/').at(-1), itemId);
+      directReads++;
+      return exact();
+    }
+    limit = url.searchParams.get('limit')!;
+    return read();
+  };
+  let state!: ReturnType<typeof useStoryDetail>;
+  function Harness() { state = useStoryDetail('orchard', { itemId: itemId.toUpperCase() }); return null; }
+  let view!: ReactTestRenderer;
+  const mount = async (key: string) => {
+    await act(async () => {
+      const element = createElement(Harness, { key });
+      if (view) view.update(element);
+      else view = create(element);
+    });
+    assert.equal(state.selectedEvent?.report?.summary, 'Withdrawn summary');
+  };
+  try {
+    await mount('complete');
+    read = () => page([b]);
+    await act(async () => { await state.retry(); });
+    assert.equal(state.unavailable, true);
+    assert.equal(state.detail === null, true);
+    assert.equal(directReads, 0, 'a complete page is definitive, even when exact reads would fail');
+
+    read = () => page([a, b]);
+    await mount('quote');
+    read = () => page([{ ...a, report: null, sources: [] }], 2);
+    await act(async () => { await state.refreshMarkets(false); });
+    assert.equal(limit, '1');
+    assert.equal(state.selectedEvent?.text, 'Original A');
+    assert.deepEqual(state.detail?.events.map(event => event.id), [a.id, b.id]);
+    assert.doesNotMatch(JSON.stringify(state.detail), /Withdrawn/);
+    read = () => page([a], 2, 0, 'different');
+    await act(async () => { await state.refreshMarkets(false); });
+    assert.equal(state.unavailable, true);
+    assert.equal(state.detail, null);
+
+    for (const path of ['refresh', 'pagination']) {
+      read = () => path === 'pagination' ? page([head, b], 3) : page([a, b]);
+      exact = async () => Response.json({ storySlug: 'orchard', entityId: 'tree', item: a });
+      await mount(path);
+      read = () => path === 'pagination' ? page([b], 3, 2) : page([head, b], 3);
+      let release!: (response: Response) => void;
+      const pending = new Promise<Response>(resolve => { release = resolve; });
+      exact = () => pending;
+      const before: number = directReads;
+      let work!: Promise<void>;
+      await act(async () => { work = path === 'pagination' ? state.loadEarlierMemories() : state.retry(); });
+      assert.equal(directReads, before + 1);
+      await act(async () => { state.selectEvent(state.detail!.events.find(event => event.id === b.id)!); });
+      await act(async () => { release(new Response(null, { status: 404 })); await work; });
+      assert.equal(state.selectedEvent?.id, b.id);
+      assert.equal(state.expanded, true);
+      assert.equal(state.unavailable, false);
+      assert.equal(state.refreshError || state.loadMoreError, false);
+      assert.doesNotMatch(JSON.stringify(state.detail), /Withdrawn/);
+    }
+  } finally { if (view) await act(async () => view.unmount()); globalThis.fetch = original; }
+});
+
 test('closing/switching/retrying Story aborts older-page requests and cannot leak their failures into the new view', async () => {
   const original = globalThis.fetch;
   let resolveEarlier!: (value: Response) => void;
