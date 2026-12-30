@@ -97,6 +97,47 @@ test('cold Back returns to Discover, warm Back pops to caller and blur clears tr
   assert.deepEqual(events, ['/markets/polymarket', 'pop', 'clear']);
 });
 
+test('BrowseHeader queues a Profile push until the root navigator is ready', async () => {
+  const f = navigationFixture();
+  f.navigationReady = false;
+  const routes: unknown[] = [];
+  f.router.push = href => {
+    if (!f.navigationReady) {
+      throw Error('Attempted to navigate before mounting the Root Layout component. Ensure the Root Layout component is rendering a Slot, or other navigator on the first render.');
+    }
+    routes.push(href);
+  };
+  const session = f.load('navigationSession.ts') as typeof import('./navigationSession');
+  session.resetNavigationSession();
+  const { BrowseHeader } = f.load('PolymarketBrowseShell.tsx', {
+    './navigationSession': session,
+    '@/components/AppProfileButton': f.load('../../components/AppProfileButton.tsx'),
+  });
+  let nav!: ReturnType<typeof session.useNavigationSession>;
+  function Host() {
+    nav = session.useNavigationSession(null);
+    React.useLayoutEffect(() => { nav.openCategory('Weather'); }, []);
+    return React.createElement(BrowseHeader, {
+      session: nav, onBack() {}, tabs: { current: new Map() }, connected: false,
+      onSearch() {}, searchRef: { current: null }, onWatch() {}, watchRef: { current: null },
+    });
+  }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(React.createElement(Host)); });
+  try {
+    const avatar = tree.root.find(node => node.props.accessibilityLabel === 'Open Polymarket profile');
+    await act(async () => avatar.props.onPress());
+    assert.deepEqual(routes, []);
+    await act(async () => f.setNavigationReady(true));
+    assert.deepEqual(JSON.parse(JSON.stringify(routes)), [{ pathname: '/', params: { openApp: 'polymarket' } }]);
+    assert.equal(nav.destination, 'More');
+    assert.equal(nav.moreCategory, 'Weather');
+  } finally {
+    await act(async () => tree.unmount());
+    session.resetNavigationSession();
+  }
+});
+
 test('an expired carousel window is view-only and a substituted next window is rejected', async () => {
   const slug = 'btc-updown-12345';
   const conditionId = '0x' + '1'.repeat(64);

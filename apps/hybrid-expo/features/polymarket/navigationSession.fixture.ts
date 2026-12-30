@@ -20,11 +20,17 @@ export function navigationFixture() {
     replace: (_href: unknown): void => {},
     navigate: (_href: unknown): void => {},
   };
+  const readyListeners = new Set<() => void>();
   const fixture = {
     wallet: null as string | null,
     screenFocused: true,
+    navigationReady: true,
     router,
     focused,
+    setNavigationReady(ready: boolean) {
+      fixture.navigationReady = ready;
+      if (ready) readyListeners.forEach(listener => listener());
+    },
     hardwareBack: () => [...handlers].reverse().some(callback => callback()),
     load,
   };
@@ -92,6 +98,14 @@ export function navigationFixture() {
     'expo-router': {
       useLocalSearchParams: () => ({}),
       useRouter: () => router,
+      useNavigationContainerRef: () => ({
+        isReady: () => fixture.navigationReady,
+        addListener: (event: string, callback: () => void) => {
+          if (event !== 'ready') return () => {};
+          readyListeners.add(callback);
+          return () => { readyListeners.delete(callback); };
+        },
+      }),
       useFocusEffect: (effect: React.EffectCallback) => {
         const active = fixture.screenFocused;
         React.useEffect(() => { if (active) return effect(); }, [effect, active]);
