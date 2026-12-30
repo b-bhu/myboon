@@ -89,6 +89,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
   const requestedId = reader?.itemId?.toLowerCase();
   const [selection, setSelection] = useState<{ key: string; expanded: boolean; revision: number }>();
   const selectionRevision = useRef(0);
+  const pendingMarker = useRef<{ events: StoryEvent[]; bindingsChanged: boolean } | null>(null);
   const chosenKey = useRef<string | undefined>(undefined);
   const selectEvent = useCallback((event: StoryEvent, expanded = true) => {
     const key = developmentKey(event);
@@ -211,6 +212,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
   useEffect(() => {
     void retry();
     return () => {
+      pendingMarker.current = null;
       request.current?.abort();
       request.current = null;
       quoteRequest.current?.abort();
@@ -239,7 +241,21 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
           if (chosenKey.current && !page.events.some(event => developmentKey(event) === chosenKey.current))
             throw new StoryRequestError(404);
           next = { ...page, story: withBindings(next.story, page.story) };
-        } else next = replaceConfirmed(next, page);
+        } else {
+          const marker = pendingMarker.current;
+          const confirmed = replaceConfirmed(next, page);
+          if (marker && marker.events === next.events) {
+            // A price retry can update rows without cancelling the tap. The
+            // chart aborts on unmount, but a secondary withdrawal can leave
+            // it mounted, so keep changed bindings even if the item succeeds.
+            const before = next.story.currentAssets ?? [];
+            const after = confirmed.story.currentAssets ?? [];
+            marker.bindingsChanged ||= before.length !== after.length ||
+              before.some((asset, i) => storyAssetKey(asset) !== storyAssetKey(after[i]!));
+            marker.events = confirmed.events;
+          }
+          next = confirmed;
+        }
       }
       if (current()) publish(withNewerQuotes(next, prices, page?.story ?? source.story));
       else if (next !== latest.current) publish(next);
@@ -335,17 +351,24 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     // A tap on the same report (including collapse and reopen) also
     // supersedes an older marker, even before the next React commit.
     const revision = selectionRevision.current;
-    const { item, currentAssets } = await fetchStoryItemResponse(storySlug, source.story.entityId, id, signal);
-    if (signal.aborted || !matches(item) || latest.current?.events !== source.events ||
-        selectionRevision.current !== revision || request.current) return false;
-    // A fresh quote request could have started while the item was loading.
-    cancelQuote();
-    const window = source.events.filter(event => !source.detachedId || event.id !== source.detachedId);
-    publish({ ...latest.current, story: withBindings(latest.current.story, { ...latest.current.story, currentAssets }),
-      events: reportHistory([...window, item]), detachedId: id });
-    selectEvent(item);
-    onSelected?.();
-    return true;
+    const marker = { events: source.events, bindingsChanged: false };
+    pendingMarker.current = marker;
+    try {
+      const { item, currentAssets } = await fetchStoryItemResponse(storySlug, source.story.entityId, id, signal);
+      if (pendingMarker.current !== marker || signal.aborted || !matches(item) ||
+          latest.current?.events !== marker.events || selectionRevision.current !== revision || request.current) return false;
+      // A fresh quote request could have started while the item was loading.
+      cancelQuote();
+      const window = marker.events.filter(event => !source.detachedId || event.id !== source.detachedId);
+      const story = latest.current.story;
+      publish({ ...latest.current, story: marker.bindingsChanged ? story : withBindings(story, { ...story, currentAssets }),
+        events: reportHistory([...window, item]), detachedId: id });
+      selectEvent(item);
+      onSelected?.();
+      return true;
+    } finally {
+      if (pendingMarker.current === marker) pendingMarker.current = null;
+    }
   }, [publish, reports, selectEvent, storySlug]);
   return { detail, selectedEvent, selectEvent, openMarker, expanded: selection?.expanded ?? false, unavailable,
     selectionRevision: selection?.revision ?? 0,
