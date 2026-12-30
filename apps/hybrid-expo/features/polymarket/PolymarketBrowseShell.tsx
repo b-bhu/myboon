@@ -1,5 +1,5 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useNavigationContainerRef, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import {
   AccessibilityInfo, BackHandler, findNodeHandle, Pressable, RefreshControl, ScrollView,
@@ -13,6 +13,49 @@ import { destinations, nearestAnchor, type Destination, type useNavigationSessio
 import type { Category } from './catalog/moreDirectory';
 
 type Navigation = ReturnType<typeof useNavigationSession>;
+const PROFILE = { pathname: '/', params: { openApp: 'polymarket' } } as const;
+
+function useProfileOpen(session: Navigation) {
+  const router = useRouter();
+  const navigation = useNavigationContainerRef();
+  const pending = useRef(false);
+  const opened = useRef(false);
+  const { destination, moreCategory } = session;
+
+  const launch = useCallback(() => {
+    if (opened.current) return;
+    if (!navigation.isReady()) {
+      pending.current = true;
+      return;
+    }
+    pending.current = false;
+    try {
+      router.push(PROFILE);
+      opened.current = true;
+    } catch {
+      opened.current = false;
+    }
+  }, [navigation, router]);
+
+  useEffect(() => {
+    pending.current = false;
+    opened.current = false;
+  }, [destination, moreCategory]);
+
+  useEffect(() => {
+    const flush = () => { if (pending.current) launch(); };
+    const stop = navigation.addListener('ready', flush);
+    flush();
+    return stop;
+  }, [launch, navigation]);
+
+  useFocusEffect(useCallback(() => {
+    opened.current = false;
+    return () => { pending.current = false; };
+  }, []));
+
+  return launch;
+}
 
 export function useBrowseBack(
   enabled: boolean, session: Navigation, dismissSheet: () => boolean,
@@ -91,7 +134,7 @@ export function BrowseHeader({
   title?: string;
   pins?: { id: Category; label: string }[];
 }) {
-  const router = useRouter();
+  const openProfile = useProfileOpen(session);
   const { width, fontScale } = useWindowDimensions();
   const { destination, select } = session;
   const category = session.state.category;
@@ -131,7 +174,7 @@ export function BrowseHeader({
           <MaterialIcons name="bookmark-border" size={23} color={semantic.text.primary} />
         </Pressable>
         <AppProfileButton
-          onPress={() => router.push({ pathname: '/', params: { openApp: 'polymarket' } })}
+          onPress={openProfile}
           connected={connected}
           label="Open Polymarket profile"
           hint="View your Polymarket account, picks, and winnings"

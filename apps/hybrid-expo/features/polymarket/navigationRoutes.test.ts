@@ -117,10 +117,11 @@ test('BrowseHeader queues a Profile push until the root navigator is ready', asy
   function Host() {
     nav = session.useNavigationSession(null);
     React.useLayoutEffect(() => { nav.openCategory('Weather'); }, []);
-    return React.createElement(BrowseHeader, {
+    const props: React.ComponentProps<typeof BrowseHeader> = {
       session: nav, onBack() {}, tabs: { current: new Map() }, connected: false,
       onSearch() {}, searchRef: { current: null }, onWatch() {}, watchRef: { current: null },
-    });
+    };
+    return React.createElement(BrowseHeader, props);
   }
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(React.createElement(Host)); });

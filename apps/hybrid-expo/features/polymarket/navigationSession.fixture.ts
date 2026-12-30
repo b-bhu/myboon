@@ -34,6 +34,14 @@ export function navigationFixture() {
     hardwareBack: () => [...handlers].reverse().some(callback => callback()),
     load,
   };
+  const navigationRef = {
+    isReady: () => fixture.navigationReady,
+    addListener: (event: string, callback: () => void) => {
+      if (event !== 'ready') return () => {};
+      readyListeners.add(callback);
+      return () => { readyListeners.delete(callback); };
+    },
+  };
   const modules: Record<string, unknown> = {
     react: React,
     './legacyDispatch': legacy,
@@ -98,14 +106,7 @@ export function navigationFixture() {
     'expo-router': {
       useLocalSearchParams: () => ({}),
       useRouter: () => router,
-      useNavigationContainerRef: () => ({
-        isReady: () => fixture.navigationReady,
-        addListener: (event: string, callback: () => void) => {
-          if (event !== 'ready') return () => {};
-          readyListeners.add(callback);
-          return () => { readyListeners.delete(callback); };
-        },
-      }),
+      useNavigationContainerRef: () => navigationRef,
       useFocusEffect: (effect: React.EffectCallback) => {
         const active = fixture.screenFocused;
         React.useEffect(() => { if (active) return effect(); }, [effect, active]);

@@ -47,6 +47,7 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
   const routes: unknown[] = [];
   let failPush = options?.failPush ?? false;
   f.router.back = () => { routes.push('caller'); };
+  f.router.replace = href => { routes.push(['replace', href]); };
   const go = (href: unknown) => {
     if (!f.navigationReady) throw Error(ROOT_NAV_ERROR);
     if (failPush) throw Error('push failed');
@@ -622,6 +623,7 @@ test('a cold Weather avatar tap waits for root readiness and then opens Profile 
   assert.equal(ui.weatherOpen(), true);
   await ui.setReady(true);
   assert.deepEqual(JSON.parse(JSON.stringify(ui.routes)), [PROFILE]);
+  assert.equal(ui.routes.some(route => Array.isArray(route) && route[0] === 'replace'), false);
   assert.equal(ui.weatherOpen(), true);
 });
 
