@@ -28,12 +28,19 @@ function completeHistory(page: StoryDetail) {
   return !page.pagination.hasMore && page.events.length >= page.pagination.total;
 }
 
-/** Apply every confirmed withdrawal, including on a partial read for a
- * quote. Never combine an old report with the latest item's citations. */
-function replaceConfirmed(previous: LoadedStory, page: StoryDetail): LoadedStory {
-  const replacements = new Map(page.events.map(event => [developmentKey(event), event]));
-  return { ...previous, story: { ...page.story, markets: previous.story.markets },
-    events: previous.events.map(event => replacements.get(developmentKey(event)) ?? event) };
+type Confirmation = { story?: StoryDetail['story']; events?: StoryEvent[]; withdrawnId?: string };
+
+/** Keep the current window and cursor while resolving an incomplete read.
+ * Content and visibility changes are authoritative even for an old selection. */
+function replaceConfirmed(previous: LoadedStory, { story, events, withdrawnId }: Confirmation): LoadedStory {
+  const replacements = new Map(events?.map(event => [developmentKey(event), event]));
+  const retained = withdrawnId ? previous.events.filter(event => event.id !== withdrawnId) : previous.events;
+  return {
+    ...previous,
+    story: story ? { ...story, markets: previous.story.markets } : previous.story,
+    events: retained.map(event => replacements.get(developmentKey(event)) ?? event),
+    detachedId: previous.detachedId === withdrawnId ? undefined : previous.detachedId,
+  };
 }
 
 async function readPage(slug: string, limit: number, offset: number, signal: AbortSignal) {
@@ -75,6 +82,11 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     latest.current = next;
     setValue(next);
   }, []);
+  // Advance the fallback before the next await. A later failure, abort or
+  // selection change can then keep it without reviving withdrawn content.
+  const confirm = useCallback((proof: Confirmation) => {
+    if (reports && latest.current) publish(replaceConfirmed(latest.current, proof));
+  }, [publish, reports]);
   const detail = value?.story.storySlug === storySlug ? value : null;
   const selectedEvent = selection && detail?.events.find(event => developmentKey(event) === selection.key);
   const [refreshRevision, setRefreshRevision] = useState(0);
@@ -84,6 +96,13 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
   const [loadMoreError, setLoadMoreError] = useState(false);
   const request = useRef<AbortController | null>(null);
   const quoteRequest = useRef<AbortController | null>(null);
+  const cancelHistory = useCallback(() => {
+    if (!request.current) return;
+    request.current.abort();
+    request.current = null;
+    setLoading(false);
+    setLoadingMore(false);
+  }, []);
 
   const retry = useCallback(async () => {
     request.current?.abort();
@@ -100,21 +119,23 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     setLoadingMore(false);
     setLoading(Boolean(storySlug));
     if (!storySlug) return;
-    let confirmed: StoryDetail | undefined;
     try {
       // Rebuild the loaded window from offset zero. A new head can shift every
       // subsequent offset, so never splice a stale tail onto a refreshed head.
       const target = (previous?.events.length ?? 0) - (previous?.detachedId ? 1 : 0);
       const limit = Math.min(50, Math.max(timelinePageSize, target));
       const loaded = await readPage(storySlug, limit, 0, signal);
+      if (signal.aborted) return;
       const entityId = loaded.story.entityId;
       if (reports && previous?.story.entityId && entityId !== previous.story.entityId) throw new StoryRequestError(404);
-      if (reports && previous) confirmed = loaded;
+      confirm(loaded);
       while (!signal.aborted && loaded.pagination.hasMore && loaded.pagination.nextOffset !== null &&
           loaded.pagination.nextOffset < target) {
         const offset = loaded.pagination.nextOffset;
         const tail = await readPage(storySlug, Math.min(50, target - offset), offset, signal);
+        if (signal.aborted) return;
         if (reports && tail.story.entityId !== entityId) throw new StoryRequestError(404);
+        confirm(tail);
         loaded.events.push(...tail.events);
         loaded.pagination = tail.pagination;
       }
@@ -133,10 +154,12 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
           try { selected = await fetchStoryItem(storySlug, entityId, id, signal); }
           catch (reason) {
             if (signal.aborted) return;
+            if (removed(reason)) confirm({ withdrawnId: id });
             if (chosenKey.current !== key) continue;
             throw reason;
           }
           if (signal.aborted) return;
+          confirm({ events: [selected] });
           if (chosenKey.current !== key) continue;
           next.events = reportHistory([...next.events, selected]);
           if (next.pagination.hasMore) next.detachedId = id;
@@ -151,8 +174,6 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
       if (removed(reason)) {
         publish(null);
         setUnavailable(reports && (requestedId !== undefined || !!chosenKey.current));
-      } else if (previous && confirmed) {
-        publish(replaceConfirmed(previous, confirmed));
       }
       setError(true);
     } finally {
@@ -161,7 +182,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
         setLoading(false);
       }
     }
-  }, [storySlug, publish, reports, requestedId, selectEvent]);
+  }, [storySlug, publish, reports, requestedId, selectEvent, confirm]);
 
   useEffect(() => {
     void retry();
@@ -186,6 +207,9 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
       if (controller.signal.aborted || !latest.current) return;
       let next = latest.current;
       if (reports && page) {
+        // A non-spot quote is also a Story read. An older tail cannot be
+        // appended to this newer snapshot, even if fetch ignores abort.
+        cancelHistory();
         if (next.story.entityId !== page.story.entityId) throw new StoryRequestError(404);
         if (completeHistory(page)) {
           if (chosenKey.current && !page.events.some(event => developmentKey(event) === chosenKey.current))
@@ -197,9 +221,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
       else if (next !== latest.current) publish(next);
     } catch (reason) {
       if (!controller.signal.aborted && (current() || reports) && !quotesOnly && removed(reason)) {
-        request.current?.abort();
-        request.current = null;
-        setLoadingMore(false);
+        cancelHistory();
         publish(null);
         setUnavailable(reports && !!chosenKey.current);
         setError(true);
@@ -208,12 +230,16 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     } finally {
       if (quoteRequest.current === controller) quoteRequest.current = null;
     }
-  }, [loading, publish, storySlug, reports]);
+  }, [loading, publish, storySlug, reports, cancelHistory]);
 
   const loadEarlierMemories = useCallback(async () => {
     const source = latest.current;
     if (!storySlug || source?.story.storySlug !== storySlug || !source.pagination.hasMore ||
         source.pagination.nextOffset === null || request.current) return;
+    if (reports) {
+      quoteRequest.current?.abort();
+      quoteRequest.current = null;
+    }
     const controller = new AbortController();
     request.current = controller;
     setLoadingMore(true);
@@ -232,9 +258,10 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
         const key = chosenKey.current;
         const target = source.events.find(event => event.id === detachedId);
         if (target && key === developmentKey(target)) {
+          confirm(next);
           try {
             const item = await fetchStoryItem(storySlug, source.story.entityId, detachedId, controller.signal);
-            if (chosenKey.current === key) next.events.push(item);
+            next.events.push(item);
           } catch (reason) {
             if (chosenKey.current === key) throw reason;
           }
@@ -258,7 +285,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
         setLoadingMore(false);
       }
     }
-  }, [publish, storySlug, reports]);
+  }, [publish, storySlug, reports, confirm]);
   return { detail, selectedEvent, selectEvent, expanded: selection?.expanded ?? false, unavailable,
     loading: loading && !detail, error: error && !detail, refreshing: loading && !!detail,
     refreshRevision, refreshError: error && !!detail, loadingMore, loadMoreError, loadEarlierMemories, refreshMarkets, retry };

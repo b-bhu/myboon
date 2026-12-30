@@ -52,7 +52,15 @@ test('Story detail keeps original attribution, public ordered citations and olde
     assert.deepEqual(latest?.sources, [source, { ...historical, link: null }, measurement]);
     assert.equal(legacy?.text, 'Legacy');
     assert.equal(legacy?.report, undefined);
-    for (const invalid of [{ report: null }, { report: { ...report, revision: '3' } },
+    const late = { ...source, kind: 'fact', label: 'Additional reporting', publisher: 'Evening edition' };
+    const [unwritten] = await read([{ ...item, report: null, sources: [
+      source, historical, { ...late, itemId: 'other' }, measurement, { ...late, revision: '3' },
+      { ...measurement, measurement: undefined }, { ...late, kind: 'cause' }, late,
+    ] }]);
+    assert.equal(unwritten?.report, null);
+    assert.equal(unwritten?.text, item.text);
+    assert.deepEqual(unwritten?.sources, [source, measurement, late]);
+    for (const invalid of [{ report: undefined }, { report: { ...report, revision: '3' } },
       { sources: [source, { ...measurement, revision: '3' }] }]) {
       const [fallback] = await read([{ ...item, ...invalid }]);
       assert.equal(fallback?.report, null);

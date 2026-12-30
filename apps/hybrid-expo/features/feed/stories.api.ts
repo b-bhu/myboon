@@ -299,6 +299,21 @@ function parseEdition(value: Record<string, unknown>, itemId: string, revision: 
   if (!original || original.kind !== 'original' || original.itemId !== itemId || original.revision !== revision) return fallback;
   sources.push(original);
   const report = value.report;
+  // An explicit null can still carry independent corroboration from the
+  // Story API. Malformed editions below discard all editorial citations.
+  if (report === null) {
+    for (const raw of value.sources.slice(1)) {
+      const source = parseSource(raw);
+      if (!source || (source.kind !== 'measurement' && source.kind !== 'fact') ||
+          source.itemId !== itemId || source.revision !== revision ||
+          Math.max(Date.parse(source.observedAt), Date.parse(source.publishedAt)) > Date.parse(source.availableAt)) continue;
+      const observation = source.measurement;
+      if (observation && (Date.parse(observation.from) > Date.parse(observation.through) ||
+          Date.parse(observation.through) !== Date.parse(source.observedAt))) continue;
+      sources.push(source);
+    }
+    return fallback;
+  }
   if (!isRecord(report) || report.itemId !== itemId || report.revision !== revision ||
       !nonEmptyString(report.headline) || !nonEmptyString(report.summary)) return fallback;
   const copy: StoryItemReport = { itemId, revision, headline: report.headline, summary: report.summary };
