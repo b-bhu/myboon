@@ -2,15 +2,16 @@ import { clipAt, cuts, openingClip, type View } from './boon-timeline'
 
 const revisions: Record<string, string> = { [openingClip]: '?v=6', 2: '?v=6', 3: '?v=6', 4: '?v=5', 5: '?v=6' }
 
-// Only the visible clip seeks. Warm one neighbour once the current clip is
-// usable, and release distant decoders on jumps and direction changes.
-export function createClips(view: View, paint: (source: HTMLVideoElement, frame: number) => void, fail: () => void) {
+// A pool always serves one quality. A temporary fallback must never replace
+// the full-size decoder that's still loading or seeking to the same frame.
+export function createClips(view: View, quality: 'full' | 'compact', paint: (source: HTMLVideoElement, frame: number) => void, fail: () => void) {
   const clips = new Map<string, HTMLVideoElement>()
   const downloads = new WeakMap<HTMLVideoElement, AbortController>()
+  const compact = quality === 'compact'
   let request: number | undefined
   let backwards = false
-  let compact = false
-  let fast = false
+  let preloadAfter: number | null = null
+  let failedPreload = ''
   const decoded = new WeakMap<HTMLVideoElement, number>()
 
   function discard(name: string, video: HTMLVideoElement) {
@@ -32,8 +33,9 @@ export function createClips(view: View, paint: (source: HTMLVideoElement, frame:
     video.preload = 'auto'
     const onError = () => {
       if (clips.get(name) !== video) return
+      discard(name, video)
       if (request && clipAt(request).name === name) fail()
-      else discard(name, video)
+      else failedPreload = name
     }
     video.onerror = onError
     video.onloadeddata = () => {
@@ -82,9 +84,20 @@ export function createClips(view: View, paint: (source: HTMLVideoElement, frame:
       const distance = Math.abs(index - (Number(key) || 0))
       if (distance > 1 || (distance === 0 && key !== name)) discard(key, clip)
     }
-    if (video.error) return fail()
+    if (video.error) {
+      discard(name, video)
+      return fail()
+    }
     if (video.seeking || video.readyState < 2) return
     const previous = decoded.get(video)
+    // Let the first seek finish before the neighbour can use bandwidth.
+    // A continuous swipe may be seeking beyond that first frame already.
+    const next = index + (backwards ? -1 : 1)
+    if (previous !== undefined && preloadAfter !== null && next >= 0 && next < cuts.length - 1
+      && (backwards ? 1 - fraction : fraction) >= preloadAfter) {
+      const neighbour = next === 0 ? openingClip : String(next)
+      if (neighbour !== failedPreload) get(neighbour)
+    }
     const sameSample = compact && previous && Math.ceil(previous / 2) === Math.ceil(frame / 2)
     if (previous !== frame && !sameSample) {
       decoded.set(video, frame)
@@ -92,24 +105,21 @@ export function createClips(view: View, paint: (source: HTMLVideoElement, frame:
       return
     }
     paint(video, frame)
-    const next = index + (backwards ? -1 : 1)
-    const threshold = fast || compact ? .18 : .4
-    if (next >= 0 && next < cuts.length - 1 && (backwards ? 1 - fraction : fraction) > threshold) {
-      get(next === 0 ? openingClip : String(next))
-    }
   }
 
   return {
     warmOpening() { get(openingClip) },
-    setCompact(enabled: boolean) { compact = enabled },
-    setFast(enabled: boolean) { fast = enabled },
-    show(frame: number) {
+    show(frame: number, warmAfter: number | null) {
+      preloadAfter = warmAfter
       if (request && request !== frame) backwards = frame < request
+      if (failedPreload && failedPreload === clipAt(frame).name) failedPreload = ''
       request = frame
       render()
     },
     clear() {
       request = undefined
+      failedPreload = ''
+      backwards = false
       for (const [name, video] of clips) discard(name, video)
     },
   }

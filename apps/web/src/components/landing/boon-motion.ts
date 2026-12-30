@@ -1,7 +1,9 @@
 import { createClips } from './boon-video'
-import { advanceFrame, frames, frameAt, lowData, overlayAt, slowTransfer, stillAt, stillSrc, useCompact } from './boon-timeline'
+import { advanceFrame, clipAt, frames, frameAt, lowData, overlayAt, slowTransfer, stillAt, stillSrc, useCompact } from './boon-timeline'
 
 type Network = EventTarget & { saveData?: boolean; effectiveType?: string; downlink?: number }
+const retryDelays = [1500, 5000]
+
 export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poster: HTMLImageElement) {
   const context = canvas.getContext('2d', { alpha: false })
   if (!context) {
@@ -27,6 +29,7 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
     dispose()
     track.dataset.atTop = 'true'
     track.dataset.motion = playback
+    delete track.dataset.quality
     canvas.style.visibility = 'hidden'
     if (playback === 'lite') {
       track.dataset.render = 'image'
@@ -38,6 +41,8 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
       track.style.removeProperty('--outro')
       return
     }
+    // Include desktop windows that have been resized into the portrait layout.
+    const desktop = view === 'wide' || matchMedia('(any-pointer: fine)').matches
     const width = view === 'tall' ? 810 : 1440
     const height = view === 'tall' ? 1440 : 900
     const images = new Map<string, HTMLImageElement>()
@@ -45,8 +50,10 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
     let raf = 0, fallback = 0, disposed = false
     let waitingFor = ''
     let lastScroll = 0
-    let failed = false
-    let compact = false
+    let fast = false, preferCompact = false
+    let chapter = '', backup = false
+    let stills: 'waiting' | 'failed' | undefined
+    let retry = 0, attempts = 0
 
     canvas.width = width
     canvas.height = height
@@ -87,6 +94,7 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
       img.fetchPriority = 'high'
       const show = () => {
         if (disposed || waitingFor !== name || target === 1 || stillAt(current) !== name) return
+        track.dataset.quality = 'stills'
         draw(img)
         overlay(current, true)
       }
@@ -99,34 +107,105 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
       fallback = 0
     }
 
-    function recover() {
+    function resetRecovery() {
       cancelFallback()
-      clips.clear()
-      if (current === 1 || disposed) return
+      window.clearTimeout(retry)
+      retry = attempts = 0
+      stills = undefined
+      backup = false
+      waitingFor = ''
+    }
+
+    function showStills(reason: 'waiting' | 'failed') {
+      cancelFallback()
+      stills = reason
       still()
-      if (compact) {
-        failed = true
-        track.dataset.quality = 'stills'
-      } else {
-        compact = true
-        clips.setCompact(true)
-        track.dataset.quality = 'compact'
-        clips.show(current)
-        if (!failed) fallback = window.setTimeout(recover, 1200)
+    }
+
+    function watchForStall() {
+      if (fallback || stills) return
+      fallback = preferCompact || backup
+        ? window.setTimeout(() => showStills('waiting'), 1200)
+        : window.setTimeout(startBackup, 680)
+    }
+
+    function startBackup() {
+      if (backup || disposed || target === 1) return
+      cancelFallback()
+      backup = true
+      // Keep the original request alive. The smaller clip only covers the
+      // current scene, and should never compete for the next download.
+      still()
+      watchForStall()
+      compact.show(current, null)
+    }
+
+    function paint(video: HTMLVideoElement, frame: number, quality: 'full' | 'compact') {
+      if (disposed || target === 1 || current === 1) return
+      // Never go back to an older seek when replacing a fallback mid-scroll.
+      if (quality === 'full' && backup && frame !== current) return
+      // Intermediate frames during a continuous swipe are progress too.
+      cancelFallback()
+      stills = undefined
+      if (quality === 'full' && backup) {
+        compact.clear()
+        resetRecovery()
+      }
+      if (frame !== current) watchForStall()
+      waitingFor = ''
+      track.dataset.quality = quality
+      draw(video)
+      overlay(frame)
+    }
+
+    const compact = createClips(view, 'compact', (video, frame) => paint(video, frame, 'compact'), () => showStills('failed'))
+    const full = createClips(view, 'full', (video, frame) => paint(video, frame, 'full'), () => {
+      startBackup()
+      // A hard media error (unlike a slow seek) needs a fresh request.
+      // Retry even if the visitor has stopped to read this frame.
+      const delay = retryDelays[attempts++]
+      if (delay) retry = window.setTimeout(() => {
+        retry = 0
+        requestVideo()
+      }, delay)
+    })
+
+    function requestVideo() {
+      const name = clipAt(current).name
+      if (chapter !== name) {
+        if (backup) compact.clear()
+        resetRecovery()
+        chapter = name
+      }
+      if (stills) still()
+      else if (current !== presented) watchForStall()
+      if (!preferCompact && !retry && attempts <= retryDelays.length) {
+        full.show(current, desktop ? 0 : fast ? .18 : .4)
+      }
+      if (stills !== 'failed' && (preferCompact || backup)) {
+        compact.show(current, preferCompact ? .18 : null)
       }
     }
 
-    const clips = createClips(view, (video, frame) => {
-      if (disposed || current === 1 || target === 1) return
-      cancelFallback()
-      waitingFor = ''
-      draw(video)
-      overlay(frame)
-    }, recover)
+    function connectionImproved(event: Event) {
+      if (!chapter || target === 1 || lowData(network)) return
+      if (preferCompact && !useCompact(network)) {
+        // Keep showing the mobile clip while the full version catches up.
+        preferCompact = false
+        backup = true
+      } else if (event.type !== 'online' || (!attempts && !stills)) {
+        return
+      }
+      window.clearTimeout(retry)
+      retry = attempts = 0
+      stills = undefined
+      requestVideo()
+    }
 
     function opening() {
-      waitingFor = ''
-      cancelFallback()
+      resetRecovery()
+      chapter = ''
+      delete track.dataset.quality
       track.dataset.render = 'image'
       overlay(1)
       canvas.style.visibility = 'hidden'
@@ -139,18 +218,13 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
       const skipped = current === 1 && target === frames
       current = advanceFrame(current, target, dt, reduced.matches)
       if (current === 1) {
-        clips.clear()
+        full.clear()
+        compact.clear()
         opening()
         return
       }
-      if (failed || skipped) still()
-      else {
-        // Do not leave a stalled frame onscreen when a clip has yet to arrive.
-        if (!fallback && current !== presented) {
-          fallback = window.setTimeout(recover, compact ? 1200 : 680)
-        }
-        clips.show(current)
-      }
+      if (skipped) still()
+      else requestVideo()
       if (current !== target) raf = requestAnimationFrame(advance)
     }
 
@@ -159,12 +233,9 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
     }
 
     function warmOpening() {
-      // On a measured slow connection hide the first seek behind the poster.
-      // No speculative clips on Save-Data or fast connections.
-      if (target !== 1 || document.hidden || !slowTransfer(posterTiming())) return
-      compact = true
-      clips.setCompact(true)
-      clips.warmOpening()
+      if (target !== 1 || document.hidden) return
+      if (desktop) full.warmOpening()
+      else if (slowTransfer(posterTiming())) compact.warmOpening()
     }
 
     function scroll() {
@@ -174,14 +245,12 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
       track.style.setProperty('--progress', String(Math.max(0, Math.min(1, position / distance))))
       if (target === next) return
       if (target === 1 && current === 1) {
-        compact = compact || useCompact(network, posterTiming())
-        clips.setCompact(compact)
-        if (!failed) track.dataset.quality = compact ? 'compact' : 'full'
+        preferCompact = !desktop && useCompact(network, posterTiming())
         cancelAnimationFrame(raf)
         raf = 0
       }
       const now = performance.now()
-      clips.setFast(Math.abs(target - next) > .12 * (now - lastScroll))
+      fast = Math.abs(target - next) > .12 * (now - lastScroll)
       lastScroll = now
       target = next
       track.dataset.atTop = String(next === 1)
@@ -199,12 +268,15 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
     else poster.addEventListener('load', warmOpening, { ...options, once: true })
     window.addEventListener('scroll', scroll, options)
     window.addEventListener('resize', scroll, options)
+    window.addEventListener('online', connectionImproved, options)
+    network?.addEventListener('change', connectionImproved, options)
     dispose = () => {
       disposed = true
       events.abort()
       cancelAnimationFrame(raf)
-      cancelFallback()
-      clips.clear()
+      resetRecovery()
+      full.clear()
+      compact.clear()
       for (const img of images.values()) img.onload = img.onerror = null
     }
   }
