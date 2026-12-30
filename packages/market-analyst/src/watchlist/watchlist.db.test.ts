@@ -71,7 +71,7 @@ describe.skipIf(!url)('market watch receipts',()=>{
   afterAll(async()=>{await pool?.end();await admin?.end();await db?.drop();});
   beforeEach(async()=>{
     now=first;
-    await admin.query(`truncate atlas.market_watch_events,atlas.market_watches,atlas.market_investigations,
+    await admin.query(`truncate atlas.market_handoffs,atlas.market_watch_events,atlas.market_watches,atlas.market_investigations,
       atlas.market_priority_outcomes,atlas.market_priority_cycles,atlas.market_priority_votes,
       atlas.market_attempts,atlas.market_citations`);
     await admin.query('delete from atlas.market_observations where close_ms>$1',[hour]);
