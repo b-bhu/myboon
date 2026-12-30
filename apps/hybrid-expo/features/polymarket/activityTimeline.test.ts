@@ -12,6 +12,7 @@ import * as moves from './moveTransfer';
 import { navigationFixture } from './navigationSession.fixture';
 import * as operations from './operationGuard';
 import * as recovery from './operationRecovery';
+import * as receipts from './orderReceipt';
 import type { OrderSnapshot } from './orderLifecycle';
 import type { HistoryTrade, OpenOrder, HistoryCursor } from './polymarket.api';
 import * as navigation from './polymarket.navigation';
@@ -88,6 +89,69 @@ test('SDK transaction + claim replay keeps one economic row, exact claim amount,
   assert.equal(events({ activity: [activity('REDEEM', { transactionHash: hash('3') })], attempts: [claim] }).length, 2);
 });
 
+test('one SDK redemption transaction can settle both sides without crediting either leg to an unverified target', async () => {
+  const base = { proxy_wallet: owner.wallet, timestamp: now / 1000, transaction_hash: hash('1'),
+    condition_id: conditionId, type: 'REDEEM', size: 0, price: 0, title: 'Question', slug: 'slug', event_slug: 'event' };
+  const client = createPublicClient({ fetch: async () => Response.json({
+    data: [
+      { ...base, outcome: 'Yes', outcome_index: 0, usdc_size: '3.002' },
+      { ...base, outcome: 'No', outcome_index: 1, usdc_size: '2.000004' },
+    ],
+    pagination: { limit: 100, offset: 0, has_more: false, next_cursor: null },
+  }) });
+  const { items } = await client.listActivity({ user: owner.wallet, window: 'full' }).firstPage();
+  const claim: operations.OperationAttempt = { id: 'claim', kind: 'claim', subject: conditionId, target,
+    transactionHash: hash('1'), state: 'pending', createdAt: now - 50 };
+  const proof = activity('TRADE', { transactionHash: hash('3'), outcomeIndex: 1, outcome: 'Not a label match' });
+  for (const batch of [items, [...items].reverse()]) {
+    for (const attempt of [claim, { ...claim, target: undefined }]) {
+      const rows = events({ activity: [...batch, ...batch], attempts: [attempt] });
+      assert.equal(rows.length, 3);
+      const pending = rows.find(r => r.attempt)!;
+      assert.equal(pending.status, 'Pending');
+      assert.equal(pending.amount, undefined);
+      assert.equal(pending.outcome, undefined);
+      assert.equal(pending.related?.length, 2);
+      assert.deepEqual(rows.filter(r => r.redemption).map(r => [r.outcome, r.amount]),
+        [['Yes', '3.002'], ['No', '2.000004']]);
+    }
+    const verified = events({ activity: [proof, ...batch], attempts: [claim] });
+    const matched = verified.find(r => r.attempt)!;
+    assert.equal(matched.redemption?.outcomeIndex, 1);
+    assert.equal(matched.amount, '2.000004');
+    assert.equal(matched.outcome, 'No');
+    assert.equal(verified.find(r => r.redemption?.outcomeIndex === 0)?.target, undefined);
+    const conflicting = events({ activity: [proof, ...batch], attempts: [claim],
+      closed: [{ ...closed, outcomeIndex: 0 }] });
+    assert.equal(conflicting.find(r => r.attempt)?.amount, undefined);
+    const wrongWallet = events({ activity: [...batch, activity('TRADE', { outcomeIndex: 1, wallet: owner.signer })],
+      attempts: [claim] });
+    assert.equal(wrongWallet.find(r => r.attempt)?.amount, undefined);
+  }
+});
+
+test('trade identity ignores decimal padding only and compares exact strings for maker and taker allocations', () => {
+  const a = activity('TRADE');
+  const b = activity('TRADE', { shares: '5.000', price: '0.40', amount: '2.0000' });
+  assert.equal(timeline.activityKey(a), timeline.activityKey(b));
+  assert.equal(events({ activity: [a, b] }).length, 1);
+  for (const change of [{ shares: '5.0000000000000001' }, { price: '0.40000000000000001' },
+    { amount: '2.0000000000000001' }, { assetId: '111' }, { side: 'SELL' }, { conditionId: hash('c') }]) {
+    assert.equal(events({ activity: [a, b, activity('TRADE', change)] }).length, 2);
+  }
+  const maker = (amount: string, price: string) => trade('one', 'other', { traderSide: 'MAKER', makerAddress: owner.signer,
+    makerOrders: [{ orderId: 'first', makerAddress: owner.wallet, assetId, side: 'BUY', price, matchedAmount: amount }] });
+  for (const pair of [[trade('one', 'first'), trade('one', 'first', { size: '5.00', price: '0.40' })],
+    [maker('5.000', '0.4000'), maker('5', '0.4')]]) {
+    const [row] = events({ activity: [a, b], trades: pair });
+    assert.equal(row.status, 'Fill confirmed');
+    assert.equal(row.fills.length, 1);
+    assert.ok(!row.incomplete && !row.missingFills);
+  }
+  assert.ok(events({ trades: [maker('5.0000000000000001', '0.40'), maker('5', '0.4')] })[0].incomplete);
+  assert.equal(events({ trades: [maker('9007199254.740993', '0.5')] })[0].gross, '4503599627.3704965');
+});
+
 test('the installed SDK accepts the closed-history filter and user scope', async t => {
   const sdk = createPublicClient({ fetch: async input => {
     const url = new URL(input instanceof Request ? input.url : input);
@@ -119,7 +183,7 @@ test('multiple allocations retain only the user’s own maker leg, tie order and
   assert.equal(rows[1].amount, undefined);
   assert.equal(rows[2].title, 'Sale');
   assert.equal(rows[3].status, 'Partial / Expired');
-  assert.deepEqual([rows[3].gross, rows[4].gross, rows[0].gross], [2.08, 1.76, 4.5]);
+  assert.deepEqual([rows[3].gross, rows[4].gross, rows[0].gross], ['2.08', '1.76', '4.5']);
   assert.deepEqual(rows[3].fills.map(r => [r.tradeId, r.price, r.shares]), [['start', '0.4', '3'], ['group', '0.44', '2']]);
   assert.equal(rows[4].fills[0].shares, '4');
   assert.deepEqual(events({ trades: fills.reverse(), closed: [closed] }).map(r => r.id), rows.map(r => r.id));
@@ -241,18 +305,32 @@ test('foreign rows, late responses and repeated cursors cannot become complete h
   assert.equal(source.snapshot().items.join(','), 'head,repeat');
 });
 
-async function mounted(t: TestContext, fixture: Partial<HistorySources>, broken = false) {
+async function mounted(t: TestContext, fixture: Partial<HistorySources>, broken = false, nested = false) {
   const f = navigationFixture();
-  const state = { ...empty, ...fixture, broken, valid: false, cursors: [] as string[], pushes: [] as unknown[],
+  const state = { ...empty, ...fixture, broken, valid: false, orderReady: true, cursors: [] as string[], pushes: [] as unknown[],
     opened: [] as string[], solana: 'ExactSolana', apiKeys: [] as string[] };
   const client = { account: { ...owner } };
   const tab = f.load('components/PolymarketActivityRow.tsx', {
     '@/features/polymarket/polymarketActivityState': {}, '@/features/polymarket/components/PolymarketPositionRow': {},
     '@/features/polymarket/formatPolymarketMoney': {}, '@/features/portfolio/polymarket/PolymarketHistoryTab': historyTab,
   });
+  const nestedReceipt = nested ? f.load('OrderReceiptSheet.tsx', {
+    'react-native': { StyleSheet: { create: (s: unknown) => s },
+      AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    '@/hooks/usePolymarketWallet': {}, './catalog/client': { client: { fetchEvent: async () => ({ markets: [] }) } },
+    './catalog/model': {}, './components/PolymarketActivityDetailModal': { OrderReceiptDetail: 'ReceiptDetail' },
+    './operationGuard': operations, './operationRecovery': recovery, './orderReceipt': receipts,
+    './polymarket.api': { fetchOrderEvidence: async () => ({
+      trades: [trade('one', 'first')], complete: true, order: {
+        makerAddress: owner.wallet, assetId, conditionId, side: 'BUY', status: 'LIVE', price: '0.45', orderType: 'GTD',
+        outcome: 'Under', sizeMatched: '5', originalSize: '9', id: 'first', createdAt: new Date(now).toISOString(),
+      },
+    }) },
+    './polymarket.navigation': navigation, './polymarketActivityState': {}, './position/positionLink': positions,
+  }) : { OrderReceiptSheet: 'OrderReceiptSheet' };
   const receipt = f.load('HistoryReceipt.tsx', {
     './operationRecovery': recovery, './accessReturn': access, './polymarket.navigation': navigation,
-    './OrderReceiptSheet': { OrderReceiptSheet: 'OrderReceiptSheet' }, './position/positionLink': positions,
+    './OrderReceiptSheet': nestedReceipt, './position/positionLink': positions,
     './position/readExposure': { verifyMarket: async () => state.valid ? { link: target, label: 'Under' } : null },
   });
   const page = (what: string, items: unknown[]) => {
@@ -289,7 +367,7 @@ async function mounted(t: TestContext, fixture: Partial<HistorySources>, broken 
   });
   f.router.push = (next: unknown) => state.pushes.push(next);
   const render = () => React.createElement(HistoryFeed, { client, owner, solana: state.solana,
-    onOpenOrder: (id: string) => state.opened.push(id) });
+    onOpenOrder: state.orderReady ? (id: string) => state.opened.push(id) : undefined });
   let tree!: ReactTestRenderer;
   await act(async () => {
     tree = create(render(), { createNodeMock: element => ({ label: (element.props as { accessibilityLabel?: string }).accessibilityLabel }) });
@@ -345,6 +423,38 @@ test('mounted History retries one failed source, retains stale rows, and opens o
   assert.ok(!h.find(/^Buy, Partial/));
 });
 
+test('nested receipt cannot fall through to local management when Wallet order review is unavailable', async t => {
+  const h = await mounted(t, { orders: [order], trades: [trade('one', 'first')], attempts: [placement] }, false, true);
+  h.state.orderReady = false;
+  await h.update();
+  await h.press(/^Buy, Partial/);
+  assert.equal(h.find(/^View order$/), undefined);
+  await h.press(/^View order receipt/);
+  const detail = () => h.all('ReceiptDetail')[0].props;
+  assert.equal(detail().receipt.remainder, 'resting');
+  assert.equal(detail().orderLink, undefined);
+  h.state.orderReady = true;
+  await h.update();
+  assert.equal(typeof detail().orderLink, 'function');
+  h.state.orderReady = false;
+  await h.update();
+  assert.equal(detail().orderLink, undefined);
+  assert.equal(h.all('OrderManager').length, 0);
+  assert.deepEqual(h.state.opened, []);
+});
+
+test('refreshing with only decimal formatting changes retains the original receipt without a false stale warning', async t => {
+  const h = await mounted(t, { activity: [activity('DEPOSIT', { amount: '2.00' })], trades: [trade('one', 'first')] });
+  h.state.activity = [activity('DEPOSIT', { amount: '2' })];
+  h.state.trades = [trade('one', 'first', { size: '5.000', price: '0.40' })];
+  await h.press(/^Refresh history/);
+  assert.doesNotMatch(h.text(), /incomplete/);
+  assert.match(h.text(), /2.00 pUSD/);
+  h.state.activity = [activity('DEPOSIT', { amount: '2.0000000000000001' })];
+  await h.press(/^Refresh history/);
+  assert.ok(h.find(/^Retry transactions/));
+});
+
 test('mounted empty and unavailable histories stay distinct, unsupported links keep their context and retry on demand', async t => {
   const h = await mounted(t, {});
   assert.match(h.text(), /No activity reported/);
@@ -365,7 +475,7 @@ test('mounted empty and unavailable histories stay distinct, unsupported links k
 });
 
 test('preview Wallet History mounts even when portfolio fails, without lifting the order gate or replaying legacy actions', async t => {
-  const h = polymarketView(true, false, true);
+  const h = polymarketView(true, false, true, 'ProfileOperations');
   let tree!: ReactTestRenderer;
   const render = () => React.createElement(h.PolymarketAppView, { initialTab: 'history', evm: 'deposit', solana: 'solana' });
   await act(async () => { tree = create(render()); });
@@ -373,6 +483,11 @@ test('preview Wallet History mounts even when portfolio fails, without lifting t
   const feed = () => tree.root.findAllByType('HistoryFeed' as never);
   assert.equal(feed()[0].props.solana, 'solana');
   assert.equal(feed()[0].props.onOpenOrder, undefined);
+  const tabs = tree.root.findAll(node => node.props.activeTab === 'history' && !!node.props.onChange);
+  await act(async () => tabs[0].props.onChange('positions'));
+  assert.equal(tree.root.findByType('ProfileOperations' as never).props.recoveryOnly, true);
+  await act(async () => tabs[0].props.onChange('history'));
+  assert.equal(feed().length, 1);
   h.data.account = 'signed_out';
   await act(async () => tree.update(render()));
   assert.equal(feed().length, 0);

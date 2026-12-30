@@ -65,7 +65,7 @@ export function HistoryReceipt({ item, owner, client, select, close, related, on
   const valid = () => matchesOwner(client, owner);
   if (!valid()) return null;
   if (receipt && receipt.target && target && sameTarget(receipt.target, target)) {
-    return <OrderReceiptSheet {...{ client, owner, attempt: receipt, onOpenOrder, close }} />;
+    return <OrderReceiptSheet {...{ client, owner, attempt: receipt, onOpenOrder, close }} recoveryOnly={!onOpenOrder} />;
   }
   const ref = target && !item.incomplete ? reference(item, target) : null;
   const go = (destination: ReturnType<typeof getPolymarketInspectionHref> | ReturnType<typeof ownedPositionHref>) => {

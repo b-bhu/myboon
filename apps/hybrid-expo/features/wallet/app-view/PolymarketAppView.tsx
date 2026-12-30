@@ -527,8 +527,8 @@ export function PolymarketAppView({
         />}
 
         {!compact && (!preview || activeTab !== 'history') && !suspended && accountState === 'ready' && walletAddress && deposit && poly.client &&
-          <ProfileOperations key={walletScopedKey} owner={{ signer: walletAddress, wallet: deposit }}
-            client={poly.client} recoveryOnly={!preview} />}
+          <ProfileOperations key={walletScopedKey + ':' + orderReady} owner={{ signer: walletAddress, wallet: deposit }}
+            client={poly.client} recoveryOnly={!orderReady} />}
         {/* The Polymarket settings stay reachable from the app view (#773). */}
         <View style={styles.gearRow}>
           <AppTopBarIconButton

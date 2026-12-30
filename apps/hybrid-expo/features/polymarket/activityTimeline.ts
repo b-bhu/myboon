@@ -3,7 +3,7 @@ import type { TransferEvidence } from './moveTransfer';
 import type { OperationAttempt, OperationOwner } from './operationGuard';
 import { disposition, type OrderSnapshot } from './orderLifecycle';
 import { orderReceipt } from './orderReceipt';
-import { UNIT, units } from './orderUnits';
+import { UNIT } from './orderUnits';
 import type { HistoryTrade, OpenOrder } from './polymarket.api';
 import type { PolymarketInspectionTarget } from './polymarket.navigation';
 
@@ -12,6 +12,34 @@ const lower = (value: string) => value.toLowerCase();
 const same = (a: string, b: string) => lower(a) === lower(b);
 const timestamp = (value?: number) => value && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 const transaction = (value?: string | null) => value && /^0x[\da-f]{64}$/i.test(value) ? lower(value) : undefined;
+
+/** Compare SDK decimals without converting them to floating point or
+ * overwriting the spelling on the original receipt. */
+export function evidenceDecimal(value: string) {
+  if (!/^\d+(?:\.\d+)?$/.test(value)) return value;
+  const [whole, fraction = ''] = value.split('.');
+  const integer = whole.replace(/^0+(?=\d)/, '');
+  const tail = fraction.replace(/0+$/, '');
+  return tail ? integer + '.' + tail : integer;
+}
+
+function millionths(raw: string) {
+  const value = evidenceDecimal(raw);
+  if (!/^\d+(?:\.\d{1,6})?$/.test(value)) return null;
+  const [whole, fraction = ''] = value.split('.');
+  return BigInt(whole + fraction.padEnd(6, '0'));
+}
+
+function confirmedShares(fills: HistoryLeg[]) {
+  let total = 0n;
+  for (const fill of fills) {
+    if (fill.state !== 'CONFIRMED') continue;
+    const quantity = millionths(fill.shares);
+    if (quantity == null) return null;
+    total += quantity;
+  }
+  return total;
+}
 
 /** Keep the original decimal and millisecond timestamp for settlement checks.
  * A missing outcome index is not proof of either side. */
@@ -34,7 +62,7 @@ export type HistoryRow = {
   conditionId?: string; assetId?: string; target?: PolymarketInspectionTarget;
   orderId?: string; order?: OpenOrder; attempt?: OperationAttempt; related?: string[];
   fills: HistoryLeg[]; transactionHash?: string; amount?: string; transfer?: TransferEvidence;
-  redemption?: RedeemEvidence; incomplete?: boolean; gross?: number; missingFills?: boolean;
+  redemption?: RedeemEvidence; incomplete?: boolean; gross?: string; missingFills?: boolean;
 };
 export type HistorySources = {
   activity: Activity[]; trades: HistoryTrade[]; closed: Position[];
@@ -46,8 +74,9 @@ export type HistorySources = {
 export function activityKey(row: Activity) {
   return identity(lower(row.wallet), String(row.type), lower(row.transactionHash),
     'conditionId' in row && lower(row.conditionId), 'assetId' in row && row.assetId,
-    'outcomeIndex' in row && row.outcomeIndex, 'side' in row && row.side,
-    ...(row.type === 'TRADE' ? [row.shares, row.price, row.amount] : []));
+    'outcomeIndex' in row ? row.outcomeIndex : null, 'side' in row && row.side,
+    ...(row.type === 'TRADE' ? [row.shares, row.price, row.amount].map(evidenceDecimal) : []),
+    ...(row.type === 'REDEEM' && row.outcomeIndex == null ? [row.outcome, evidenceDecimal(row.amount)] : []));
 }
 export function closedKey(row: Position) {
   return identity(lower(row.wallet), lower(row.conditionId), row.assetId, row.lastEventAt);
@@ -86,7 +115,8 @@ function addTrades(rows: Map<string, HistoryRow>, trades: HistoryTrade[], owner:
       const before = seen.get(key);
       const state = trade.status.replace(/^TRADE_STATUS_/, '');
       if (before) {
-        if (before.price !== part.price || before.shares !== part.matchedAmount ||
+        if (evidenceDecimal(before.price) !== evidenceDecimal(part.price) ||
+          evidenceDecimal(before.shares) !== evidenceDecimal(part.matchedAmount) ||
           (tx && before.transactionHash && before.transactionHash !== tx) ||
           (before.at && at && at !== before.at) ||
           (state !== before.state && [state, before.state].includes('FAILED'))) row.incomplete = true;
@@ -119,14 +149,19 @@ function addOrders(rows: Map<string, HistoryRow>, orders: OrderSnapshot, stale: 
     }
     row.order = order;
     row.at = timestamp(Math.max(row.at ?? 0, order.created_at));
-    const matched = Number(order.size_matched);
-    const confirmed = row.fills.filter(fill => fill.state === 'CONFIRMED').reduce((n, fill) => n + Number(fill.shares), 0);
-    if (matched > confirmed + 1e-8) row.missingFills = true;
-    if (order.unverified || stale || matched + 1e-8 < confirmed ||
+    const matched = millionths(order.size_matched);
+    const original = millionths(order.original_size);
+    const confirmed = confirmedShares(row.fills);
+    if (matched == null || original == null || confirmed == null) {
+      row.incomplete = true;
+      continue;
+    }
+    if (matched > confirmed) row.missingFills = true;
+    if (order.unverified || stale || matched < confirmed ||
         (row.missingFills && row.fills.some(f => f.state === 'FAILED'))) row.incomplete = true;
     if (!row.incomplete) {
       const status = disposition(order);
-      row.status = matched > 0 && matched < Number(order.original_size) ? 'Partial / ' + status : status;
+      row.status = matched > 0n && matched < original ? 'Partial / ' + status : status;
     }
   }
 }
@@ -167,12 +202,15 @@ function addAttempts(rows: Map<string, HistoryRow>, attempts: OperationAttempt[]
       // never a balance movement or an estimate of the user's net receipt.
       let gross = 0n;
       for (const fill of row.fills) {
-        const shares = units(Number(fill.shares));
-        const price = units(Number(fill.price));
+        const shares = millionths(fill.shares);
+        const price = millionths(fill.price);
         if (!shares || !price || price >= UNIT) { row.incomplete = true; break; }
         gross += shares * price;
       }
-      if (!row.incomplete) row.gross = Number(gross) / Number(UNIT * UNIT);
+      if (!row.incomplete) {
+        const scale = UNIT * UNIT;
+        row.gross = evidenceDecimal(String(gross / scale) + '.' + String(gross % scale).padStart(12, '0'));
+      }
     }
     if (row.attempt?.tradeIds?.some(id => !row.fills.some(f => f.tradeId === id && f.state === 'CONFIRMED'))) {
       row.missingFills = true;
@@ -201,6 +239,52 @@ function link(rows: Map<string, HistoryRow>, a: HistoryRow, b?: HistoryRow) {
   (b.related ??= []).push(a.id);
 }
 
+// A redemption can include both assets of one condition. A target's display
+// label is not an outcome index. Only use indices observed for this exact
+// account, condition and asset. Conflicting evidence leaves the claim separate.
+function joinClaims(rows: Map<string, HistoryRow>, owner: OperationOwner, sources: HistorySources) {
+  const claims = new Map<string, HistoryRow[]>();
+  const settlements = new Map<string, HistoryRow[]>();
+  for (const row of rows.values()) {
+    const attempt = row.attempt;
+    const claim = attempt?.kind === 'claim' && transaction(attempt.transactionHash);
+    const key = attempt && claim ? movement('REDEEM', claim, row.conditionId ?? attempt.subject) :
+      row.redemption && movement('REDEEM', row.redemption.transactionHash, row.redemption.conditionId);
+    if (!key) continue;
+    const group = claim ? claims : settlements;
+    group.set(key, [...group.get(key) ?? [], row]);
+  }
+  if (!claims.size || !settlements.size) return;
+  const indices = new Map<string, Set<number>>();
+  function record(row: Pick<Position, 'wallet' | 'assetId' | 'conditionId' | 'outcomeIndex'>) {
+    if (!same(row.wallet, owner.wallet) || row.outcomeIndex == null) return;
+    const key = identity(lower(row.conditionId), row.assetId);
+    const seen = indices.get(key) ?? new Set<number>();
+    seen.add(row.outcomeIndex);
+    indices.set(key, seen);
+  }
+  for (const row of sources.closed) if (row.status === 'CLOSED') record(row);
+  for (const row of sources.activity) if (row.type === 'TRADE' && !row.isCombo) record(row);
+  for (const [key, group] of claims) {
+    const legs = settlements.get(key);
+    if (!legs) continue;
+    for (const claim of group) {
+      const target = claim.target;
+      const found = target && indices.get(identity(lower(target.conditionId), target.assetId));
+      const eligible = target ? legs.filter(leg => {
+        const index = leg.redemption?.outcomeIndex;
+        return (index === 0 || index === 1) && found?.size === 1 && found.has(index);
+      }) : legs;
+      const match = group.length === 1 && eligible.length === 1 ? eligible[0] : undefined;
+      if (match) {
+        rows.delete(match.id);
+        Object.assign(claim, match, { id: claim.id, title: claim.title, assetId: target?.assetId ?? match.assetId });
+      }
+      for (const leg of legs) if (leg !== match) link(rows, claim, leg);
+    }
+  }
+}
+
 /** Pure, scoped projection. No position balance or price is used to identify a
  * receipt, reconstruct a fee, or decide that an order has filled. */
 export function buildTimeline(owner: OperationOwner, sources: HistorySources) {
@@ -211,7 +295,6 @@ export function buildTimeline(owner: OperationOwner, sources: HistorySources) {
   addAttempts(rows, sources.attempts, owner);
   const byAttempt = new Map(sources.attempts.map(a => [a.id, a]));
   const transfers = new Map<string, HistoryRow>();
-  const claims = new Map<string, HistoryRow>();
   for (const move of sources.moves) {
     const attempt = byAttempt.get(move.attemptId);
     if (attempt && (attempt.kind !== 'move' || (attempt.runId && attempt.runId !== move.id))) continue;
@@ -224,14 +307,8 @@ export function buildTimeline(owner: OperationOwner, sources: HistorySources) {
     }
     rows.set(row.id, row);
   }
-  for (const row of rows.values()) {
-    const a = row.attempt;
-    if (a?.kind === 'claim' && transaction(a.transactionHash)) {
-      claims.set(movement('REDEEM', a.transactionHash!, row.conditionId ?? a.subject), row);
-    }
-  }
   const seenActivity = new Set<string>();
-  const reported = new Map<string, { hash: string; shares: number }>();
+  const reported = new Map<string, { hash: string; shares: bigint | null }>();
   for (const a of sources.activity) {
     const hash = transaction(a.transactionHash);
     if (!same(a.wallet, owner.wallet) || !hash) continue;
@@ -249,15 +326,16 @@ export function buildTimeline(owner: OperationOwner, sources: HistorySources) {
       const slot = movement(type, hash, a.conditionId, a.assetId, a.side);
       const matches = txGroups.get(slot);
       if (matches) {
-        reported.set(slot, { hash, shares: (reported.get(slot)?.shares ?? 0) + Number(a.shares) });
+        const previous = reported.get(slot);
+        const count = millionths(a.shares);
+        reported.set(slot, { hash, shares: count === null || previous?.shares === null ? null :
+          (previous?.shares ?? 0n) + count });
         for (const match of matches) match.question ??= a.title;
         continue;
       }
     }
     const redemption = redeemEvidence(a, owner.wallet) ?? undefined;
-    const claim = redemption && claims.get(movement(type, hash, redemption.conditionId));
-    const transfer = transfers.get(movement(type, hash));
-    const row = transfer ?? (claim && !claim.redemption ? claim : undefined);
+    const row = transfers.get(movement(type, hash));
     const item: HistoryRow = row ?? { id, title: a.type === 'TRADE' ? tradeTitle(a.side) :
       redemption ? 'Settlement' : type === 'DEPOSIT' ? 'Deposit' : type === 'WITHDRAWAL' ? 'Withdrawal' :
         type.replaceAll('_', ' '), status: 'Confirmed', fills: [] };
@@ -280,13 +358,12 @@ export function buildTimeline(owner: OperationOwner, sources: HistorySources) {
   // allocations are context only until the independent trade pages catch up.
   for (const [slot, { hash, shares }] of reported) {
     const matches = [...txGroups.get(slot)!];
-    const confirmed = matches.flatMap(row => row.fills)
-      .filter(fill => fill.transactionHash === hash && fill.state === 'CONFIRMED')
-      .reduce((sum, fill) => sum + Number(fill.shares), 0);
-    if (Math.abs(confirmed - shares) > 1e-8) {
+    const confirmed = confirmedShares(matches.flatMap(row => row.fills).filter(fill => fill.transactionHash === hash));
+    if (confirmed === null || confirmed !== shares) {
       for (const match of matches) match.missingFills = true;
     }
   }
+  joinClaims(rows, owner, sources);
   // CLOSED includes ordinary exits. Keep this non-cash context separate from
   // payouts and sales. It cannot prove a settlement, fill or claim.
   for (const p of sources.closed) {

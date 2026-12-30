@@ -5,7 +5,7 @@ import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 're
 import { AccessibilityInfo, findNodeHandle, StyleSheet, Text, View } from 'react-native';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { semantic } from '@/theme';
-import { activityKey, buildTimeline, closedKey, historyTradeKey, type HistoryRow } from './activityTimeline';
+import { activityKey, buildTimeline, closedKey, evidenceDecimal, historyTradeKey, type HistoryRow } from './activityTimeline';
 import { HistoryActionRow } from './components/PolymarketActivityRow';
 import { HistoryReceipt } from './HistoryReceipt';
 import { loadTransferEvidence } from './moveTransfer';
@@ -23,7 +23,8 @@ type Props = {
 function sources(client: SecureClient, owner: OperationOwner, solana: string | null) {
   const activity = historySource((cursor, signal) => fetchHistoryActivityPage(client, owner, cursor, signal), activityKey,
     (prior, next) => {
-      if (prior.timestamp !== next.timestamp || ('amount' in prior && 'amount' in next && prior.amount !== next.amount)) {
+      if (prior.timestamp !== next.timestamp || ('amount' in prior && 'amount' in next &&
+          evidenceDecimal(prior.amount) !== evidenceDecimal(next.amount))) {
         throw Error('Inconsistent transaction');
       }
       return prior;
@@ -32,8 +33,9 @@ function sources(client: SecureClient, owner: OperationOwner, solana: string | n
     historyTradeKey, (prior, next) => {
       // A status or transaction reference can advance. Execution terms cannot.
       const legs = (trade: typeof prior) => JSON.stringify([trade.conditionId, trade.traderSide, trade.takerOrderId,
-        trade.assetId, trade.side, trade.price, trade.size, trade.matchedAt,
-        trade.makerOrders.map(m => [m.orderId, m.makerAddress, m.assetId, m.side, m.price, m.matchedAmount]).sort()]);
+        trade.assetId, trade.side, evidenceDecimal(trade.price), evidenceDecimal(trade.size), trade.matchedAt,
+        trade.makerOrders.map(m => [m.orderId, m.makerAddress, m.assetId, m.side,
+          evidenceDecimal(m.price), evidenceDecimal(m.matchedAmount)]).sort()]);
       if (legs(prior) !== legs(next) || (prior.transactionHash && next.transactionHash &&
           prior.transactionHash !== next.transactionHash)) throw Error('Inconsistent trade');
       return { ...prior, status: next.status, transactionHash: next.transactionHash ?? prior.transactionHash };
