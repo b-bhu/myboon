@@ -12,7 +12,8 @@ export type PendingLatest =
   | { phase: 'legacy'; owner: string; latestId: string; session: string }
   | { phase: 'unavailable'; owner: string; latestId: string; session: string }
   | { phase: 'retry'; owner: string; latestId: string; session: string }
-  | { phase: 'opened'; owner: string; latestId: string; session: string; href: string };
+  | { phase: 'opened'; owner: string; latestId: string; session: string; href: string }
+  | { phase: 'cancelled'; owner: string; latestId: string; session: string };
 
 export const idleLatest: PendingLatest = { phase: 'idle' };
 
@@ -63,7 +64,10 @@ export function arriveLatest(pending: PendingLatest, arrival: LatestArrival): Pe
   const latestId = typeof arrival.latestId === 'string' && latestUuid.test(arrival.latestId)
     ? arrival.latestId.toLowerCase() : undefined;
   if (!latestId) return idleLatest;
-  if (pending.phase === 'idle' || pending.latestId !== latestId) {
+  if (pending.phase === 'cancelled' && pending.latestId === latestId && pending.owner === arrival.owner) {
+    return pending;
+  }
+  if (pending.phase === 'idle' || pending.phase === 'cancelled' || pending.latestId !== latestId) {
     return { phase: 'held', owner: arrival.owner, latestId, session: arrival.session };
   }
   if (pending.owner !== arrival.owner) {
@@ -79,6 +83,35 @@ export function hydrateLatest(pending: PendingLatest, previous: string, next: st
 
 export function clearLatest(): PendingLatest {
   return idleLatest;
+}
+
+export function cancelLatest(pending: PendingLatest): PendingLatest {
+  if (pending.phase === 'idle' || pending.phase === 'cancelled') return pending;
+  return { phase: 'cancelled', owner: pending.owner, latestId: pending.latestId, session: pending.session };
+}
+
+export type LatestClaim = { owner: string; latestId: string; holder: object };
+
+let claim: LatestClaim | null = null;
+
+export function claimLatest(next: LatestClaim): 'owner' | 'duplicate' {
+  if (claim && claim.holder !== next.holder && claim.owner === next.owner && claim.latestId === next.latestId) {
+    return 'duplicate';
+  }
+  claim = next;
+  return 'owner';
+}
+
+export function hydrateClaim(holder: object, owner: string) {
+  if (claim?.holder === holder) claim = { ...claim, owner };
+}
+
+export function releaseLatest(holder: object) {
+  if (claim?.holder === holder) claim = null;
+}
+
+export function resetLatestClaim() {
+  claim = null;
 }
 
 export function resolveLatest(pending: PendingLatest): PendingLatest {

@@ -1985,6 +1985,8 @@ async function storiesTabs(params: Record<string, string> = {}, readTab?: (key: 
     'expo-router': { useLocalSearchParams: () => params, useRouter: () => ({
       push: (route: unknown) => routes.push(route),
       replace: (route: unknown) => routes.push(route),
+      canGoBack: () => true,
+      back: () => routes.push('back'),
     }) },
     '@react-navigation/native': {}, 'react-native-safe-area-context': {},
     './feed.constants': { FEED_COLORS: TOKEN_COLORS },
@@ -2016,10 +2018,11 @@ async function storiesTabs(params: Record<string, string> = {}, readTab?: (key: 
   return {
     screen, stored, links, requests, view, owner, routes, resolved, tabs: () => screen('Tabs').props,
     choose: (tab: string) => act(() => screen('Tabs').props.onChange(tab)),
-    change: (next: { account?: string; route?: Record<string, string>; feedV5?: boolean }) => act(async () => {
+    change: (next: { account?: string; route?: Record<string, string>; feedV5?: boolean; active?: boolean }) => act(async () => {
       owner = next.account ?? owner;
       params = next.route ?? params;
       props.feedV5 = next.feedV5 ?? props.feedV5;
+      props.active = next.active ?? props.active;
       view.update(React.createElement(Tabs, props));
     }),
     close: () => act(() => view.unmount()),
@@ -2214,6 +2217,61 @@ test('access denial stays unavailable and does not open a story', async () => {
   });
   assert.equal(f.screen('State').props.title, 'This update is unavailable');
   assert.deepEqual(f.routes, []);
+  await f.close();
+});
+
+test('a notification and a deep link for the same Latest ID open one Story across two Feed screens', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  const href = '/story/solana?itemId=' + itemId;
+  let finish!: (value: LatestLookup) => void;
+  const link = await storiesTabs({ updateId: latestId }, undefined,
+    () => new Promise(resolve => { finish = resolve; }));
+  const notice = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    async () => ({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(notice.routes, ['back']);
+  assert.deepEqual(notice.resolved, []);
+  await act(async () => finish({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(link.routes, [href]);
+  assert.equal(link.resolved.length, 1);
+  await link.change({ active: false });
+  await link.change({ active: true });
+  const again = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    async () => ({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(again.routes, [href]);
+  await again.close();
+  await notice.close();
+  await link.close();
+});
+
+test('switching tabs cancels a pending Latest lookup', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  let finish!: (value: LatestLookup) => void;
+  const f = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    () => new Promise(resolve => { finish = resolve; }));
+  assert.equal(f.screen('State').props.title, 'Loading update');
+  await f.choose('Calendar');
+  await act(async () => finish({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(f.routes, []);
+  assert.equal(f.tabs().value, 'Calendar');
+  await f.choose('Stories');
+  assert.equal(f.view.root.findAllByType('Reader' as never).length, 0);
+  assert.equal(f.tabs().value, 'Stories');
+  await f.close();
+});
+
+test('wallet-then-reader hydration keeps a pending Latest destination', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  const href = '/story/solana?itemId=' + itemId;
+  let finish!: (value: LatestLookup) => void;
+  const f = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    () => new Promise(resolve => { finish = resolve; }), true, 'feed.visit.v1:live:wallet:guest');
+  assert.equal(f.screen('State').props.title, 'Loading update');
+  await f.change({ account: 'feed.visit.v1:live:wallet:reader' });
+  await act(async () => finish({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(f.routes, [href]);
   await f.close();
 });
 

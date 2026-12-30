@@ -363,6 +363,18 @@ test('legacy Latest machine holds one target, ignores a duplicate session, and k
   assert.equal(latestFailure(403), 'unavailable');
   assert.equal(latestFailure(503), 'retry');
   assert.equal(latestFailure(undefined), 'retry');
+  const { cancelLatest, claimLatest, releaseLatest, resetLatestClaim } = await import('./legacy-latest');
+  pending = cancelLatest(arriveLatest(idleLatest, { feedV5: true, owner: signed, latestId, session }));
+  assert.equal(pending.phase, 'cancelled');
+  assert.equal(arriveLatest(pending, { feedV5: true, owner: signed, latestId, session }).phase, 'cancelled');
+  resetLatestClaim();
+  const first = {};
+  const second = {};
+  assert.equal(claimLatest({ owner: signed, latestId, holder: first }), 'owner');
+  assert.equal(claimLatest({ owner: signed, latestId, holder: second }), 'duplicate');
+  releaseLatest(first);
+  assert.equal(claimLatest({ owner: signed, latestId, holder: second }), 'owner');
+  resetLatestClaim();
 });
 
 test('multiple valid events cannot silently select the first Activity or Calendar target', () => {
