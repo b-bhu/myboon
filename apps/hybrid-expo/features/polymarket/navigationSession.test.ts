@@ -25,19 +25,35 @@ function match(sport: string, home: string, away: string): FeedItemMatch {
 
 const search = 'Search markets, teams, and leagues';
 
+const ROOT_NAV_ERROR = 'Attempted to navigate before mounting the Root Layout component. Ensure the Root Layout component is rendering a Slot, or other navigator on the first render.';
+const PROFILE = { pathname: '/', params: { openApp: 'polymarket' } };
+
 type SourceOptions = {
   tags?: string[];
   fetch?: (tag: string) => Promise<home.Preview[]>;
   status?: 'live' | 'degraded';
   time?: number;
   fetchRound?: () => Promise<object>;
+  ready?: boolean;
+  failPush?: boolean;
+  canGoBack?: boolean;
+  entry?: { league: string; date: string | null; tab: string | null };
 };
 async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<FeedResponse>, hourly?: object, options?: SourceOptions) {
   session.resetNavigationSession();
   const f = navigationFixture();
+  f.navigationReady = options?.ready ?? true;
+  f.router.canGoBack = () => options?.canGoBack ?? true;
   const routes: unknown[] = [];
+  let failPush = options?.failPush ?? false;
   f.router.back = () => { routes.push('caller'); };
-  f.router.push = f.router.navigate = (href) => { routes.push(href); };
+  f.router.replace = href => { routes.push(['replace', href]); };
+  const go = (href: unknown) => {
+    if (!f.navigationReady) throw Error(ROOT_NAV_ERROR);
+    if (failPush) throw Error('push failed');
+    routes.push(href);
+  };
+  f.router.push = f.router.navigate = go;
   const items = [match('epl', 'Liverpool', 'Everton'), match('nba', 'Lakers', 'Celtics')];
   const profile = f.load('../../components/AppProfileButton.tsx');
   let tick: () => void = () => {};
@@ -146,7 +162,8 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
   }, clock).default;
 
   let tree!: ReactTestRenderer;
-  const render = () => React.createElement(Screen, { preview });
+  let entry = options?.entry;
+  const render = () => React.createElement(Screen, { preview, entry });
   await act(async () => {
     tree = create(render(), {
       createNodeMock: ({ props }) => ({
@@ -170,10 +187,18 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
   return {
     routes,
     buttons,
+    fixture: f,
     focused: f.focused,
     stateCards: () => tree.root.findAll(node => String(node.type) === 'StateCard'),
     async tick() { await act(async () => tick()); },
-    async rerender() { await act(async () => tree.update(render())); },
+    async rerender(next?: SourceOptions['entry']) {
+      if (next !== undefined) entry = next;
+      await act(async () => tree.update(render()));
+    },
+    async setReady(ready: boolean) {
+      await act(async () => f.setNavigationReady(ready));
+    },
+    allowPush() { failPush = false; },
     async swipe(index: number) {
       const rail = tree.root.find(node => Boolean(node.props.onMomentumScrollEnd));
       await act(async () => rail.props.onMomentumScrollEnd({
@@ -206,7 +231,18 @@ async function mount(t: TestContext, preview = true, fetchFeed?: () => Promise<F
         .props.accessibilityLabel;
     },
     searchFields: () => tree.root.findAll(node => typeof node.type === 'string' && node.props.onChangeText),
+    weatherOpen() {
+      return tree.root.findAll(node => typeof node.type === 'string'
+        && node.props.accessibilityRole === 'header'
+        && node.props.children === 'Weather & Climate').length > 0;
+    },
   };
+}
+
+async function openWeather(ui: Awaited<ReturnType<typeof mount>>) {
+  await ui.press('More');
+  await ui.press('Browse Weather & Climate');
+  assert.equal(ui.weatherOpen(), true);
 }
 
 test('More opens All markets and Back discards the draft before closing the finder', async t => {
@@ -575,6 +611,84 @@ test('a whole fixture with a missing quote opens a neutral, verified read-only s
     assert.match(JSON.stringify(summary.toJSON()), /View only/);
   } finally {
     await act(async () => summary.unmount());
+  }
+});
+
+test('a cold Weather avatar tap waits for root readiness and then opens Profile once', async t => {
+  const ui = await mount(t, true, undefined, undefined, { ready: false, canGoBack: false });
+  await openWeather(ui);
+  await ui.press('Open Polymarket profile');
+  await ui.press('Open Polymarket profile');
+  assert.deepEqual(ui.routes, []);
+  assert.equal(ui.weatherOpen(), true);
+  await ui.setReady(true);
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.routes)), [PROFILE]);
+  assert.equal(ui.routes.some(route => Array.isArray(route) && route[0] === 'replace'), false);
+  assert.equal(ui.weatherOpen(), true);
+});
+
+test('repeated Profile taps do not stack and Back restores Weather', async t => {
+  const ui = await mount(t);
+  await openWeather(ui);
+  await ui.press('Open Polymarket profile');
+  await ui.press('Open Polymarket profile');
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.routes)), [PROFILE]);
+  await ui.setFocused(false);
+  await ui.setFocused(true);
+  assert.equal(ui.weatherOpen(), true);
+  await ui.press('Open Polymarket profile');
+  assert.equal(ui.routes.length, 2);
+});
+
+test('a failed Profile push stays on Weather and a later tap retries', async t => {
+  const ui = await mount(t, true, undefined, undefined, { failPush: true });
+  await openWeather(ui);
+  await ui.press('Open Polymarket profile');
+  assert.deepEqual(ui.routes, []);
+  assert.equal(ui.weatherOpen(), true);
+  ui.allowPush();
+  await ui.press('Open Polymarket profile');
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.routes)), [PROFILE]);
+  assert.equal(ui.weatherOpen(), true);
+});
+
+test('leaving Weather before readiness cannot reopen the queued Profile intent', async t => {
+  const ui = await mount(t, true, undefined, undefined, { ready: false });
+  await openWeather(ui);
+  await ui.press('Open Polymarket profile');
+  await ui.androidBack();
+  assert.equal(ui.weatherOpen(), false);
+  await ui.setReady(true);
+  assert.deepEqual(ui.routes, []);
+});
+
+test('replacing the session before readiness cannot reopen the queued Profile intent', async t => {
+  const ui = await mount(t, true, undefined, undefined, { ready: false });
+  await openWeather(ui);
+  await ui.press('Open Polymarket profile');
+  await ui.switchWallet('other');
+  await ui.setReady(true);
+  assert.deepEqual(ui.routes, []);
+});
+
+test('a competing league link before readiness drops the queued Profile intent', async t => {
+  const ui = await mount(t, true, undefined, undefined, { ready: false });
+  await openWeather(ui);
+  await ui.press('Open Polymarket profile');
+  await ui.rerender({ league: 'epl', date: null, tab: 'matches' });
+  await ui.setReady(true);
+  assert.deepEqual(ui.routes, []);
+  assert.equal(ui.activeTab(), 'Sports');
+});
+
+test('warm link and ordinary entry still open Profile when account data is unavailable', async t => {
+  for (const canGoBack of [true, false]) {
+    const ui = await mount(t, true, undefined, undefined, { canGoBack });
+    await ui.switchWallet(null);
+    await openWeather(ui);
+    await ui.press('Open Polymarket profile');
+    assert.deepEqual(JSON.parse(JSON.stringify(ui.routes)), [PROFILE]);
+    assert.equal(ui.weatherOpen(), true);
   }
 });
 
