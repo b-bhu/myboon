@@ -3,7 +3,7 @@ import type { FeedItem, FeedItemMatch, FeedOutcome, FeedResponse, FeedTeam } fro
 import { client, protocolVersions } from './client';
 import { discoveryFilters as filters, leagueTags, type PredictionCategory } from './config';
 import { assetId, fixtures, kickoff, label, open, sortMoneylines, type Market, type Match, type Side } from './model';
-import { categoryFor, fixtureStart, rankPreviews, uniquePreviews, verifiedSportsStatus, type Preview, type PreviewSide } from './discoverHome';
+import { categoryFor, fixtureStart, rankPreviews, uniquePreviews, verifiedScore, verifiedSportsStatus, type Preview, type PreviewSide } from './discoverHome';
 import { searchRoots } from './discovery';
 import { isFastRound } from './rounds';
 
@@ -215,7 +215,7 @@ export function previewFor(event: Match, now: number, source?: string): Preview 
     return {
       id: event.id, type: 'match', title: event.title, slug, sport, category: 'Sports',
       status: verifiedSportsStatus(event, now), start: fixtureStart(event), verifiedAt: now,
-      score: event.sports.score || undefined, period: event.sports.period || undefined,
+      score: verifiedScore(event.sports.score), period: event.sports.period || undefined,
       volume: volume(event, lines), outcomes,
       inspectFixture: !sportForMarketSlug(slug) || outcomes.some(o => o.price === null) ||
         moneylines.length !== event.markets.filter(m => m.sports.sportsMarketType === 'moneyline').length,

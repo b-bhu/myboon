@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createPublicClient } from '@polymarket/client';
 import {
-  categoryFor, currentStatus, discoverHome, rankPreviews, verifiedSportsStatus,
+  categoryFor, currentStatus, discoverHome, rankPreviews, verifiedScore, verifiedSportsStatus,
   type FixturePreview, type QuestionPreview,
 } from './discoverHome';
 import { isCurrentRound } from './rounds';
@@ -34,6 +34,41 @@ test('without BTC, the first fixture and two distinct questions win by event vol
   assert.deepEqual(rankPreviews(pool).map(i => i.id), ['4', '5', '1', '2', 'a', 'b', 'c', 'e', 'f']);
   assert.deepEqual(discoverHome([], now, false).featured, []);
   assert.deepEqual(discoverHome(pool.filter(i => i.id !== '1'), now, true).featured.map(i => i.id), ['2', 'a', 'c']);
+});
+
+test('a live fixture stays grouped when its score is missing, zero or restored after an invalid update', () => {
+  const live = (score?: string): FixturePreview => ({
+    ...game('55', 200, now - 30_000, 'live'), score, period: '2H',
+  });
+  const grouped = (item: FixturePreview) => discoverHome([item], now, true).groups.get('nhl')?.[0];
+  const missing = grouped(live());
+  assert.equal(missing?.id, '55');
+  assert.equal(missing?.score, undefined);
+  assert.equal(missing?.period, '2H');
+  assert.equal(currentStatus(missing!, now, true), 'live');
+  const zero = grouped(live('0-0'));
+  assert.equal(zero?.score, '0-0');
+  const multi = grouped(live('0-6, 0-0'));
+  assert.equal(multi?.score, '0-6, 0-0');
+  const observed = grouped(live('missing,missing'));
+  assert.equal(observed?.id, '55');
+  assert.equal(currentStatus(observed!, now, true), 'live');
+  const incomplete = grouped(live('2-'));
+  assert.equal(incomplete?.id, '55');
+  const restored = grouped(live('2-1'));
+  assert.equal(restored?.id, '55');
+  assert.equal(restored?.score, '2-1');
+  assert.equal(currentStatus(restored!, now, true), 'live');
+  for (const score of ['missing,missing', '  ', 'placeholder', '2-', '-1', '2']) {
+    assert.equal(verifiedScore(score), undefined, score);
+  }
+  assert.equal(verifiedScore('0-0'), '0-0');
+  assert.equal(verifiedScore('0-6, 0-0'), '0-6, 0-0');
+  assert.equal(verifiedScore('7-6(7-5), 5-1'), '7-6(7-5), 5-1');
+  assert.equal(verifiedScore('5-2,missing,missing|0-0|Bo3'), '5-2|0-0|Bo3');
+  assert.equal(verifiedScore('8-13,missing,NA|0-2|Bo3'), '8-13|0-2|Bo3');
+  assert.equal(verifiedScore('missing,missing|0-0|Bo3'), '0-0|Bo3');
+  assert.equal(verifiedScore('missing,5-2|0-0|Bo3'), '0-0|Bo3');
 });
 
 test('disconnect, missing verification, elapsed kickoff and stale play never imply live or final', async () => {
