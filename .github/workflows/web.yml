@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - 'apps/web/**'
+      - '.github/workflows/web.yml'
       - 'package.json'
       - 'pnpm-lock.yaml'
   pull_request:
     branches: [main]
     paths:
       - 'apps/web/**'
+      - '.github/workflows/web.yml'
       - 'package.json'
       - 'pnpm-lock.yaml'
 
@@ -24,7 +26,7 @@ jobs:
     outputs:
       web: ${{ steps.check.outputs.web }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           sparse-checkout: .github/scripts
@@ -55,11 +57,34 @@ jobs:
       group: vercel-web-${{ github.event.pull_request.number || 'production' }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
-          sparse-checkout: .github/scripts
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          sparse-checkout: |
+            apps/web
+            patches
           persist-credentials: false
-      - name: Deploy exact Git revision to myboon-web
+      - name: Prepare website source without a Git checkout or unrelated apps
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          git archive HEAD apps/web patches .npmrc .nvmrc package.json pnpm-lock.yaml pnpm-workspace.yaml |
+            tar -x -C "$RUNNER_TEMP/site"
+      - name: Install Vercel CLI
+        run: npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund vercel@69.11.1
+      - name: Upload website to myboon-web
         env:
+          VERCEL_ORG_ID: team_MmINWoVMxhsoQTqCxvHN4Xxs
+          VERCEL_PROJECT_ID: prj_0bvJb0HVKRRKtsoetVly5VNfvuEC
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: node .github/scripts/deploy-web.mjs
+        run: |
+          : "${VERCEL_TOKEN:?Missing VERCEL_TOKEN Actions secret}"
+          sha=$(git rev-parse HEAD)
+          cd "$RUNNER_TEMP/site"
+          args=(--archive=tgz --meta "sourceCommit=$sha")
+          target=Preview
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            args+=(--prod)
+            target=Production
+          fi
+          url=$("$RUNNER_TEMP/cli/node_modules/.bin/vercel" deploy "${args[@]}" --token "$VERCEL_TOKEN")
+          echo "[$target]($url) for $sha" | tee -a "$GITHUB_STEP_SUMMARY"
