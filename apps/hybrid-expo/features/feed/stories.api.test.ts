@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fetchMarkers, fetchStoriesPage, fetchStoryDetail, fetchStoryMarketCandles, parseStorySummary } from './stories.api';
+import { fetchMarkers, fetchStoriesPage, fetchStoryDetail, fetchStoryItem, fetchStoryMarketCandles, parseStorySummary } from './stories.api';
 import type { StorySummary } from './feed.types';
 
 const rawStory = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -24,6 +24,61 @@ const rawMarket = (overrides: Record<string, unknown> = {}): Record<string, unkn
   change24hPct: 2.84,
   asOf: '2026-10-26T07:00:00.000Z',
   ...overrides,
+});
+
+test('Story detail keeps original attribution, public ordered citations and older V4 events. Empty detail is valid.', async () => {
+  const original = globalThis.fetch;
+  const itemId = '10000000-0000-4000-8000-000000000010';
+  const eventAt = '2026-10-26T07:00:00.000Z';
+  const identity = { itemId, revision: '4' };
+  const source = { ...identity, kind: 'original', label: 'Original', publisher: 'Journal',
+    link: 'https://journal.example/article?id=42', publishedAt: eventAt, availableAt: eventAt, observedAt: eventAt };
+  const historical = { ...source, itemId: 'prior', revision: '8', kind: 'history', label: 'Earlier',
+    observedAt: '2026-10-25T12:00:00Z', link: 'https://journal.example/?token=private' };
+  const measurement = { ...source, kind: 'measurement', label: 'Price', link: null, measurement: {
+    instrument: 'X', metric: 'Price', value: 21, unit: 'USD', period: '1h', from: historical.observedAt, through: eventAt,
+  }};
+  const report = { ...identity, headline: 'Headline', summary: 'Summary', whatToWatch: 'Next', privateData: 'omit' };
+  const item = { ...identity, id: itemId, text: 'Original text', originalTitle: source.label, eventAt, report,
+    sources: [source, historical, measurement] };
+  const story = rawStory({ entityId: 'entity' });
+  const read = async (events: unknown[]) => {
+    globalThis.fetch = async () => Response.json({ story: { ...story, eventCount: events.length }, events });
+    return (await fetchStoryDetail('us-iran')).events;
+  };
+  try {
+    const [latest, legacy] = await read([item, { text: 'Legacy', eventAt }]);
+    assert.deepEqual(latest?.report, { ...identity, headline: 'Headline', summary: 'Summary', whatToWatch: 'Next' });
+    assert.deepEqual(latest?.sources, [source, { ...historical, link: null }, measurement]);
+    assert.equal(legacy?.text, 'Legacy');
+    assert.equal(legacy?.report, undefined);
+    const late = { ...source, kind: 'fact', label: 'Additional reporting', publisher: 'Evening edition' };
+    const [unwritten] = await read([{ ...item, report: null, sources: [
+      source, historical, { ...late, itemId: 'other' }, measurement, { ...late, revision: '3' },
+      { ...measurement, measurement: undefined }, { ...late, kind: 'cause' }, late,
+    ] }]);
+    assert.equal(unwritten?.report, null);
+    assert.equal(unwritten?.text, item.text);
+    assert.deepEqual(unwritten?.sources, [source, measurement, late]);
+    for (const invalid of [{ report: undefined }, { report: { ...report, revision: '3' } },
+      { sources: [source, { ...measurement, revision: '3' }] }]) {
+      const [fallback] = await read([{ ...item, ...invalid }]);
+      assert.equal(fallback?.report, null);
+      assert.equal(fallback?.text, item.text);
+      assert.deepEqual(fallback?.sources, [source]);
+    }
+    for (const link of ['file:///etc', 'http://public.example', 'https://127.0.0.1/', 'https://user@journal.example/',
+      'https://journal.example/?redirect=untrusted', 'https://news.local/', 'https://journal.example/#secret']) {
+      const [safe] = await read([{ ...item, sources: [{ ...source, link }] }]);
+      assert.equal(safe?.sources?.[0]?.link, null);
+    }
+    assert.deepEqual(await read([]), []);
+    globalThis.fetch = async () => Response.json({ storySlug: 'us-iran', entityId: 'entity', item });
+    const exact = (entityId: string, id: string) => fetchStoryItem('us-iran', entityId, id, new AbortController().signal);
+    assert.deepEqual(await exact('entity', itemId), latest);
+    await assert.rejects(exact('other', itemId), { status: 404 });
+    await assert.rejects(exact('entity', itemId.replace(/10$/, '11')), { status: 404 });
+  } finally { globalThis.fetch = original; }
 });
 
 test('parseStorySummary reads up to three markets, sorted by rank', () => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { StoryMarker } from '@myboon/shared/stories';
 import type { StoryEvent } from './feed.types';
-import { mergeTimeline, timelinePage, timelinePageSize } from './story-timeline';
+import { mergeTimeline, reportHistory, timelinePage, timelinePageSize } from './story-timeline';
 
 const event: StoryEvent = {
   id: 'joined', text: 'Development text', eventAt: '2026-12-10T10:00:00Z',
@@ -11,6 +11,18 @@ const event: StoryEvent = {
 const marker = (i: number): StoryMarker => ({
   id: 'update:' + i, text: 'Update ' + i, kind: 'update', updateId: 'post-' + i,
   occurredAt: new Date(Date.parse('2026-12-14T18:00:00Z') - i * 60000).toISOString(),
+});
+
+test('report history keeps revisions intact across overlapping pages and preserves the time of a direct read', () => {
+  const edited = { ...event, itemId: event.id!, revision: '9007199254740993',
+    report: { itemId: event.id!, revision: '9007199254740993', headline: 'Edited', summary: 'Report' } };
+  const stale = { ...edited, revision: '9007199254740992', report: null };
+  const revoked = { ...edited, report: null, sources: [] };
+  const newer = { ...event, id: undefined, eventAt: '2026-12-10T12:00:00Z' };
+  const older = { ...event, id: 'earlier', eventAt: '2026-12-10T09:00:00Z' };
+  assert.deepEqual(reportHistory([edited, newer, older, stale, newer]), [newer, edited, older]);
+  assert.deepEqual(reportHistory([stale, edited, revoked]), [revoked]);
+  assert.deepEqual(reportHistory([]), []);
 });
 
 test('a linked post preserves the development key, copy, timestamp and chronological position', () => {

@@ -1,5 +1,7 @@
 import type {
   MarketCandle,
+  StoryItemReport,
+  StoryItemSource,
   StoryMarket,
   StoryMarker,
 } from '@myboon/shared/stories';
@@ -67,7 +69,7 @@ export async function fetchStoryDetail(
   if (!response.ok) throw new StoryRequestError(response.status);
 
   const payload = (await response.json()) as StoryDetailResponse;
-  const story = parseStorySummary(payload?.story);
+  const story = parseStorySummary(payload?.story, Array.isArray(payload?.events) && !payload.events.length);
   if (!story || !Array.isArray(payload?.events)) {
     throw new Error('Invalid Story response');
   }
@@ -79,6 +81,22 @@ export async function fetchStoryDetail(
   const pagination = parseStoryPagination(payload.pagination, story, events.length, safeLimit, safeOffset);
 
   return { story, events, pagination };
+}
+
+/** Exact reads do not advance the offset of the paginated Story. */
+export async function fetchStoryItem(slug: string, entityId: string, requestedId: string, signal: AbortSignal) {
+  const itemId = requestedId.toLowerCase();
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(itemId)) throw new StoryRequestError(404);
+  const response = await fetchWithTimeout(
+    resolveApiBaseUrl() + '/stories/' + encodeURIComponent(slug) + '/items/' + encodeURIComponent(itemId),
+    { signal },
+  );
+  if (!response.ok) throw new StoryRequestError(response.status);
+  const payload: unknown = await response.json();
+  if (!isRecord(payload) || payload.storySlug !== slug || payload.entityId !== entityId) throw new StoryRequestError(404);
+  const item = parseStoryEvent(payload.item);
+  if (!item || item.itemId !== itemId) throw new StoryRequestError(404);
+  return item;
 }
 
 function parseStoryPagination(
@@ -113,7 +131,7 @@ function parseStoryPagination(
   };
 }
 
-export function parseStorySummary(value: unknown): StorySummary | null {
+export function parseStorySummary(value: unknown, emptyDetail = false): StorySummary | null {
   if (!isRecord(value)) return null;
   if (
     !nonEmptyString(value.storySlug)
@@ -122,7 +140,7 @@ export function parseStorySummary(value: unknown): StorySummary | null {
     || !nonEmptyString(value.updatedAt)
     || typeof value.eventCount !== 'number'
     || !Number.isInteger(value.eventCount)
-    || value.eventCount < 1
+    || value.eventCount < (emptyDetail ? 0 : 1)
     || !Number.isFinite(Date.parse(value.updatedAt))
   ) {
     return null;
@@ -233,6 +251,88 @@ export async function fetchStoryQuotes(keys: string[], signal: AbortSignal) {
   return prices;
 }
 
+// Match the Story API's public-link boundary even for old responses. A
+// document without a public link remains an attribution, never a button.
+function publicSourceLink(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 2048 || !/^https:\/\//i.test(value) ||
+    /[\s\\\u0000-\u001f]/.test(value)) return null;
+  try {
+    const url = new URL(value);
+    if (url.username || url.password || url.port || url.hash ||
+      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(url.hostname) ||
+      /\.(?:localhost|local|internal|lan|home|corp|arpa|onion)$/.test(url.hostname)) return null;
+    for (const [name, id] of url.searchParams) {
+      if (!/^(id|article|story|v)$/.test(name) || !/^[\w-]{1,80}$/.test(id)) return null;
+    }
+    return url.href;
+  } catch { return null; }
+}
+
+function parseSource(value: unknown): StoryItemSource | null {
+  if (!isRecord(value)) return null;
+  const { kind, itemId, revision, publisher, label, link, observedAt, publishedAt, availableAt } = value;
+  if ((kind !== 'original' && kind !== 'history' && kind !== 'fact' && kind !== 'followUp' &&
+      kind !== 'dispute' && kind !== 'cause' && kind !== 'measurement') || !nonEmptyString(itemId) ||
+      !nonEmptyString(revision) || !/^[1-9]\d*$/.test(revision) || !nonEmptyString(publisher) ||
+      !nonEmptyString(label) || !nonEmptyString(observedAt) || !nonEmptyString(publishedAt) ||
+      !nonEmptyString(availableAt) || ![observedAt, publishedAt, availableAt].every(isoOrNull)) return null;
+  const source: StoryItemSource = { kind, itemId, revision, publisher, label, observedAt, publishedAt, availableAt,
+    link: publicSourceLink(link) };
+  if (kind === 'measurement') {
+    const data = value.measurement;
+    if (!isRecord(data) || !nonEmptyString(data.instrument) || !nonEmptyString(data.metric) ||
+        typeof data.value !== 'number' || !Number.isFinite(data.value) || !nonEmptyString(data.unit) ||
+        !nonEmptyString(data.period) || !nonEmptyString(data.from) || !isoOrNull(data.from) ||
+        !nonEmptyString(data.through) || !isoOrNull(data.through)) return null;
+    source.measurement = { instrument: data.instrument, metric: data.metric, value: data.value, unit: data.unit,
+      period: data.period, from: data.from, through: data.through };
+  }
+  return source;
+}
+
+function parseEdition(value: Record<string, unknown>, itemId: string, revision: string) {
+  const originalTitle = optionalString(value.originalTitle) ?? undefined;
+  const sources: StoryItemSource[] = [];
+  const fallback = { itemId, revision, originalTitle, report: null, sources };
+  if (!Array.isArray(value.sources)) return fallback;
+  const original = parseSource(value.sources[0]);
+  if (!original || original.kind !== 'original' || original.itemId !== itemId || original.revision !== revision) return fallback;
+  sources.push(original);
+  const report = value.report;
+  // An explicit null can still carry independent corroboration from the
+  // Story API. Malformed editions below discard all editorial citations.
+  if (report === null) {
+    for (const raw of value.sources.slice(1)) {
+      const source = parseSource(raw);
+      if (!source || (source.kind !== 'measurement' && source.kind !== 'fact') ||
+          source.itemId !== itemId || source.revision !== revision ||
+          Math.max(Date.parse(source.observedAt), Date.parse(source.publishedAt)) > Date.parse(source.availableAt)) continue;
+      const observation = source.measurement;
+      if (observation && (Date.parse(observation.from) > Date.parse(observation.through) ||
+          Date.parse(observation.through) !== Date.parse(source.observedAt))) continue;
+      sources.push(source);
+    }
+    return fallback;
+  }
+  if (!isRecord(report) || report.itemId !== itemId || report.revision !== revision ||
+      !nonEmptyString(report.headline) || !nonEmptyString(report.summary)) return fallback;
+  const copy: StoryItemReport = { itemId, revision, headline: report.headline, summary: report.summary };
+  for (const field of ['context', 'interpretation', 'uncertainty', 'whatToWatch'] as const) {
+    if (nonEmptyString(report[field])) copy[field] = report[field];
+  }
+  // Reject an edition as a unit if a citation belongs to another revision.
+  // Cited history legitimately names an earlier item with its own revision.
+  const evidence = [original];
+  for (const raw of value.sources.slice(1)) {
+    const source = parseSource(raw);
+    if (!source || source.kind === 'original' || (source.kind === 'history'
+      ? source.itemId === itemId || Date.parse(source.observedAt) >= Date.parse(String(value.eventAt))
+      : source.itemId !== itemId || source.revision !== revision)) return fallback;
+    evidence.push(source);
+  }
+  return { ...fallback, report: copy, sources: evidence };
+}
+
 function parseStoryEvent(value: unknown): StoryEvent | null {
   if (!isRecord(value)) return null;
   if (
@@ -243,8 +343,11 @@ function parseStoryEvent(value: unknown): StoryEvent | null {
     return null;
   }
 
+  if (value.itemId !== undefined && (value.itemId !== value.id || !nonEmptyString(value.id))) return null;
   return {
     ...(nonEmptyString(value.id) ? { id: value.id } : {}),
+    ...(nonEmptyString(value.itemId) && nonEmptyString(value.revision) && /^[1-9]\d*$/.test(value.revision)
+      ? parseEdition(value, value.itemId, value.revision) : {}),
     text: value.text.trim(),
     eventAt: value.eventAt,
     imageUrl: httpUrlOrNull(value.imageUrl),

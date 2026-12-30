@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StoryMarket } from '@myboon/shared/stories';
-import { fetchStoryDetail, fetchStoryQuotes, StoryRequestError } from './stories.api';
-import type { StoryDetail } from './feed.types';
-import { developmentKey, timelinePageSize } from './story-timeline';
+import { fetchStoryDetail, fetchStoryItem, fetchStoryQuotes, StoryRequestError } from './stories.api';
+import type { StoryDetail, StoryEvent } from './feed.types';
+import { developmentKey, reportHistory, timelinePageSize } from './story-timeline';
 
 type Quote = Pick<StoryMarket, 'price' | 'asOf' | 'change24hPct'>;
 
-function withNewerQuotes(detail: StoryDetail, prices: ReadonlyMap<string, Quote>) {
+type LoadedStory = StoryDetail & { detachedId?: string };
+
+function withNewerQuotes(detail: LoadedStory, prices: ReadonlyMap<string, Quote>) {
   const markets = detail.story.markets.map(market => {
     const quote = prices.get(market.symbol);
     if (!quote?.asOf || !quote.price || quote.price <= 0 || Date.parse(quote.asOf) > Date.now()) return market;
@@ -17,12 +19,34 @@ function withNewerQuotes(detail: StoryDetail, prices: ReadonlyMap<string, Quote>
 }
 
 function removed(error: unknown) {
-  return error instanceof StoryRequestError && (error.status === 404 || error.status === 410);
+  return error instanceof StoryRequestError && [400, 401, 403, 404, 410].includes(error.status);
+}
+
+// A complete response from offset zero has the same visibility rules as
+// the exact read. An absent ID is definitive even if a later lookup fails.
+function completeHistory(page: StoryDetail) {
+  return !page.pagination.hasMore && page.events.length >= page.pagination.total;
+}
+
+type Confirmation = { story?: StoryDetail['story']; events?: StoryEvent[]; withdrawnId?: string };
+
+/** Keep the current window and cursor while resolving an incomplete read.
+ * Content and visibility changes are authoritative even for an old selection. */
+function replaceConfirmed(previous: LoadedStory, { story, events, withdrawnId }: Confirmation): LoadedStory {
+  const replacements = new Map(events?.map(event => [developmentKey(event), event]));
+  const retained = withdrawnId ? previous.events.filter(event => event.id !== withdrawnId) : previous.events;
+  return {
+    ...previous,
+    story: story ? { ...story, markets: previous.story.markets } : previous.story,
+    events: retained.map(event => replacements.get(developmentKey(event)) ?? event),
+    detachedId: previous.detachedId === withdrawnId ? undefined : previous.detachedId,
+  };
 }
 
 async function readPage(slug: string, limit: number, offset: number, signal: AbortSignal) {
   const page = await fetchStoryDetail(slug, limit, offset, { signal });
-  if (page.story.storySlug !== slug || page.pagination.offset !== offset) throw new Error('Wrong story page');
+  if (page.story.storySlug !== slug) throw new StoryRequestError(404);
+  if (page.pagination.offset !== offset) throw new Error('Wrong story page');
   const { nextOffset, total } = page.pagination;
   if (nextOffset === null || nextOffset <= offset || nextOffset > 10_000 || nextOffset >= total) {
     page.pagination = { ...page.pagination, hasMore: false, nextOffset: null };
@@ -41,14 +65,30 @@ function mergePages(head: StoryDetail, tail?: StoryDetail): StoryDetail {
   return { story: head.story, events, pagination: tail?.pagination ?? head.pagination };
 }
 
-export function useStoryDetail(storySlug: string | undefined) {
-  const [value, setValue] = useState<StoryDetail | null>(null);
-  const latest = useRef<StoryDetail | null>(null);
-  const publish = useCallback((next: StoryDetail | null) => {
+export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?: string }) {
+  const reports = !!reader;
+  const requestedId = reader?.itemId?.toLowerCase();
+  const [selection, setSelection] = useState<{ key: string; expanded: boolean }>();
+  const chosenKey = useRef<string | undefined>(undefined);
+  const selectEvent = useCallback((event: StoryEvent, expanded = true) => {
+    const key = developmentKey(event);
+    chosenKey.current = key;
+    setSelection({ key, expanded });
+  }, []);
+  const [unavailable, setUnavailable] = useState(false);
+  const [value, setValue] = useState<LoadedStory | null>(null);
+  const latest = useRef<LoadedStory | null>(null);
+  const publish = useCallback((next: LoadedStory | null) => {
     latest.current = next;
     setValue(next);
   }, []);
+  // Advance the fallback before the next await. A later failure, abort or
+  // selection change can then keep it without reviving withdrawn content.
+  const confirm = useCallback((proof: Confirmation) => {
+    if (reports && latest.current) publish(replaceConfirmed(latest.current, proof));
+  }, [publish, reports]);
   const detail = value?.story.storySlug === storySlug ? value : null;
+  const selectedEvent = selection && detail?.events.find(event => developmentKey(event) === selection.key);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [loading, setLoading] = useState(Boolean(storySlug));
   const [error, setError] = useState(false);
@@ -56,6 +96,13 @@ export function useStoryDetail(storySlug: string | undefined) {
   const [loadMoreError, setLoadMoreError] = useState(false);
   const request = useRef<AbortController | null>(null);
   const quoteRequest = useRef<AbortController | null>(null);
+  const cancelHistory = useCallback(() => {
+    if (!request.current) return;
+    request.current.abort();
+    request.current = null;
+    setLoading(false);
+    setLoadingMore(false);
+  }, []);
 
   const retry = useCallback(async () => {
     request.current?.abort();
@@ -66,6 +113,7 @@ export function useStoryDetail(storySlug: string | undefined) {
     request.current = storySlug ? controller : null;
     const previous = latest.current?.story.storySlug === storySlug ? latest.current : null;
     if (!previous) publish(null);
+    setUnavailable(false);
     setError(false);
     setLoadMoreError(false);
     setLoadingMore(false);
@@ -74,23 +122,59 @@ export function useStoryDetail(storySlug: string | undefined) {
     try {
       // Rebuild the loaded window from offset zero. A new head can shift every
       // subsequent offset, so never splice a stale tail onto a refreshed head.
-      const target = previous?.events.length ?? 0;
+      const target = (previous?.events.length ?? 0) - (previous?.detachedId ? 1 : 0);
       const limit = Math.min(50, Math.max(timelinePageSize, target));
       const loaded = await readPage(storySlug, limit, 0, signal);
+      if (signal.aborted) return;
+      const entityId = loaded.story.entityId;
+      if (reports && previous?.story.entityId && entityId !== previous.story.entityId) throw new StoryRequestError(404);
+      confirm(loaded);
       while (!signal.aborted && loaded.pagination.hasMore && loaded.pagination.nextOffset !== null &&
           loaded.pagination.nextOffset < target) {
         const offset = loaded.pagination.nextOffset;
         const tail = await readPage(storySlug, Math.min(50, target - offset), offset, signal);
+        if (signal.aborted) return;
+        if (reports && tail.story.entityId !== entityId) throw new StoryRequestError(404);
+        confirm(tail);
         loaded.events.push(...tail.events);
         loaded.pagination = tail.pagination;
       }
       if (signal.aborted) return;
-      const next = mergePages(loaded);
+      const next: LoadedStory = reports ? { ...loaded, events: reportHistory(loaded.events) } : mergePages(loaded);
+      // A reader can switch reports while an off-page read is pending. Only
+      // resolve (or fail) the current choice, never the superseded one.
+      while (reports) {
+        const key = chosenKey.current;
+        const active = previous?.events.find(item => developmentKey(item) === key);
+        const id = active ? active.id : requestedId;
+        let selected = active ? next.events.find(item => developmentKey(item) === key) :
+          id === undefined ? next.events[0] : next.events.find(item => item.id === id);
+        if (!selected && id !== undefined) {
+          if (!entityId || completeHistory(next)) throw new StoryRequestError(404);
+          try { selected = await fetchStoryItem(storySlug, entityId, id, signal); }
+          catch (reason) {
+            if (signal.aborted) return;
+            if (removed(reason)) confirm({ withdrawnId: id });
+            if (chosenKey.current !== key) continue;
+            throw reason;
+          }
+          if (signal.aborted) return;
+          confirm({ events: [selected] });
+          if (chosenKey.current !== key) continue;
+          next.events = reportHistory([...next.events, selected]);
+          if (next.pagination.hasMore) next.detachedId = id;
+        }
+        if (selected && !active) selectEvent(selected);
+        break;
+      }
       if (previous) setRefreshRevision(revision => revision + 1);
       publish(previous ? withNewerQuotes(next, new Map(previous.story.markets.map(m => [m.symbol, m]))) : next);
     } catch (reason) {
       if (signal.aborted) return;
-      if (removed(reason)) publish(null);
+      if (removed(reason)) {
+        publish(null);
+        setUnavailable(reports && (requestedId !== undefined || !!chosenKey.current));
+      }
       setError(true);
     } finally {
       if (request.current === controller) {
@@ -98,7 +182,7 @@ export function useStoryDetail(storySlug: string | undefined) {
         setLoading(false);
       }
     }
-  }, [storySlug, publish]);
+  }, [storySlug, publish, reports, requestedId, selectEvent, confirm]);
 
   useEffect(() => {
     void retry();
@@ -116,41 +200,83 @@ export function useStoryDetail(storySlug: string | undefined) {
     const controller = new AbortController();
     quoteRequest.current = controller;
     const keys = source.story.markets.filter(m => m.symbol.startsWith('coin:')).map(m => m.symbol.slice(5));
+    const quotesOnly = spot && keys.length > 0;
     try {
-      const prices = spot && keys.length
-        ? await fetchStoryQuotes(keys, controller.signal)
-        : new Map((await readPage(storySlug, 1, 0, controller.signal)).story.markets.map(m => [m.symbol, m]));
-      if (controller.signal.aborted || !current() || !latest.current) return;
-      publish(withNewerQuotes(latest.current, prices));
+      const page = quotesOnly ? null : await readPage(storySlug, 1, 0, controller.signal);
+      const prices = page ? new Map(page.story.markets.map(m => [m.symbol, m])) : await fetchStoryQuotes(keys, controller.signal);
+      if (controller.signal.aborted || !latest.current) return;
+      let next = latest.current;
+      if (reports && page) {
+        // A non-spot quote is also a Story read. An older tail cannot be
+        // appended to this newer snapshot, even if fetch ignores abort.
+        cancelHistory();
+        if (next.story.entityId !== page.story.entityId) throw new StoryRequestError(404);
+        if (completeHistory(page)) {
+          if (chosenKey.current && !page.events.some(event => developmentKey(event) === chosenKey.current))
+            throw new StoryRequestError(404);
+          next = { ...page, story: { ...page.story, markets: next.story.markets } };
+        } else next = replaceConfirmed(next, page);
+      }
+      if (current()) publish(withNewerQuotes(next, prices));
+      else if (next !== latest.current) publish(next);
     } catch (reason) {
-      if (!controller.signal.aborted && current() && !spot && removed(reason)) {
-        request.current?.abort();
-        request.current = null;
-        setLoadingMore(false);
+      if (!controller.signal.aborted && (current() || reports) && !quotesOnly && removed(reason)) {
+        cancelHistory();
         publish(null);
+        setUnavailable(reports && !!chosenKey.current);
         setError(true);
       }
       // Keep the last valid quote until it ages out. Price retry stays separate from timeline retry.
     } finally {
       if (quoteRequest.current === controller) quoteRequest.current = null;
     }
-  }, [loading, publish, storySlug]);
+  }, [loading, publish, storySlug, reports, cancelHistory]);
 
   const loadEarlierMemories = useCallback(async () => {
     const source = latest.current;
     if (!storySlug || source?.story.storySlug !== storySlug || !source.pagination.hasMore ||
         source.pagination.nextOffset === null || request.current) return;
+    if (reports) {
+      quoteRequest.current?.abort();
+      quoteRequest.current = null;
+    }
     const controller = new AbortController();
     request.current = controller;
     setLoadingMore(true);
     setLoadMoreError(false);
     try {
       const next = await readPage(storySlug, timelinePageSize, source.pagination.nextOffset, controller.signal);
-      if (!controller.signal.aborted && latest.current) publish(mergePages(latest.current, next));
+      if (controller.signal.aborted || !latest.current) return;
+      if (!reports) return publish(mergePages(latest.current, next));
+      if (source.story.entityId !== next.story.entityId) throw new StoryRequestError(404);
+      const detachedId = source.detachedId;
+      const reached = next.events.some(event => event.id === detachedId);
+      // A final tail read is not a complete snapshot. If the detached row
+      // fell out of the window, revalidate it only while still selected.
+      const missing = detachedId && !reached && !next.pagination.hasMore;
+      if (missing && source.story.entityId) {
+        const key = chosenKey.current;
+        const target = source.events.find(event => event.id === detachedId);
+        if (target && key === developmentKey(target)) {
+          confirm(next);
+          try {
+            const item = await fetchStoryItem(storySlug, source.story.entityId, detachedId, controller.signal);
+            next.events.push(item);
+          } catch (reason) {
+            if (chosenKey.current === key) throw reason;
+          }
+          if (controller.signal.aborted || !latest.current) return;
+        }
+      }
+      const retained = missing ? latest.current.events.filter(event => event.id !== detachedId) : latest.current.events;
+      const events = reportHistory([...retained, ...next.events]);
+      publish({ story: latest.current.story, events, pagination: next.pagination,
+        detachedId: reached || !next.pagination.hasMore ? undefined : detachedId });
     } catch (reason) {
       if (controller.signal.aborted) return;
       if (removed(reason)) {
         publish(null);
+        setUnavailable(reports && !!chosenKey.current);
         setError(true);
       } else setLoadMoreError(true);
     } finally {
@@ -159,7 +285,8 @@ export function useStoryDetail(storySlug: string | undefined) {
         setLoadingMore(false);
       }
     }
-  }, [publish, storySlug]);
-  return { detail, loading: loading && !detail, error: error && !detail, refreshing: loading && !!detail,
+  }, [publish, storySlug, reports, confirm]);
+  return { detail, selectedEvent, selectEvent, expanded: selection?.expanded ?? false, unavailable,
+    loading: loading && !detail, error: error && !detail, refreshing: loading && !!detail,
     refreshRevision, refreshError: error && !!detail, loadingMore, loadMoreError, loadEarlierMemories, refreshMarkets, retry };
 }

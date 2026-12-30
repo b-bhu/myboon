@@ -199,6 +199,7 @@ function makeReactNativeMocks() {
 }
 
 const SIBLING_PATHS: Record<string, string> = {
+  'story-reports': './components/story-reports.tsx',
   'feed-design': './feed-design.ts',
   MarketCredit: '../../components/MarketCredit.tsx',
   'feed-mocks': './feed-mocks.ts',
@@ -796,7 +797,7 @@ test('Story links a measured timeline row to the chart and back, preserving the 
     './use-story-detail': { useStoryDetail: () => ({ detail: { story, events, pagination: {hasMore:false} }, refreshError: failed }) },
     './feed-stories': { storyAge: () => '', storyCountLabel: () => '' },
     './use-timeline': { useReadingKey: () => 'reader' }, './use-reduced-motion': {},
-    './components/feed-section-state': { FeedSectionState: 'State' },
+    './components/feed-section-state': { FeedSectionState: 'State' }, './feed-section-state': { FeedSectionState: 'State' },
   } }), 'default');
   const view = await mount(Story);
   const rerender = () => act(async () => { view.update(React.createElement(Story)); });
@@ -841,6 +842,95 @@ test('Story links a measured timeline row to the chart and back, preserving the 
   await pressNode(view.root.findByProps({accessibilityLabel:'Back to Feed'}),'Feed');
   assert.deepEqual(routes,['back','Stories']);
   await act(async () => { view.unmount(); });
+});
+
+test('V5 Story scrolls to the selected report, expands evidence in place and returns from the viewer without navigation', async () => {
+  const opened: string[] = [];
+  const routes: string[] = [];
+  const offsets: number[] = [];
+  const Scroll = React.forwardRef(function StoryScroll(props: PropsTable, ref) {
+    React.useImperativeHandle(ref, () => ({ scrollTo: ({ y }: { y: number }) => offsets.push(y) }));
+    return React.createElement('ScrollView', props);
+  });
+  const story = { name: 'Orchard', storySlug: 'orchard', markets: [] };
+  let resume!: (state: string) => void;
+  let retries = 0;
+  const itemId = 'selected';
+  const eventAt = '2026-12-10T01:10:00Z';
+  const source = { label: 'Document', publisher: 'Example', link: 'https://example.org/', publishedAt: eventAt };
+  const older = { id: itemId, itemId, revision: '3', eventAt, text: 'Original text',
+    report: { headline: 'Selected', summary: 'Summary', context: 'Context', interpretation: 'Likely',
+      uncertainty: 'Unclear', whatToWatch: 'Next release' },
+    sources: [source, { ...source, label: 'Price', link: null, measurement: {
+      value: 18, unit: 'USD', period: '1h', through: eventAt } }] };
+  const newer = { id: 'new', eventAt: '2026-12-10T12:00:00Z', text: 'Newer' };
+  let unavailable = false;
+  let empty = false;
+  let pageFilled = false;
+  const Story = componentOf(loadFeedComponent('./StoryScreen.tsx', { mocks: {
+    './feed-home': { isFeedV5Enabled: () => true },
+    'react-native': { ...makeReactNativeMocks(), RefreshControl: 'RefreshControl', ScrollView: Scroll,
+      Linking: { openURL: async (url: string) => { opened.push(url); } },
+      AppState: { addEventListener: (_: string, callback: typeof resume) => { resume = callback; return { remove() {} }; } } },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+    'expo-router': { useLocalSearchParams: () => ({ slug: 'orchard', itemId }), useRouter: () => ({
+      replace: (route: { params: { tab: string } }) => routes.push(route.params.tab) }) },
+    '@react-navigation/native': { useIsFocused: () => true },
+    './components/feed-notifications': { AlertSettings: 'Alerts' },
+    './components/StoryMarketsSection': { StoryMarketsSection: 'Chart' },
+    './components/latest-destinations': { StoryDestinations: 'StoryActions' },
+    './components/update-detail': { UpdateDetail: 'Update' },
+    './use-story-detail': { useStoryDetail: (slug: string, opts: { itemId: string }) => {
+      assert.equal(slug, 'orchard');
+      assert.equal(opts.itemId, itemId);
+      const [expanded, setExpanded] = React.useState(true);
+      const earlierPage = Array.from({ length: 20 }, (_, n) => ({ ...newer, id: String(n), text: 'Newer ' + n }));
+      return { detail: unavailable ? null : { story, events: empty ? [] : [...(pageFilled ? earlierPage : [newer]), older], pagination: {} },
+        error: unavailable, unavailable, selectedEvent: older, expanded, retry: () => { retries++; },
+        selectEvent: (_: unknown, next: boolean) => setExpanded(next) };
+    } },
+    './feed-stories': {}, './use-timeline': { useReadingKey: () => 'reader' }, './use-reduced-motion': {},
+    './components/feed-section-state': { FeedSectionState: 'State' }, './feed-section-state': { FeedSectionState: 'State' },
+  } }), 'default');
+  const view = await mount(Story);
+  const rerender = () => act(async () => { view.update(React.createElement(Story)); });
+  try {
+    const copy = () => textFromJson(view.toJSON()).join(' ').replace(/\s+/g, ' ');
+    assert.match(copy(), /Newer.*01:10 UTC.*Selected.*Summary.*Context.*Likely.*Unclear.*What to watch.*Next release/);
+    assert.equal(view.root.findAllByType('Alerts' as never).length, 0);
+    assert.equal(view.root.findAllByType('StoryActions' as never).length, 0);
+    const cards = view.root.findAll(node => !!node.props.onPosition);
+    cards[0]!.props.onPosition(200);
+    cards[1]!.props.onPosition(440);
+    assert.deepEqual(offsets, [428]);
+    await pressNode(view.root.findByProps({ accessibilityLabel: 'View evidence' }), 'Evidence');
+    assert.match(copy(), /Original text.*Document.*18 USD.*Price/);
+    await pressNode(view.root.findByProps({ accessibilityRole: 'link' }), 'Document');
+    resume('active');
+    assert.equal(retries, 1);
+    await rerender();
+    assert.deepEqual(opened, ['https://example.org/']);
+    assert.deepEqual(routes, []);
+    assert.match(copy(), /Summary.*Document/);
+    await pressNode(view.root.findByProps({ children: 'Selected' }).parent!, 'Collapse');
+    assert.doesNotMatch(copy(), /Summary|Document/);
+    pageFilled = true;
+    await rerender();
+    assert.match(copy(), /Show newer.*Selected/);
+    await pressNode(view.root.findByProps({ children: 'Show newer' }).parent!, 'Newer page');
+    assert.doesNotMatch(copy(), /Selected/);
+    await pressNode(view.root.findByProps({ children: 'Load earlier' }).parent!, 'Earlier page');
+    await pressNode(view.root.findByProps({ children: 'Selected' }).parent!, 'Expand');
+    assert.match(copy(), /Selected.*Summary/);
+    empty = true;
+    await rerender();
+    assert.equal(view.root.findByType('State' as never).props.title, 'No updates yet');
+    unavailable = true;
+    await rerender();
+    assert.equal(view.root.findByType('State' as never).props.title, 'This update is unavailable');
+    await pressNode(view.root.findByProps({ accessibilityLabel: 'Open Stories' }), 'Open Stories');
+    assert.deepEqual(routes, ['Stories']);
+  } finally { await act(async () => view.unmount()); }
 });
 
 test('Latest detail fits short posts and keeps the toolbar outside its bounded scroll body', async () => {
