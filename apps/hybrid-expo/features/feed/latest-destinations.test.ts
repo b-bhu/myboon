@@ -299,6 +299,72 @@ test('Jupiter, pool and question taps recheck their own groups and only open the
   await view.close();
 });
 
+test('legacy Latest parser accepts mapped, legacy-only and unavailable, and rejects malformed payloads', async () => {
+  const { parseLatestDestination } = await import('./legacy-latest');
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  assert.deepEqual(parseLatestDestination({ status: 'mapped', storySlug: 'solana', itemId }),
+    { status: 'mapped', storySlug: 'solana', itemId });
+  assert.deepEqual(parseLatestDestination({ status: 'legacy-only' }), { status: 'legacy-only' });
+  assert.deepEqual(parseLatestDestination({ status: 'unavailable' }), { status: 'unavailable' });
+  assert.deepEqual(parseLatestDestination({ status: 'mapped', storySlug: 'Solana', itemId }), { status: 'unavailable' });
+  assert.deepEqual(parseLatestDestination({ status: 'mapped', storySlug: 'solana', itemId: 'not-a-uuid' }), { status: 'unavailable' });
+  assert.deepEqual(parseLatestDestination({ status: 'legacy-only', storySlug: 'solana' }), { status: 'unavailable' });
+  assert.deepEqual(parseLatestDestination({ status: 'unavailable', itemId }), { status: 'unavailable' });
+  assert.deepEqual(parseLatestDestination({ status: 'mapped' }), { status: 'unavailable' });
+  assert.deepEqual(parseLatestDestination(null), { status: 'unavailable' });
+});
+
+test('legacy Latest machine holds one target, ignores a duplicate session, and keeps hydration', async () => {
+  const {
+    arriveLatest, hydrateLatest, idleLatest, resolveLatest, retryLatest, settleLatest, clearLatest,
+  } = await import('./legacy-latest');
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  const session = JSON.stringify([undefined, { tab: 'Latest', updateId: latestId }]);
+  const guest = 'feed.visit.v1:live::guest';
+  const signed = 'feed.visit.v1:live:wallet:guest';
+  let pending = arriveLatest(idleLatest, { feedV5: true, owner: guest, latestId, session });
+  assert.equal(pending.phase, 'held');
+  pending = resolveLatest(pending);
+  assert.equal(arriveLatest(pending, { feedV5: true, owner: guest, latestId, session }), pending);
+  assert.equal(arriveLatest(pending, { feedV5: true, owner: guest, latestId, session: 'other-shape' }), pending);
+  pending = hydrateLatest(pending, guest, signed);
+  assert.equal(pending.phase, 'resolving');
+  assert.equal(pending.phase === 'resolving' && pending.owner, signed);
+  pending = settleLatest(pending, { owner: guest, latestId, session },
+    { status: 'mapped', storySlug: 'solana', itemId });
+  assert.equal(pending.phase, 'opened');
+  assert.equal(pending.phase === 'opened' && pending.href, '/story/solana?itemId=' + itemId);
+  assert.equal(arriveLatest(pending, { feedV5: true, owner: signed, latestId, session }), pending);
+  pending = arriveLatest(idleLatest, { feedV5: true, owner: signed, latestId, session });
+  pending = resolveLatest(pending);
+  pending = settleLatest(pending, { owner: signed, latestId, session }, { status: 'legacy-only' });
+  assert.equal(pending.phase, 'legacy');
+  pending = arriveLatest(idleLatest, { feedV5: true, owner: signed, latestId, session });
+  pending = resolveLatest(pending);
+  pending = settleLatest(pending, { owner: signed, latestId, session }, { status: 'unavailable' });
+  assert.equal(pending.phase, 'unavailable');
+  pending = arriveLatest(idleLatest, { feedV5: true, owner: signed, latestId, session });
+  pending = resolveLatest(pending);
+  pending = settleLatest(pending, { owner: signed, latestId, session }, { status: 'retry' });
+  assert.equal(pending.phase, 'retry');
+  pending = retryLatest(pending);
+  assert.equal(pending.phase, 'held');
+  pending = resolveLatest(pending);
+  const other = 'feed.visit.v1:live:other:reader';
+  const late = settleLatest(clearLatest(), { owner: signed, latestId, session },
+    { status: 'mapped', storySlug: 'solana', itemId });
+  assert.equal(late.phase, 'idle');
+  pending = arriveLatest(clearLatest(), { feedV5: true, owner: other, latestId, session });
+  assert.equal(pending.phase, 'held');
+  assert.equal(pending.phase === 'held' && pending.owner, other);
+  assert.equal(arriveLatest(idleLatest, { feedV5: false, owner: signed, latestId, session }).phase, 'idle');
+  const { latestFailure } = await import('./legacy-latest');
+  assert.equal(latestFailure(403), 'unavailable');
+  assert.equal(latestFailure(503), 'retry');
+  assert.equal(latestFailure(undefined), 'retry');
+});
+
 test('multiple valid events cannot silently select the first Activity or Calendar target', () => {
   const data: Destinations = { ...empty, related: [
     { kind: 'activity', id: SOL_MINT, activityEventId: 'first' },

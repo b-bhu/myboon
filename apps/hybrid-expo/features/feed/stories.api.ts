@@ -8,6 +8,7 @@ import type {
   StoryMarker,
 } from '@myboon/shared/stories';
 import type { StoryDetail, StoryEvent, StoryPagination, StorySummary } from '@/features/feed/feed.types';
+import { parseLatestDestination, type LatestDestination } from '@/features/feed/legacy-latest';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 
 interface StoriesResponse {
@@ -83,6 +84,19 @@ export async function fetchStoryDetail(
   const pagination = parseStoryPagination(payload.pagination, story, events.length, safeLimit, safeOffset);
 
   return { story, events, pagination };
+}
+
+const latestUuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+
+export async function fetchLatestDestination(latestId: string, signal: AbortSignal): Promise<LatestDestination> {
+  const id = latestId.toLowerCase();
+  if (!latestUuid.test(id)) throw new StoryRequestError(400);
+  const response = await fetchWithTimeout(
+    resolveApiBaseUrl() + '/stories/legacy/' + encodeURIComponent(id),
+    { signal },
+  );
+  if (!response.ok) throw new StoryRequestError(response.status);
+  return parseLatestDestination(await response.json());
 }
 
 /** Exact reads do not advance the offset of the paginated Story. */
