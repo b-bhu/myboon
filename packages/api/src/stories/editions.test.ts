@@ -157,6 +157,50 @@ test('page and exact lookup return the same revision, public citations and disti
   assert.notEqual(params.get('select'),'*')
 })
 
+test('market origin and later news share one item without publishing raw references or repeating measurements',async()=>{
+  const marketId = 'market:'+'a'.repeat(64)
+  const move = {...price,kind:'measurement',id:marketId,sourceId:marketId,
+    instrument:'ONE spot',metric:'change',unit:'%',period:'1h',from:at-hour}
+  const news = {...identity,...source,kind:'news',correction:false,observedAt:at,
+    availableAt:at+hour,text:'private-signal'}
+  const measured = 'ONE spot change (1h) was 10%.'
+  const edition = {...report,sourceIds:[marketId],cited:[history,move],summary:originalText+' '+measured,
+    claims:report.claims.map(c=>c.text===observation ? {...c,text:measured,evidenceIds:[marketId]} : c)}
+  const origin = {...source,sourceId:marketId,provider:move.provider,reference:null,support:[move,news]}
+  const {app} = fake({enabled:true,rows:[{...row,origin,report:edition}]})
+  const {item} = await (await app.request(direct)).json() as StoryItemResponse
+  assert.equal(item.report?.headline,originalTitle)
+  assert.equal(item.eventAt,event)
+  assert.deepEqual(item.sources.map(s=>[s.kind,s.publisher,s.link]),[
+    ['original',move.provider,null],['measurement',move.provider,null],
+    ['history','Paper',prior.reference],['fact','Wire',source.reference],
+  ])
+  assert.equal(item.sources.at(-1)?.availableAt,new Date(at+hour).toISOString())
+  assert.doesNotMatch(JSON.stringify(item),/private-|market:|sourceId|promptVersion|f{64}/)
+})
+
+test('news-first item gains late market evidence only for this entity and revision without a new report',async()=>{
+  const id = 'market:'+'e'.repeat(64)
+  const move = {...price,id,sourceId:id,metric:'change',unit:'%',period:'4h',from:at-4*hour,availableAt:at+hour}
+  const correction = {...identity,...source,kind:'news',correction:true,sourceId:'wire-article',
+    observedAt:at,reference:'https://wire.example/?token=private'}
+  const invalid = [ {itemId:older}, {entityId:older}, {revision:'21'}, {from:at}, {availableAt:now+1},
+    {provider:'unverified'}, {observedAt:at-1}, {period:'8h'} ]
+  for (const support of [[move,correction],...invalid.map(change=>[{...move,...change}])]) {
+    const {app} = fake({enabled:true,rows:[{...row,origin:{...source,support}}]})
+    const {item} = await (await app.request(direct)).json() as StoryItemResponse
+    assert.equal(item.report?.summary,report.summary)
+    assert.equal(item.sources[0].publisher,'Wire')
+    if (support.length === 2) {
+      assert.equal(item.sources.length,5)
+      assert.equal(item.sources[3].measurement?.value,move.value)
+      assert.equal(item.sources[4].label,'Correction')
+      assert.equal(item.sources[4].link,null)
+    } else assert.equal(item.sources.length,3)
+    assert.doesNotMatch(JSON.stringify(item),/private-|market:|sourceId|token|unverified/)
+  }
+})
+
 test('a stale or malformed edition retains only the visible original item and its source',async()=>{
   for (const update of [
     {report:null}, {report:{...report,entityId:older}}, {report:{...report,itemId:older}},

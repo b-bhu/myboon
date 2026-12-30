@@ -31,7 +31,11 @@ export function buildReportBrief(input:ItemBrief,market:readonly Snapshot[],rese
     const next={...b,evidence:[...b.evidence,e]};
     if (!validateBrief(next)) b.evidence=next.evidence;
   }
-  for (const h of input.evidence) if (h.kind==='history') add(h);
+  // Accepted handoffs arrive directly from the edition query, independently
+  // of any later snapshot lookup. Publication rechecks the exact measurement.
+  for (const e of input.evidence) {
+    if (e.kind==='history' || (e.kind==='measurement' && e.id===e.sourceId && e.id.startsWith('market:'))) add(e);
+  }
   const seen=new Set<string>();
   for (const s of market) {
     const m=s.instrument;

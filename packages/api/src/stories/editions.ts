@@ -31,7 +31,7 @@ export function editionReader(rest: Rest, now: number) {
       text:data.original_text || data.original_title || 'This update has no text.',
       originalTitle:data.original_title || data.original_text || 'Update',
     }
-    const support = storySupport(entityId,item,data)
+    const support = storySupport(entityId,item,data,now)
     // #678 checks the publisher's domain even when its link cannot be shown.
     const origin = data.origin
     const sourceLink = origin && typeof origin === 'object' && 'reference' in origin &&

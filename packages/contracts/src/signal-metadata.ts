@@ -81,3 +81,55 @@ export type AnalystHandoff = z.output<typeof analystHandoffSchema>;
 export function parseAnalystHandoff(input: unknown): AnalystHandoff {
   return analystHandoffSchema.parse(input);
 }
+
+/** #1712. A measurement is never a Scout signal. Keep #571's wire format
+ * intact and discriminate before parsing, so malformed market data cannot
+ * fall through to the more permissive legacy parser. */
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
+const instant = z.number().int().positive().max(8640000000000000);
+const identifier = z.string().regex(/^[A-Za-z0-9][\w.:-]{0,119}$/);
+const canonicalId = z.uuid().refine(id => id === id.toLowerCase());
+const citation = z.string().trim().min(1).max(2048);
+export const marketHandoffSchema = z.strictObject({
+  kind: z.literal('market'),
+  schema_version: z.literal(1),
+  key: z.string(),
+  investigationId: digest,
+  observationId: digest,
+  receiptId: digest,
+  evidenceVersion: z.number().int().positive(),
+  policy: z.literal('market-watch-v1'),
+  entityId: canonicalId,
+  instrument: z.strictObject({
+    verified: z.literal(true), assetId: canonicalId, instrumentId: identifier,
+    provider: z.enum(['hyperliquid','coingecko']), venue: identifier,
+    market: z.enum(['perp','spot']), currency: z.string().regex(/^[A-Z]{3,6}$/),
+    baseUnit: identifier, network: identifier.optional(), contract: identifier.optional(),
+  }),
+  start: instant, close: instant, availableAt: instant, cutoff: instant,
+  direction: z.enum(['up','down']), changePct: z.number().finite(),
+  windowId: citation,
+  evidenceIds: z.array(citation).min(1),
+  origin: z.strictObject({ provider: identifier, references: z.array(citation).min(1) }),
+}).refine(h => h.key === marketHandoffKey(h.investigationId,h.evidenceVersion) &&
+  h.evidenceIds.includes(h.windowId) && h.evidenceIds.length === new Set(h.evidenceIds).size &&
+  h.close <= h.availableAt && h.availableAt <= h.cutoff &&
+  [3600000,14400000].includes(h.close - h.start) &&
+  Math.sign(h.changePct) === (h.direction === 'up' ? 1 : -1) &&
+  h.instrument.provider === h.instrument.venue && h.instrument.provider === h.origin.provider &&
+  (h.instrument.provider === 'hyperliquid'
+    ? h.instrument.market === 'perp' && h.instrument.currency === 'USD' && !h.instrument.network && !h.instrument.contract
+    : h.instrument.market === 'spot' && /^[a-z0-9][a-z0-9-]*$/.test(h.instrument.instrumentId) &&
+      !!h.instrument.network === !!h.instrument.contract),
+{ message: 'Invalid market evidence identity, direction or time' });
+
+export function marketHandoffKey(investigationId: string, version: number) {
+  return 'market:' + investigationId + ':' + version;
+}
+export type MarketHandoff = z.output<typeof marketHandoffSchema>;
+export type MarketMode = 'disabled' | 'shadow' | 'live';
+export function parseEntityHandoff(input: unknown) {
+  if (input && typeof input === 'object' && 'kind' in input)
+    return { kind: 'market', handoff: marketHandoffSchema.parse(input) } as const;
+  return { kind: 'news', handoff: parseAnalystHandoff(input) } as const;
+}

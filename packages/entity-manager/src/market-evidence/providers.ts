@@ -19,7 +19,7 @@ export function verified(m: Instrument): boolean {
     ((m.network === undefined && m.contract === undefined) || (key(m.network) && key(m.contract)));
 }
 
-export const instrumentKey = (m: Omit<Instrument, 'kind' | 'schedule' | 'verified'>) =>
+export const instrumentKey = (m: Omit<Instrument, 'kind' | 'schedule' | 'verified' | 'assetId' | 'baseUnit'>) =>
   [m.provider, m.venue, m.market, m.instrumentId, m.currency, m.network ?? '', m.contract ?? ''].join('|');
 
 export function exactMapping(assetId: string, registry: Instrument[]): Instrument | undefined {
