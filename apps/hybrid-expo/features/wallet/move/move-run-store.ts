@@ -63,6 +63,7 @@ import {
   type MoveStep,
 } from './move-plan';
 import type { MoveQuote } from './move-quote';
+import { legacyConflict, recoveryRequired } from '@/features/polymarket/legacyDispatch';
 import { creditedAmount, predictionDirection, sameWallet, transferIntent,
   type MoveReview, type MoveSession, type TransferAuthorization } from '@/features/polymarket/moveTransfer';
 import { loadMoveRuns, removeMoveRun, saveMoveRun } from './move-runs';
@@ -672,6 +673,16 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
           run.arrivalBaseline = { index, mint, amountUi };
           if (step.kind === 'withdraw' && step.app === 'pacifica') run.pacificaBaseline = amountUi;
           await deps.save(run);
+        }
+        // A failed bridge can be dismissed while its source debit is still
+        // unresolved. Check before any precursor too, on new and resumed runs.
+        const direction = predictionDirection({ steps: run.steps.slice(index) });
+        if (!run.polymarket && direction) {
+          const session = context.prediction;
+          const rows = session?.current() ? await session.guard.list(session.owner).catch(() => null) : null;
+          if (!rows || !session?.current() || context.preview ||
+              context.polymarketDepositWalletAddress?.toLowerCase() !== session.owner.wallet.toLowerCase() ||
+              legacyConflict(rows, direction)) throw new MoveStepFailed(step.kind, recoveryRequired);
         }
         if (requestedOwner !== run.solanaOwner) throw new MoveStepCancelled();
         if (run.polymarket && !context.authorization?.valid()) throw new MoveStepCancelled();

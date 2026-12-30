@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { SecureClient } from '@polymarket/client';
 import type { Signer } from '@/features/chain/chain.contract';
 import { logChainEvent } from '@/features/chain/chain.debug';
+import { legacyAllowed } from '@/features/polymarket/legacyDispatch';
 import {
   activatePolymarketClient,
   disablePolymarketClient,
@@ -205,10 +206,13 @@ export class PolymarketSession {
       const client = await activatePolymarketClient(this.sdkSigner, this.address, checkEligibility);
       activated = client;
       check();
-      if (manual && !authenticateOnly) {
-        await client.setupTradingApprovals();
+      // Keep the session readable so Wallet can verify a previous grant.
+      // A pending or unreadable approval must not trigger bulk setup again.
+      if (manual && !authenticateOnly && await legacyAllowed(client, 'setup', client.account, AsyncStorage)) {
         check();
+        await client.setupTradingApprovals();
       }
+      check();
       await updatePolymarketStorage(this.address, async () => {
         check();
         const before = await AsyncStorage.multiGet(keys(address));

@@ -82,10 +82,11 @@ test('FOK uses principal, full ladder and fee-inclusive maximum spend, even for 
   }
   const order = recheckMarketBuy(review, fresh, multiple, 3, now + 1)?.order;
   assert(order);
-  for (const name of ['@/lib/api', './polymarket.signing']) {
+  for (const name of ['@/lib/api', './polymarket.signing', '@react-native-async-storage/async-storage']) {
     const id = require.resolve(name);
     const previous = require.cache[id];
-    require.cache[id] = { loaded: true, exports: { POLYMARKET_BUILDER_CODE: 'fixture' } } as NodeModule;
+    require.cache[id] = { loaded: true, exports: { POLYMARKET_BUILDER_CODE: 'fixture',
+      default: { getItem: async () => null } } } as NodeModule;
     t.after(() => {
       if (previous) require.cache[id] = previous;
       else delete require.cache[id];
@@ -96,6 +97,7 @@ test('FOK uses principal, full ladder and fee-inclusive maximum spend, even for 
   const calls: unknown[] = [];
   let current = .5;
   const client = {
+    account: { signer: 'signer', wallet: 'wallet' },
     estimateMarketPrice: async () => current,
     placeMarketOrder: async (input: unknown) => {
       calls.push(input);

@@ -231,7 +231,7 @@ type ReceiptDetailProps = {
   read: 'loading' | 'ready' | 'failed';
   close(): void;
   refresh(): void;
-  marketLink(): void;
+  marketLink?: () => void;
   positionLink?: () => void;
   orderLink?: () => void;
 };
@@ -302,7 +302,7 @@ export function OrderReceiptDetail({
           </View>
           {read === 'ready' && orderLink && link('View open order', orderLink)}
           {read === 'ready' && positionLink && link('View total position', positionLink)}
-          {link('View market', marketLink)}
+          {marketLink && link('View market', marketLink)}
           {read !== 'loading' && link(read === 'failed' ? 'Retry' : 'Refresh receipt', refresh)}
         </ScrollView>
       </View>
