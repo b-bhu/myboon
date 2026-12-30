@@ -81,6 +81,44 @@ test('Story detail keeps original attribution, public ordered citations and olde
   } finally { globalThis.fetch = original; }
 });
 
+test('Story assets preserve historical evidence independently of current eligibility and revoke without old rows', async () => {
+  const original = globalThis.fetch;
+  const now = Date.now();
+  const at = (offset: number) => new Date(now + offset).toISOString();
+  const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
+  const primary = { role: 'primary', name: 'Orchard', assetId: id(1), symbol: 'ORC', type: 'stock',
+    instrument: { provider: 'hyperliquid', market: 'perp', currency: 'USD', baseUnit: 'ORC', instrumentId: 'xyz:ORC' } };
+  const related = { role: 'secondary', assetId: id(2), name: 'Orchard coin', symbol: 'ORC', type: 'coin',
+    category: 'reaction', sourceItemId: id(10), reason: 'Observed move', observedAt: at(-60000), expiresAt: at(60000),
+    instrument: { provider: 'coingecko', market: 'spot', currency: 'USD', baseUnit: 'ORC',
+      instrumentId: 'orchard-coin', network: 'solana', contract: 'verifiedMint' } };
+  const expired = { ...related, assetId: id(3), observedAt: at(-120000), expiresAt: at(-60000), instrument: null };
+  const story = rawStory({ entityId: id(0), currentAssets: [expired, related, primary, related,
+    { ...related, assetId: id(4), observedAt: at(30000) }, { ...related, assetId: id(5), reason: '' }] });
+  const item = { id: id(10), itemId: id(10), revision: '3', eventAt: at(-90000), text: 'Current item',
+    report: null, sources: [], itemAssets: [expired, primary] };
+  try {
+    globalThis.fetch = async () => Response.json({ story, events: [item] });
+    const result = await fetchStoryDetail('us-iran');
+    assert.deepEqual(result.story.currentAssets, [primary, related]);
+    assert.deepEqual(result.events[0]?.itemAssets, [primary, expired]);
+    globalThis.fetch = async () => Response.json({ entityId: id(0), storySlug: 'us-iran', currentAssets: [primary], item });
+    const direct = await fetchStoryItem('us-iran', id(0), id(10), new AbortController().signal);
+    assert.deepEqual(direct.itemAssets, [primary, expired]);
+    globalThis.fetch = async () => Response.json({ story: { ...story, currentAssets: [primary] }, events: [] });
+    const revoked = await fetchStoryDetail('us-iran');
+    assert.deepEqual(revoked.events, []);
+    assert.deepEqual(revoked.story.currentAssets, [primary]);
+    assert.equal(parseStorySummary(rawStory())?.currentAssets, undefined);
+    const parse = (currentAssets: unknown[]) => parseStorySummary({ ...story, currentAssets })?.currentAssets;
+    assert.deepEqual(parse([expired, { ...related, sourceItemId: 'invalid' }]), []);
+    assert.deepEqual(parse([{ ...related, instrument: { ...related.instrument, contract: undefined } }]),
+      [{ ...related, instrument: null }]);
+    assert.deepEqual(parse([related]), [related]);
+    assert.deepEqual(parse([primary, { ...related, instrument: primary.instrument }])?.map(link => link.instrument), [null, null]);
+  } finally { globalThis.fetch = original; }
+});
+
 test('parseStorySummary reads up to three markets, sorted by rank', () => {
   const parsed = parseStorySummary(rawStory({
     markets: [

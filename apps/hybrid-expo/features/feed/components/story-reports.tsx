@@ -6,6 +6,7 @@ import type { useStoryDetail } from '../use-story-detail';
 import { developmentKey, timelinePageSize } from '../story-timeline';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import { FeedSectionState } from './feed-section-state';
+import { ReportAssets } from './story-assets';
 
 type Reader = ReturnType<typeof useStoryDetail>;
 
@@ -44,8 +45,8 @@ function Source({ source }: { source: StoryItemSource }) {
   </View>;
 }
 
-function Report({ event, opened, toggle, onPosition }: {
-  event: StoryEvent; opened: boolean; toggle: () => void; onPosition: (y: number) => void;
+function Report({ event, events, opened, toggle, onPosition }: {
+  event: StoryEvent; events: StoryEvent[]; opened: boolean; toggle: () => void; onPosition: (y: number) => void;
 }) {
   const [evidence, setEvidence] = useState(false);
   const { report, sources = [] } = event;
@@ -70,7 +71,7 @@ function Report({ event, opened, toggle, onPosition }: {
         </> : null}
       </> : null}
     </Pressable>
-    {opened && sources.length ? <>
+    {opened && (sources.length || event.itemAssets?.length) ? <>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: evidence }} accessibilityLabel="View evidence"
         onPress={() => setEvidence(current => !current)} style={styles.action}>
         <Text style={styles.link}>View evidence  {evidence ? '−' : '+'}</Text>
@@ -79,6 +80,7 @@ function Report({ event, opened, toggle, onPosition }: {
         {report && event.text !== summary ? <Text selectable style={styles.copy}>{event.text}</Text> : null}
         {sources.map((source, index) => <Source key={JSON.stringify([index, source.itemId, source.revision, source.link])}
           source={source} />)}
+        <ReportAssets links={event.itemAssets} events={events} />
       </View> : null}
     </> : null}
   </View>;
@@ -137,7 +139,7 @@ export function StoryReports({ reader, itemId, scrollTo }: {
           <Text accessibilityRole="header" style={styles.heading}>{dateLabel(event.eventAt)}</Text>
           <Text style={styles.caption}>{total} {total === 1 ? 'update' : 'updates'}</Text>
         </View> : null}
-        <Report key={event.revision} event={event} opened={opened} toggle={() => {
+        <Report key={event.revision} event={event} events={events} opened={opened} toggle={() => {
           // A new selection follows the report again, including across a
           // page boundary if a refresh adds newer reports.
           pendingPage.current = undefined;

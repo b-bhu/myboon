@@ -1,6 +1,50 @@
 import { withMock } from './feed-mocks';
 import { heatmapTone } from './token-heatmap-layout';
 import type { HeatmapToken } from './token-heatmap.types';
+import type { StoryAssetLink, StoryMarket } from '@myboon/shared/stories';
+
+/** Do not fall back to a ticker when a binding is absent or was replaced. */
+export function storyAssetKey({ assetId, instrument }: StoryAssetLink) {
+  const spot = instrument?.provider === 'coingecko' ? instrument : undefined;
+  return JSON.stringify([assetId, instrument?.provider, instrument?.instrumentId, instrument?.currency,
+    instrument?.baseUnit, spot?.network, spot?.contract]);
+}
+
+export function isCurrentStoryAsset(link: StoryAssetLink, now: number) {
+  return link.role === 'primary' || (Date.parse(link.observedAt) <= now && now < Date.parse(link.expiresAt));
+}
+
+/** StoryMarket uses the transport's exact USD instrument key. Names,
+ * display symbols and the position in the legacy markets array never bind it. */
+export function storyInstrumentSymbol({ instrument }: StoryAssetLink) {
+  if (!instrument || instrument.currency !== 'USD') return;
+  if (instrument.provider === 'coingecko') return 'coin:' + instrument.instrumentId;
+  if (/^(?:xyz:)?[A-Za-z0-9]{1,24}$/.test(instrument.instrumentId)) return instrument.instrumentId;
+}
+
+export function storyAssetSelection(links: readonly StoryAssetLink[], markets: readonly StoryMarket[],
+  chosen: string | undefined, now: number, requestedMarket?: string) {
+  const current = links.filter(link => isCurrentStoryAsset(link, now));
+  const requested = requestedMarket && current.find(link => storyInstrumentSymbol(link) === requestedMarket);
+  const selected = chosen === undefined ? requested || current[0] : current.find(link => storyAssetKey(link) === chosen);
+  const symbol = selected && storyInstrumentSymbol(selected);
+  const quote = symbol ? markets.find(row => row.symbol === symbol) : undefined;
+  const valid = quote?.price != null && quote.price > 0 && Number.isFinite(quote.price) &&
+    !!quote.asOf && Date.parse(quote.asOf) <= now;
+  const market = quote && selected ? { ...quote, displaySymbol: selected.symbol, displayName: selected.name,
+    ...(valid ? {} : { price: null, change24hPct: null, asOf: null }) } : undefined;
+  const options = current.map(link => {
+    let label = link.symbol;
+    if (current.some(other => other !== link && other.symbol === link.symbol)) {
+      const venue = link.instrument?.market === 'spot' ? 'Spot' : link.instrument?.market === 'perp' ? 'Perp' : link.name;
+      const repeated = current.some(other => other !== link && other.symbol === link.symbol &&
+        other.instrument?.market === link.instrument?.market);
+      label += ' ' + (repeated ? link.instrument?.instrumentId ?? link.name : venue);
+    }
+    return { key: storyAssetKey(link), label };
+  });
+  return { current, selected, market, options, selectionKey: selected && storyAssetKey(selected) };
+}
 
 /**
  * Pure view model for the Market slide, Market screen and token sheet

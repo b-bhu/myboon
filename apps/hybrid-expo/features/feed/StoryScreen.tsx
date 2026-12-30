@@ -9,6 +9,7 @@ import { useReducedMotion } from './use-reduced-motion';
 import { UpdateDetail } from './components/update-detail';
 import { StoryDestinations } from './components/latest-destinations';
 import { StoryReports } from './components/story-reports';
+import { StoryAssetTabs, useStoryAssets } from './components/story-assets';
 import { isFeedV5Enabled } from './feed-home';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
@@ -43,8 +44,10 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
     refreshing, refreshError, refreshRevision, unavailable } = reader;
   const story = detail?.story ?? null;
   const [symbol, setSymbol] = useState(marketParam);
-  const market = story && pickDetailMarket(story.markets, symbol);
-  const asset = storyActionAsset(market);
+  const storyAssets = useStoryAssets(feedV5 ? story : null, marketParam, reader.selectedEvent?.itemId);
+  const { actionContext } = storyAssets;
+  const market = feedV5 ? storyAssets.market : story && pickDetailMarket(story.markets, symbol);
+  const asset = feedV5 ? undefined : storyActionAsset(market);
   const now = new Date();
   const focused = useIsFocused();
   useEffect(() => readingAlert('story', focused ? story?.storySlug : undefined), [focused, story?.storySlug]);
@@ -105,13 +108,12 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
     publish([]);
   }, [story?.storySlug, select]);
 
-  // Keep the reader's choice across reranking. If a link disappears, reset
-  // the selection before showing actions for the new primary.
+  // V4 follows the ranked market. V5 keeps a displaced selection unavailable.
   useLayoutEffect(() => {
-    if (!story || market?.symbol === symbol) return;
+    if (feedV5 || !story || market?.symbol === symbol) return;
     setSymbol(market?.symbol);
     if (symbol) select(null);
-  }, [story, symbol, market?.symbol, select]);
+  }, [feedV5, story, symbol, market?.symbol, select]);
 
   const share = () => {
     if (!story) return;
@@ -175,10 +177,14 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
               <Text accessibilityRole="header" style={styles.title}>{story.name}</Text>
             </View>
             {refreshError ? <FeedSectionState title="Couldn’t refresh this story" text="Showing the last loaded updates." onRetry={retry} /> : null}
+            {feedV5 && detail ? <StoryAssetTabs selection={storyAssets} events={detail.events}
+              onRetry={refreshing ? undefined : retry} /> : null}
             {market ? <View onLayout={event => setChartY(event.nativeEvent.layout.y)}>
-              <StoryMarketsSection onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
+              <StoryMarketsSection key={storyAssets.selectionKey} onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
                 reports={feedV5 && detail ? {
                   entityId: story.entityId, events: detail.events, selected: reader.selectedEvent,
+                  instrument: actionContext && { assetId: actionContext.link.assetId,
+                    provider: actionContext.link.instrument.provider, instrumentId: actionContext.link.instrument.instrumentId },
                   selectionRevision: reader.selectionRevision,
                   hasMore: detail.pagination.hasMore, detachedId: detail.detachedId,
                   open: (id, time, signal) => reader.openMarker(id, time, signal, () => {

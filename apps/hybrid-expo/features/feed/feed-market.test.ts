@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { StoryAssetLink, StoryMarket } from '@myboon/shared/stories';
+import { storyActionContext } from './story-action';
 
 import {
   MARKET_CATEGORIES,
@@ -18,6 +20,8 @@ import {
   treemapCaption,
   upDownCounts,
   isStablecoin,
+  storyAssetKey,
+  storyAssetSelection,
 } from './feed-market';
 import type { HeatmapToken } from './token-heatmap.types';
 
@@ -31,6 +35,46 @@ const make = (address: string, patch: Partial<HeatmapToken> = {}): HeatmapToken 
   marketCapUsd: null,
   liquidityUsd: null,
   ...patch,
+});
+
+test('Story assets bind chart and actions by UUID and exact instrument, even with identical displayed tickers', () => {
+  const now = Date.parse('2026-12-22T12:00:00Z');
+  const primary: StoryAssetLink = { role: 'primary', name: 'Orchard', symbol: 'ORC', type: 'stock',
+    assetId: '11111111-1111-4111-8111-111111111111',
+    instrument: { provider: 'hyperliquid', market: 'perp', instrumentId: 'xyz:ORC', currency: 'USD', baseUnit: 'ORC' } };
+  const related: StoryAssetLink = { role: 'secondary', name: 'Orchard token', symbol: 'ORC', type: 'crypto',
+    assetId: '22222222-2222-4222-8222-222222222222',
+    instrument: { provider: 'coingecko', market: 'spot', instrumentId: 'orchard-token', currency: 'USD', baseUnit: 'ORC' },
+    observedAt: new Date(now - 1000).toISOString(), expiresAt: new Date(now + 1000).toISOString(),
+    category: 'reaction', sourceItemId: '33333333-3333-4333-8333-333333333333', reason: 'Verified reaction' };
+  const quote: StoryMarket = { symbol: 'coin:orchard-token', displayName: 'Orchard', displaySymbol: 'ORC',
+    rank: 1, price: 4, change24hPct: 1, asOf: new Date(now).toISOString() };
+  const links = [primary, related];
+  const markets: StoryMarket[] = [quote, { ...quote, symbol: 'xyz:ORC', price: 40, rank: 2 }];
+  const start = storyAssetSelection(links, markets, undefined, now);
+  assert.equal(start.selected?.assetId, primary.assetId);
+  assert.equal(start.market?.price, 40);
+  assert.deepEqual(start.options.map(option => option.label), ['ORC Perp', 'ORC Spot']);
+  const selected = storyAssetSelection(links, markets, storyAssetKey(related), now);
+  const context = storyActionContext('entity', 'item', selected.selected, now);
+  assert.equal(selected.market?.price, 4);
+  assert.equal(context?.link.instrument.instrumentId, 'orchard-token');
+  assert.equal(context?.link.assetId, related.assetId);
+  assert.equal(context?.selectionKey, selected.selectionKey);
+  assert.equal(storyAssetSelection(links, markets, undefined, now, quote.symbol).selectionKey, selected.selectionKey);
+  const expired = storyAssetSelection(links, markets, selected.selectionKey, now + 1000);
+  assert.deepEqual(expired.current, [primary]);
+  assert.equal(expired.selected, undefined);
+  assert.equal(expired.market, undefined);
+  assert.equal(storyActionContext('entity', 'item', related, now + 1000), undefined);
+  assert.equal(storyAssetSelection([related], markets, undefined, now).selected?.role, 'secondary');
+  assert.equal(storyAssetSelection([], markets, undefined, now).selected, undefined);
+  assert.equal(storyAssetSelection([primary], [quote], undefined, now).market, undefined);
+  assert.equal(storyAssetSelection([related], [{ ...quote, price: 0 }], undefined, now).market?.price, null);
+  assert.equal(storyAssetSelection([related], [{ ...quote, asOf: new Date(now + 1).toISOString() }], undefined, now).market?.price, null);
+  assert.equal(storyAssetSelection([{ ...primary, instrument: related.instrument }], markets, start.selectionKey, now).selected, undefined);
+  assert.equal(storyAssetSelection([{ ...related, assetId: primary.assetId }], markets, selected.selectionKey, now).selected, undefined);
+  assert.equal(storyActionContext('entity', 'item', { ...primary, instrument: null }, now), undefined);
 });
 
 test('movers ranks gainers by price change desc, drops null changes, ties by symbol asc', () => {

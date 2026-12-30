@@ -1,16 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StoryMarket } from '@myboon/shared/stories';
-import { fetchStoryDetail, fetchStoryItem, fetchStoryQuotes, StoryRequestError } from './stories.api';
+import { fetchStoryDetail, fetchStoryItemResponse, fetchStoryQuotes, StoryRequestError } from './stories.api';
 import type { StoryDetail, StoryEvent } from './feed.types';
+import { storyAssetKey, storyInstrumentSymbol } from './feed-market';
 import { developmentKey, reportHistory, timelinePageSize } from './story-timeline';
 
 type Quote = Pick<StoryMarket, 'price' | 'asOf' | 'change24hPct'>;
 
 type LoadedStory = StoryDetail & { detachedId?: string };
 
-function withNewerQuotes(detail: LoadedStory, prices: ReadonlyMap<string, Quote>) {
+function binding(story: StoryDetail['story'], symbol: string) {
+  const link = story.currentAssets?.find(asset => storyInstrumentSymbol(asset) === symbol);
+  return link && storyAssetKey(link);
+}
+
+// A direct item read has current bindings but no fresh quotes. Keep a
+// previous price only if it still belongs to the very same instrument.
+function withBindings(source: StoryDetail['story'], next: StoryDetail['story']) {
+  const markets = next.markets.map(market => {
+    const prior = source.markets.find(candidate => candidate.symbol === market.symbol);
+    if (!prior) return market;
+    return binding(source, market.symbol) === binding(next, market.symbol)
+      ? prior : { ...market, price: null, asOf: null, change24hPct: null };
+  });
+  return { ...next, markets };
+}
+
+function withNewerQuotes(detail: LoadedStory, prices: ReadonlyMap<string, Quote>, source: StoryDetail['story']) {
   const markets = detail.story.markets.map(market => {
     const quote = prices.get(market.symbol);
+    if (binding(source, market.symbol) !== binding(detail.story, market.symbol)) return market;
     if (!quote?.asOf || !quote.price || quote.price <= 0 || Date.parse(quote.asOf) > Date.now()) return market;
     if (market.asOf && Date.parse(market.asOf) >= Date.parse(quote.asOf)) return market;
     return { ...market, price: quote.price, asOf: quote.asOf, change24hPct: quote.change24hPct };
@@ -37,7 +56,7 @@ function replaceConfirmed(previous: LoadedStory, { story, events, withdrawnId }:
   const retained = withdrawnId ? previous.events.filter(event => event.id !== withdrawnId) : previous.events;
   return {
     ...previous,
-    story: story ? { ...story, markets: previous.story.markets } : previous.story,
+    story: story ? withBindings(previous.story, story) : previous.story,
     events: retained.map(event => replacements.get(developmentKey(event)) ?? event),
     detachedId: previous.detachedId === withdrawnId ? undefined : previous.detachedId,
   };
@@ -137,6 +156,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
         if (signal.aborted) return;
         if (reports && tail.story.entityId !== entityId) throw new StoryRequestError(404);
         confirm(tail);
+        if (reports) loaded.story = tail.story;
         loaded.events.push(...tail.events);
         loaded.pagination = tail.pagination;
       }
@@ -152,15 +172,18 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
           id === undefined ? next.events[0] : next.events.find(item => item.id === id);
         if (!selected && id !== undefined) {
           if (!entityId || completeHistory(next)) throw new StoryRequestError(404);
-          try { selected = await fetchStoryItem(storySlug, entityId, id, signal); }
-          catch (reason) {
+          try {
+            const exact = await fetchStoryItemResponse(storySlug, entityId, id, signal);
+            selected = exact.item;
+            next.story = withBindings(next.story, { ...next.story, currentAssets: exact.currentAssets });
+          } catch (reason) {
             if (signal.aborted) return;
             if (removed(reason)) confirm({ withdrawnId: id });
             if (chosenKey.current !== key) continue;
             throw reason;
           }
           if (signal.aborted) return;
-          confirm({ events: [selected] });
+          confirm({ events: [selected], story: next.story });
           if (chosenKey.current !== key) continue;
           next.events = reportHistory([...next.events, selected]);
           if (next.pagination.hasMore) next.detachedId = id;
@@ -169,7 +192,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
         break;
       }
       if (previous) setRefreshRevision(revision => revision + 1);
-      publish(previous ? withNewerQuotes(next, new Map(previous.story.markets.map(m => [m.symbol, m]))) : next);
+      publish(previous ? withNewerQuotes(next, new Map(previous.story.markets.map(m => [m.symbol, m])), previous.story) : next);
     } catch (reason) {
       if (signal.aborted) return;
       if (removed(reason)) {
@@ -215,10 +238,10 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
         if (completeHistory(page)) {
           if (chosenKey.current && !page.events.some(event => developmentKey(event) === chosenKey.current))
             throw new StoryRequestError(404);
-          next = { ...page, story: { ...page.story, markets: next.story.markets } };
+          next = { ...page, story: withBindings(next.story, page.story) };
         } else next = replaceConfirmed(next, page);
       }
-      if (current()) publish(withNewerQuotes(next, prices));
+      if (current()) publish(withNewerQuotes(next, prices, page?.story ?? source.story));
       else if (next !== latest.current) publish(next);
     } catch (reason) {
       if (!controller.signal.aborted && (current() || reports) && !quotesOnly && removed(reason)) {
@@ -261,8 +284,9 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
         if (target && key === developmentKey(target)) {
           confirm(next);
           try {
-            const item = await fetchStoryItem(storySlug, source.story.entityId, detachedId, controller.signal);
-            next.events.push(item);
+            const exact = await fetchStoryItemResponse(storySlug, source.story.entityId, detachedId, controller.signal);
+            next.story = withBindings(next.story, { ...next.story, currentAssets: exact.currentAssets });
+            next.events.push(exact.item);
           } catch (reason) {
             if (chosenKey.current === key) throw reason;
           }
@@ -271,8 +295,9 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
       }
       const retained = missing ? latest.current.events.filter(event => event.id !== detachedId) : latest.current.events;
       const events = reportHistory([...retained, ...next.events]);
-      publish({ story: latest.current.story, events, pagination: next.pagination,
-        detachedId: reached || !next.pagination.hasMore ? undefined : detachedId });
+      publish(withNewerQuotes({ story: next.story, events, pagination: next.pagination,
+        detachedId: reached || !next.pagination.hasMore ? undefined : detachedId },
+        new Map(latest.current.story.markets.map(m => [m.symbol, m])), latest.current.story));
     } catch (reason) {
       if (controller.signal.aborted) return;
       if (removed(reason)) {
@@ -300,14 +325,24 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     // Older chart markers are hints only. Resolve the exact public item in
     // this entity, with its original source time, before selecting or scrolling.
     if (!source.story.entityId || !source.pagination.hasMore || request.current) return false;
+    // Perpetual price retries return a whole Story page. An earlier retry
+    // must neither supersede this tap nor restore an older asset binding.
+    const cancelQuote = () => {
+      quoteRequest.current?.abort();
+      quoteRequest.current = null;
+    };
+    cancelQuote();
     // A tap on the same report (including collapse and reopen) also
     // supersedes an older marker, even before the next React commit.
     const revision = selectionRevision.current;
-    const item = await fetchStoryItem(storySlug, source.story.entityId, id, signal);
+    const { item, currentAssets } = await fetchStoryItemResponse(storySlug, source.story.entityId, id, signal);
     if (signal.aborted || !matches(item) || latest.current?.events !== source.events ||
         selectionRevision.current !== revision || request.current) return false;
+    // A fresh quote request could have started while the item was loading.
+    cancelQuote();
     const window = source.events.filter(event => !source.detachedId || event.id !== source.detachedId);
-    publish({ ...latest.current, events: reportHistory([...window, item]), detachedId: id });
+    publish({ ...latest.current, story: withBindings(latest.current.story, { ...latest.current.story, currentAssets }),
+      events: reportHistory([...window, item]), detachedId: id });
     selectEvent(item);
     onSelected?.();
     return true;
