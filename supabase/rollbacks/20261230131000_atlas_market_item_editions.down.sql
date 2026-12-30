@@ -124,6 +124,8 @@ left join atlas.item_editions d on d.id=h.edition_id
 left join atlas.item_asset_runs r on r.item_id=p.id and r.entity_id=p.main_entity_id and r.revision=i.story_revision
   and r.status='completed';
 
-drop view atlas.item_edition_support;
-drop view atlas.item_edition_origins;
+-- Only the private helper views introduced by this migration are removed.
+-- Their public view and worker functions were restored in place above.
+-- squawk-ignore ban-drop-view
+drop view atlas.item_edition_support, atlas.item_edition_origins;
 commit;
