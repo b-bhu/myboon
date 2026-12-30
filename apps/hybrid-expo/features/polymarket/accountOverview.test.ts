@@ -206,6 +206,10 @@ test('a partial or mismatched snapshot disables financial actions without invent
   assert.match(h.text(), /Account unavailable/);
   assert.doesNotMatch(h.text(), /Liverpool|No positions yet|\$/);
   assert.equal(h.button('Withdraw').disabled, true);
+  assert.equal(h.tab('positions').status, 'failed');
+  act(() => h.tree.root.findAllByProps({ accessibilityRole: 'tab' })[1].props.onPress());
+  assert.equal(h.tab('orders').status, 'failed');
+  assert.equal(h.tree.root.findAllByType('Spinner' as never).length, 0);
   h.close();
 });
 
@@ -307,6 +311,9 @@ test('a verified empty wallet stays distinct from a failed positions read', asyn
   assert.match(failed.text(), /Account unavailable/);
   assert.doesNotMatch(failed.text(), /No positions yet|Liverpool/);
   assert.equal(failed.tab('positions').status, 'failed');
+  act(() => failed.tree.root.findAllByProps({ accessibilityRole: 'tab' })[1].props.onPress());
+  assert.equal(failed.tab('orders').status, 'failed');
+  act(() => failed.tree.root.findAllByProps({ accessibilityRole: 'tab' })[0].props.onPress());
   assert.equal(failed.tree.root.findAllByType('Spinner' as never).length, 0);
   failed.data.readPositions = async () => portfolio;
   await act(async () => failed.tree.root.findByProps({ accessibilityLabel: 'Try again' }).props.onPress());
