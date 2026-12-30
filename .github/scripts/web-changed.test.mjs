@@ -51,6 +51,11 @@ snapshots:
     assert.equal(webChanged(web, transitive), true)
     const other = snapshot('README.md', 'unrelated follow-up in a website PR')
     assert.equal(webChanged(web, other), false)
+    mkdirSync('.github/workflows', { recursive: true })
+    const ci = snapshot('.github/workflows/ci.yml', 'general CI')
+    assert.equal(webChanged(other, ci), false)
+    const pipeline = snapshot('.github/workflows/web.yml', 'website deployment')
+    assert.equal(webChanged(ci, pipeline), true)
   } finally {
     process.chdir(original)
     rmSync(dir, { recursive: true, force: true })

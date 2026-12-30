@@ -28,7 +28,7 @@ function buildSettings(ref) {
 
 export function webChanged(base, head) {
   const paths = git('diff', '--name-only', '--no-renames', '-z', base, head, '--').split('\0')
-  if (paths.some(path => path.startsWith('apps/web/'))) return true
+  if (paths.some(path => path.startsWith('apps/web/') || path === '.github/workflows/web.yml')) return true
   if (paths.includes('package.json') && !isDeepStrictEqual(buildSettings(base), buildSettings(head))) return true
   if (!paths.includes('pnpm-lock.yaml')) return false
 
