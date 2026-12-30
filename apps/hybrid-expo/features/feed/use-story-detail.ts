@@ -68,12 +68,13 @@ function mergePages(head: StoryDetail, tail?: StoryDetail): StoryDetail {
 export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?: string }) {
   const reports = !!reader;
   const requestedId = reader?.itemId?.toLowerCase();
-  const [selection, setSelection] = useState<{ key: string; expanded: boolean }>();
+  const [selection, setSelection] = useState<{ key: string; expanded: boolean; revision: number }>();
+  const selectionRevision = useRef(0);
   const chosenKey = useRef<string | undefined>(undefined);
   const selectEvent = useCallback((event: StoryEvent, expanded = true) => {
     const key = developmentKey(event);
     chosenKey.current = key;
-    setSelection({ key, expanded });
+    setSelection({ key, expanded, revision: ++selectionRevision.current });
   }, []);
   const [unavailable, setUnavailable] = useState(false);
   const [value, setValue] = useState<LoadedStory | null>(null);
@@ -299,10 +300,12 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     // Older chart markers are hints only. Resolve the exact public item in
     // this entity, with its original source time, before selecting or scrolling.
     if (!source.story.entityId || !source.pagination.hasMore || request.current) return false;
-    const key = chosenKey.current;
+    // A tap on the same report (including collapse and reopen) also
+    // supersedes an older marker, even before the next React commit.
+    const revision = selectionRevision.current;
     const item = await fetchStoryItem(storySlug, source.story.entityId, id, signal);
     if (signal.aborted || !matches(item) || latest.current?.events !== source.events ||
-        chosenKey.current !== key || request.current) return false;
+        selectionRevision.current !== revision || request.current) return false;
     const window = source.events.filter(event => !source.detachedId || event.id !== source.detachedId);
     publish({ ...latest.current, events: reportHistory([...window, item]), detachedId: id });
     selectEvent(item);
@@ -310,6 +313,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     return true;
   }, [publish, reports, selectEvent, storySlug]);
   return { detail, selectedEvent, selectEvent, openMarker, expanded: selection?.expanded ?? false, unavailable,
+    selectionRevision: selection?.revision ?? 0,
     loading: loading && !detail, error: error && !detail, refreshing: loading && !!detail,
     refreshRevision, refreshError: error && !!detail, loadingMore, loadMoreError, loadEarlierMemories, refreshMarkets, retry };
 }

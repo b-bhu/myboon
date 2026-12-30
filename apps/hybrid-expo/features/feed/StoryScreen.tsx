@@ -179,6 +179,7 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
               <StoryMarketsSection onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
                 reports={feedV5 && detail ? {
                   entityId: story.entityId, events: detail.events, selected: reader.selectedEvent,
+                  selectionRevision: reader.selectionRevision,
                   hasMore: detail.pagination.hasMore, detachedId: detail.detachedId,
                   open: (id, time, signal) => reader.openMarker(id, time, signal, () => {
                     setChartJump(last => ({ itemId: id, sequence: last.sequence + 1 }));

@@ -6,6 +6,7 @@ export type ReportChart = {
   instrument?: { assetId: string; provider: 'hyperliquid' | 'coingecko'; instrumentId: string };
   events: StoryEvent[];
   selected?: StoryEvent;
+  selectionRevision: number;
   detachedId?: string;
   hasMore: boolean;
   open: (itemId: string, occurredAt: string, signal: AbortSignal) => Promise<boolean>;

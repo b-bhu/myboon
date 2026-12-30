@@ -127,7 +127,7 @@ export function StoryMarketsSection({ story, market, onMarketChange, refreshRevi
     setPending(false);
     setFailedItem(undefined);
     return () => { opening.current?.abort(); opening.current = null; };
-  }, [active, windowKey, selectedReport?.id]);
+  }, [active, windowKey, selectedReport?.id, reports?.selectionRevision]);
   const choose = async (item: StoryMarker) => {
     if (!active || !reports || !item.developmentId || opening.current) return;
     const controller = new AbortController();

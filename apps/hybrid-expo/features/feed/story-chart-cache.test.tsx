@@ -206,11 +206,12 @@ test('V5 chart binds identity, cancels stale reads, and highlights changes witho
   assert.equal(cache.matchingInstrument('BTC', { ...instrument, provider: 'coingecko' }), false);
   assert.equal(cache.matchingInstrument('coin:bitcoin', { ...instrument, instrumentId: 'coin:bitcoin' }), false);
   assert.equal(cache.matchingInstrument('coin:bitcoin', { ...instrument, provider: 'coingecko', instrumentId: 'bitcoin' }), true);
-  const render = (assetId: string, selected = a, symbol = 'BTC') => React.createElement(StoryMarketsSection, {
+  const open = async (id: string, _time: string, _signal: AbortSignal) => { changes.push(id); return true; };
+  const render = (assetId: string, selected = a, symbol = 'BTC', selectionRevision = 1, onOpen = open) => React.createElement(StoryMarketsSection, {
     active: true, publish: () => {}, market, story: { storySlug: 's', markets: [market] },
     select: () => changes.push('legacy'), selected: null,
     reports: { ...identity, instrument: { ...instrument, assetId, instrumentId: symbol },
-      events: entries, selected, hasMore: true, open: async (id: string) => { changes.push(id); return true; } },
+      events: entries, selected, selectionRevision, hasMore: true, open: onOpen },
   });
   let view!: ReactTestRenderer;
   await act(async () => { view = create(render('first')); });
@@ -237,6 +238,18 @@ test('V5 chart binds identity, cancels stale reads, and highlights changes witho
   assert.deepEqual(changes, ['b']);
   await act(async () => plot().onGroupPress(0));
   assert.deepEqual(changes, ['b', 'c']);
+  let signal!: AbortSignal;
+  let finish!: (value: boolean) => void;
+  await act(async () => { view.update(render('first', c, 'BTC', 2, async (_, __, request) => {
+    signal = request;
+    return new Promise<boolean>(resolve => { finish = resolve; });
+  })); });
+  await act(async () => { plot().onGroupPress(0); });
+  assert.ok(view.root.findByProps({ title: 'Loading update' }));
+  await act(async () => { view.update(render('first', c, 'BTC', 3)); });
+  assert.equal(signal.aborted, true);
+  await act(async () => finish(false));
+  assert.equal(view.root.findAllByType('State' as never).length, 0);
   await interval('4h');
   assert.ok(remote[0]!.signal.aborted);
   assert.equal(plot().selectedGroup, -1);

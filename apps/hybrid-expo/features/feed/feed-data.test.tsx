@@ -442,6 +442,19 @@ test('V5 opens an older marker only by its exact entity, item and event time, wi
     let release!: (response: Response) => void;
     reply = () => new Promise<Response>(resolve => { release = resolve; });
     let pending!: Promise<boolean>;
+    for (const reopen of [false, true]) {
+      const previous = state.selectionRevision;
+      await act(async () => { pending = open(eventAt); });
+      await act(async () => {
+        state.selectEvent(first!, false);
+        if (reopen) state.selectEvent(first!, true);
+      });
+      await act(async () => { release(exact()); assert.equal(await pending, false); });
+      assert.ok(state.selectionRevision > previous);
+      assert.equal(state.selectedEvent, first);
+      assert.equal(state.expanded, reopen);
+      assert.equal(scrolls, 0);
+    }
     await act(async () => { pending = open(eventAt); });
     await act(async () => { state.selectEvent(state.detail!.events[4]!); });
     await act(async () => { release(exact()); assert.equal(await pending, false); });
