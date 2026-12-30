@@ -1,5 +1,7 @@
 import type {
   MarketCandle,
+  StoryAssetInstrument,
+  StoryAssetLink,
   StoryItemReport,
   StoryItemSource,
   StoryMarket,
@@ -148,6 +150,8 @@ export function parseStorySummary(value: unknown, emptyDetail = false): StorySum
 
   return {
     ...(nonEmptyString(value.entityId) ? { entityId: value.entityId } : {}),
+    ...(nonEmptyString(value.entityId) && value.currentAssets !== undefined ?
+      { currentAssets: parseStoryAssets(value.currentAssets, Date.now()) } : {}),
     ...(typeof value.score === 'number' && value.score >= 0 && value.score <= 1 ? { score: value.score } : {}),
     ...(nonNegativeInteger(value.rank) && value.rank > 0 ? { rank: value.rank } : {}),
     ...(nonEmptyString(value.selectedItemId) ? { selectedItemId: value.selectedItemId } : {}),
@@ -201,6 +205,65 @@ function parseStoryMarkets(value: unknown): StoryMarket[] {
     parsed.set(market.symbol, market);
   }
   return [...parsed.values()].sort((a, b) => a.rank - b.rank).slice(0, 3);
+}
+
+const assetUuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const assetField = /^[A-Za-z0-9][\w.:-]{0,119}$/;
+
+function parseStoryInstrument(value: unknown): StoryAssetInstrument | null {
+  if (!isRecord(value)) return null;
+  const { provider, market, instrumentId, currency, baseUnit, network, contract } = value;
+  if (!nonEmptyString(instrumentId) || !assetField.test(instrumentId) ||
+      !nonEmptyString(currency) || !nonEmptyString(baseUnit) || !assetField.test(baseUnit)) return null;
+  if (provider === 'hyperliquid' && market === 'perp' && currency === 'USD' &&
+      network === undefined && contract === undefined) return { provider, market, instrumentId, currency, baseUnit };
+  if (provider !== 'coingecko' || market !== 'spot' || !/^[A-Z]{3,6}$/.test(currency) ||
+      !/^[a-z0-9][a-z0-9-]*$/.test(instrumentId)) return null;
+  if (network === undefined && contract === undefined) return { provider, market, instrumentId, currency, baseUnit };
+  if (!nonEmptyString(network) || !nonEmptyString(contract) || !assetField.test(network) || !assetField.test(contract)) return null;
+  return { provider, market, instrumentId, currency, baseUnit, network, contract };
+}
+
+/** The server already evaluated historical eligibility at its own evidence
+ * cutoff. Only the current list is subject to the reader's clock. */
+function parseStoryAssets(value: unknown, now?: number): StoryAssetLink[] {
+  if (!Array.isArray(value)) return [];
+  const links: StoryAssetLink[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw) || !nonEmptyString(raw.assetId) || !assetUuid.test(raw.assetId) ||
+        !nonEmptyString(raw.name) || !nonEmptyString(raw.symbol) || !nonEmptyString(raw.type)) continue;
+    const asset = { assetId: raw.assetId.toLowerCase(), name: raw.name.trim(), symbol: raw.symbol.trim(),
+      type: raw.type.trim(), instrument: parseStoryInstrument(raw.instrument) };
+    if (raw.role === 'primary') links.push({ ...asset, role: 'primary' });
+    if (raw.role !== 'secondary') continue;
+    const { category, reason, sourceItemId } = raw;
+    const observedAt = isoOrNull(raw.observedAt), expiresAt = isoOrNull(raw.expiresAt);
+    if (!nonEmptyString(sourceItemId) || !assetUuid.test(sourceItemId) || !nonEmptyString(reason) ||
+        (category !== 'technical' && category !== 'commercial' && category !== 'reaction') ||
+        !observedAt || !expiresAt || !/(?:Z|[+-]\d\d:\d\d)$/.test(observedAt) ||
+        !/(?:Z|[+-]\d\d:\d\d)$/.test(expiresAt)) continue;
+    const start = Date.parse(observedAt), end = Date.parse(expiresAt);
+    if (start >= end || (now !== undefined && (start > now || now >= end))) continue;
+    links.push({ ...asset, role: 'secondary', category, reason: reason.trim(),
+      sourceItemId: sourceItemId.toLowerCase(), observedAt, expiresAt });
+  }
+  const primary = links.filter(link => link.role === 'primary');
+  const seen = new Set(primary.map(link => link.assetId));
+  const ordered: StoryAssetLink[] = primary.length === 1 ? [...primary] : [];
+  for (const link of links) {
+    if (link.role !== 'secondary' || seen.has(link.assetId)) continue;
+    seen.add(link.assetId);
+    ordered.push(link);
+    if (ordered.length === (primary.length === 1 ? 3 : 2)) break;
+  }
+  // One provider instrument cannot identify two different registry assets.
+  return ordered.map(link => {
+    const instrument = link.instrument;
+    if (instrument && links.some(other => other.assetId !== link.assetId &&
+        other.instrument?.provider === instrument.provider && other.instrument.instrumentId === instrument.instrumentId))
+      return { ...link, instrument: null };
+    return link;
+  });
 }
 
 function finiteOrNull(value: unknown): number | null {
@@ -293,7 +356,8 @@ function parseSource(value: unknown): StoryItemSource | null {
 function parseEdition(value: Record<string, unknown>, itemId: string, revision: string) {
   const originalTitle = optionalString(value.originalTitle) ?? undefined;
   const sources: StoryItemSource[] = [];
-  const fallback = { itemId, revision, originalTitle, report: null, sources };
+  const fallback = { itemId, revision, originalTitle, report: null, sources,
+    ...(value.itemAssets !== undefined ? { itemAssets: parseStoryAssets(value.itemAssets) } : {}) };
   if (!Array.isArray(value.sources)) return fallback;
   const original = parseSource(value.sources[0]);
   if (!original || original.kind !== 'original' || original.itemId !== itemId || original.revision !== revision) return fallback;

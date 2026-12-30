@@ -1,5 +1,21 @@
 import { coinIdentity, eligibleActionKinds, type TimelineAsset } from '@myboon/shared/latest-updates';
-import type { StoryMarket } from '@myboon/shared/stories';
+import type { StoryAssetInstrument, StoryAssetLink, StoryMarket } from '@myboon/shared/stories';
+import { isCurrentStoryAsset, storyAssetKey } from './feed-market';
+
+export interface StoryActionContext {
+  entityId: string;
+  itemId?: string;
+  selectionKey: string;
+  link: StoryAssetLink & { instrument: StoryAssetInstrument };
+}
+
+/** This identifies the selected current instrument, independent of whether
+ * a quote loaded. The action resolver still has to verify venue eligibility. */
+export function storyActionContext(entityId: string | undefined, itemId: string | undefined,
+  link: StoryAssetLink | undefined, now: number): StoryActionContext | undefined {
+  if (!entityId || !link?.instrument || !isCurrentStoryAsset(link, now)) return;
+  return { entityId, itemId, selectionKey: storyAssetKey(link), link: { ...link, instrument: link.instrument } };
+}
 
 /** Only the selected global coin can scope an action. Slugs, display
  * tickers and related perpetuals are never evidence of asset ownership. */
