@@ -1,0 +1,11 @@
+{
+  "id": "holdout-v1",
+  "version": 1,
+  "broadMove": {"peers":10,"gainers":6,"outlierId":"AST5"},
+  "reversal": {"instrumentId":"AST6","spike":"up","reverse":"down"},
+  "noNewsDiscovery": {"instrumentId":"AST5","eventId":"discovery-1"},
+  "newsFirst": {"eventId":"news-first-1","v4DetectedAt":1798039800000,"analystDetectedAt":1798041600001},
+  "unmatched": {"instrumentId":"AST7","eventId":"unmatched-1"},
+  "postCutoffExcluded": ["filing-late"],
+  "suppressedDuplicates": ["dup-1"]
+}

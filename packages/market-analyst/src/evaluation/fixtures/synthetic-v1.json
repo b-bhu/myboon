@@ -1,0 +1,50 @@
+{
+  "id": "synthetic-v1",
+  "version": 1,
+  "policy": "rolling-shadow-v1",
+  "inputVersion": "market-windows-v1",
+  "modelVersion": "offline-none",
+  "promptVersion": "offline-none",
+  "day": "2026-12-22",
+  "eventClose": 1797955200000,
+  "cutoff": 1797962400001,
+  "baselineHours": 336,
+  "budget": 120,
+  "instruments": [
+    {"id":"AST0","assetId":"22000000-0000-4000-8000-000000000000","entityId":"33000000-0000-4000-8000-000000000000","role":"gainer","movePct":5,"turnover":200},
+    {"id":"AST1","assetId":"22000000-0000-4000-8000-000000000001","entityId":"33000000-0000-4000-8000-000000000001","role":"gainer","movePct":5,"turnover":200},
+    {"id":"AST2","assetId":"22000000-0000-4000-8000-000000000002","entityId":"33000000-0000-4000-8000-000000000002","role":"gainer","movePct":5,"turnover":200},
+    {"id":"AST3","assetId":"22000000-0000-4000-8000-000000000003","entityId":"33000000-0000-4000-8000-000000000003","role":"gainer","movePct":5,"turnover":200},
+    {"id":"AST4","assetId":"22000000-0000-4000-8000-000000000004","entityId":"33000000-0000-4000-8000-000000000004","role":"gainer","movePct":5,"turnover":200},
+    {"id":"AST5","assetId":"22000000-0000-4000-8000-000000000005","entityId":"33000000-0000-4000-8000-000000000005","role":"outlier","movePct":12,"turnover":200},
+    {"id":"AST6","assetId":"22000000-0000-4000-8000-000000000006","entityId":"33000000-0000-4000-8000-000000000006","role":"reversal","movePct":0,"turnover":200},
+    {"id":"AST7","assetId":"22000000-0000-4000-8000-000000000007","entityId":"33000000-0000-4000-8000-000000000007","role":"unmatched","movePct":8,"turnover":200},
+    {"id":"AST8","assetId":"22000000-0000-4000-8000-000000000008","entityId":"33000000-0000-4000-8000-000000000008","role":"flat","movePct":0,"turnover":100},
+    {"id":"AST9","assetId":"22000000-0000-4000-8000-000000000009","entityId":"33000000-0000-4000-8000-000000000009","role":"flat","movePct":0,"turnover":100}
+  ],
+  "reversal": {"instrumentId":"AST6","spikePct":9,"reversePct":-10},
+  "v4": [
+    {"id":"v4-news-first","eventId":"news-first-1","entityId":"33000000-0000-4000-8000-000000000000","kind":"news","instrumentId":"AST0","direction":"up","eventTime":1797951600000,"ingestedAt":1797953400000,"detectedAt":1797953400000},
+    {"id":"v4-only-news","eventId":"v4-only-1","entityId":"33000000-0000-4000-8000-000000000009","kind":"news","instrumentId":"AST9","direction":null,"eventTime":1797951600000,"ingestedAt":1797954000000,"detectedAt":1797954000000},
+    {"id":"v4-late-filing","eventId":"filing-late","entityId":"33000000-0000-4000-8000-000000000008","kind":"filing","instrumentId":"AST8","direction":null,"eventTime":1797964200000,"ingestedAt":1797964200000,"detectedAt":1797964200000}
+  ],
+  "labels": [
+    {"eventId":"news-first-1","entityId":"33000000-0000-4000-8000-000000000000","kind":"move","instrumentId":"AST0","direction":"up"},
+    {"eventId":"broad-AST1","entityId":"33000000-0000-4000-8000-000000000001","kind":"move","instrumentId":"AST1","direction":"up"},
+    {"eventId":"broad-AST2","entityId":"33000000-0000-4000-8000-000000000002","kind":"move","instrumentId":"AST2","direction":"up"},
+    {"eventId":"broad-AST3","entityId":"33000000-0000-4000-8000-000000000003","kind":"move","instrumentId":"AST3","direction":"up"},
+    {"eventId":"broad-AST4","entityId":"33000000-0000-4000-8000-000000000004","kind":"move","instrumentId":"AST4","direction":"up"},
+    {"eventId":"discovery-1","entityId":"33000000-0000-4000-8000-000000000005","kind":"move","instrumentId":"AST5","direction":"up"},
+    {"eventId":"reversal-spike","entityId":"33000000-0000-4000-8000-000000000006","kind":"move","instrumentId":"AST6","direction":"up"},
+    {"eventId":"reversal-down","entityId":"33000000-0000-4000-8000-000000000006","kind":"move","instrumentId":"AST6","direction":"down"},
+    {"eventId":"unmatched-1","entityId":"33000000-0000-4000-8000-000000000007","kind":"move","instrumentId":"AST7","direction":"up"},
+    {"eventId":"v4-only-1","entityId":"33000000-0000-4000-8000-000000000009","kind":"news","instrumentId":"AST9","direction":null},
+    {"eventId":"missed-1","entityId":"33000000-0000-4000-8000-000000000008","kind":"move","instrumentId":"AST8","direction":"down"}
+  ],
+  "filings": [
+    {"id":"filing-late","entityId":"33000000-0000-4000-8000-000000000008","instrumentId":"AST8","availableAt":1797964200000}
+  ],
+  "duplicates": [
+    {"id":"dup-1","of":"discovery-1"}
+  ]
+}

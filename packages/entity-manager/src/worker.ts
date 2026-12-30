@@ -51,6 +51,14 @@ export function processMarketHandoff(deps: Parameters<typeof reviewMarket>[0], k
   return reviewMarket(deps, key, loadRecentItems);
 }
 
+/** Evaluation and shadow runs. Live delivery is not reachable from this helper. */
+export function processShadowMarketHandoff(
+  deps: Omit<Parameters<typeof reviewMarket>[0], 'mode'>,
+  key: string,
+) {
+  return reviewMarket({ ...deps, mode: 'shadow' }, key, loadRecentItems);
+}
+
 /** Read-only inputs for #1690's operator replay, separate from live claims.
  * Atlas timestamps edits but has no historical copy of every summary or item.
  * Withhold anything we can't establish was already available at the cutoff. */
