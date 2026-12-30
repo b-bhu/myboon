@@ -492,6 +492,62 @@ test('an exact item that rebinds a reused instrument cannot inherit a price or a
   } finally { if (renderer) await act(async () => renderer.unmount()); globalThis.fetch = original; }
 });
 
+test('a late perpetual price page cannot restore withdrawn bindings or clear a newer exact report', async () => {
+  const original = globalThis.fetch;
+  const id = '00000000-0000-4000-8000-000000000098';
+  const instrument = { provider: 'hyperliquid', market: 'perp', instrumentId: 'ORC', currency: 'USD', baseUnit: 'ORC' };
+  const old = { role: 'primary', assetId: '00000000-0000-4000-8000-000000000021', name: 'Orchard', symbol: 'ORC', type: 'coin', instrument };
+  const replacement = { ...old, assetId: '00000000-0000-4000-8000-000000000022' };
+  const item = { id, itemId: id, revision: '1', eventAt: '2026-12-13T12:30:00Z', text: 'Report', report: null, sources: [] };
+  const page = (price: number | null) => Response.json({
+    story: { entityId: 'e', storySlug: 'news', name: 'News', eventCount: 21, currentAssets: [old],
+      latestDevelopment: 'Latest', updatedAt: '2026-12-14T00:00:00Z', markets: [{ symbol: 'ORC', rank: 1,
+        displayName: 'Orchard', displaySymbol: 'ORC', price, asOf: price ? new Date().toISOString() : null }] },
+    events: [{ id: 'first', text: 'First', eventAt: '2026-12-14T00:00:00Z' }],
+    pagination: { offset: 0, total: 21, limit: price ? 1 : 20, nextOffset: price ? 1 : 20, hasMore: true },
+  });
+  let state!: ReturnType<typeof useStoryDetail>;
+  function Harness() { state = useStoryDetail('news', {}); return null; }
+  let renderer!: ReactTestRenderer;
+  try {
+    for (const scenario of ['revoked', 'rebound', 'missing', 'quote-first']) {
+      const currentAssets = scenario === 'revoked' ? [] : [replacement];
+      let release!: (response: Response) => void;
+      const quote = new Promise<Response>(resolve => { release = resolve; });
+      let resolveItem!: () => void;
+      const itemGate = new Promise<void>(resolve => { resolveItem = resolve; });
+      globalThis.fetch = async input => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/items/' + id)) {
+          if (scenario === 'quote-first') await itemGate;
+          return Response.json({ entityId: 'e', storySlug: 'news', item, currentAssets });
+        }
+        if (url.searchParams.get('limit') === '1') return quote;
+        return page(null);
+      };
+      await act(async () => {
+        const element = createElement(Harness, { key: scenario });
+        if (renderer) renderer.update(element);
+        else renderer = create(element);
+      });
+      let request!: Promise<void>;
+      await act(async () => { request = state.refreshMarkets(false); });
+      let opening!: Promise<boolean>;
+      await act(async () => { opening = state.openMarker(id, item.eventAt, new AbortController().signal); });
+      if (scenario !== 'quote-first') assert.deepEqual(state.detail?.story.currentAssets, currentAssets);
+      await act(async () => {
+        release(scenario === 'missing' ? new Response(null, { status: 404 }) : page(44));
+        await request;
+      });
+      await act(async () => { resolveItem(); assert.equal(await opening, true); });
+      assert.deepEqual(state.detail?.story.currentAssets, currentAssets);
+      assert.equal(state.detail?.story.markets[0]?.price, null);
+      assert.equal(state.selectedEvent?.id, id);
+      assert.equal(state.unavailable, false);
+    }
+  } finally { if (renderer) await act(async () => renderer.unmount()); globalThis.fetch = original; }
+});
+
 test('V5 opens an older marker only by its exact entity, item and event time, without changing pagination', async () => {
   const original = globalThis.fetch;
   const id = '00000000-0000-4000-8000-000000000030';

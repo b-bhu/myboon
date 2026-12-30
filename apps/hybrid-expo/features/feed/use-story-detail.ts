@@ -325,12 +325,21 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     // Older chart markers are hints only. Resolve the exact public item in
     // this entity, with its original source time, before selecting or scrolling.
     if (!source.story.entityId || !source.pagination.hasMore || request.current) return false;
+    // Perpetual price retries return a whole Story page. An earlier retry
+    // must neither supersede this tap nor restore an older asset binding.
+    const cancelQuote = () => {
+      quoteRequest.current?.abort();
+      quoteRequest.current = null;
+    };
+    cancelQuote();
     // A tap on the same report (including collapse and reopen) also
     // supersedes an older marker, even before the next React commit.
     const revision = selectionRevision.current;
     const { item, currentAssets } = await fetchStoryItemResponse(storySlug, source.story.entityId, id, signal);
     if (signal.aborted || !matches(item) || latest.current?.events !== source.events ||
         selectionRevision.current !== revision || request.current) return false;
+    // A fresh quote request could have started while the item was loading.
+    cancelQuote();
     const window = source.events.filter(event => !source.detachedId || event.id !== source.detachedId);
     publish({ ...latest.current, story: withBindings(latest.current.story, { ...latest.current.story, currentAssets }),
       events: reportHistory([...window, item]), detachedId: id });
