@@ -10,6 +10,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createThrowawayDatabase, MIGRATIONS_DIR, ROLLBACKS_DIR, type ThrowawayDatabase } from '../../atlas-schema/src/index.js';
+import { marketHandoffKey, marketHandoffSchema } from '../../contracts/src/signal-metadata.js';
 import { loadRunConfig } from './config.js';
 import { freezeSql } from './freeze.js';
 import { editAcceptedItem } from './editor.js';
@@ -91,19 +92,62 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       try {return (await service.query(sql,params)).rows;} finally {await service.end();}
     }
     async function attachMeasurement(subject:string,id:string,origin:boolean,revision=1) {
-      const handoff='market:'+'a'.repeat(64)+':'+revision;
-      const source='market:'+String(revision).repeat(64);
+      const observationId=(++n).toString(16).padStart(64,'0');
+      const investigationId='a'+observationId.slice(1);
+      const receiptId='b'+observationId.slice(1);
+      const handoff=marketHandoffKey(investigationId,1);
+      const source='market:'+receiptId;
       const at=Date.now()-30000;
       const measurement={instrument:'EXAMPLE perp',metric:'change',value:revision===1 ? 10 : 12,
         period:'1h',unit:'%',from:at-3600000,through:at};
-      await q(`insert into atlas.item_event_claims
-        (item_id,entity_id,handoff_key,story_revision,is_origin,correction,event)
-        values ($1,$2,$3,$4,$5,$6,'{}')`,[id,subject,handoff,revision,origin,revision>1]);
-      await q(`insert into atlas.market_item_evidence
-        (item_id,entity_id,handoff_key,story_revision,is_origin,correction,source_id,provider,
-         reference,observed_ms,published_ms,available_ms,measurement)
-        values ($1,$2,$3,$4,$5,$6,$7,'hyperliquid','hl:EXAMPLE:1',$8,$8,$8::bigint+1,$9)`,
-        [id,subject,handoff,revision,origin,revision>1,source,at,measurement]);
+      // Seed the frozen investigation and watch decision. Queue under the
+      // real producer policy, then apply the correction under the EM role.
+      const windowId='window:'+observationId;
+      const payload=marketHandoffSchema.parse({
+        kind:'market',schema_version:1,key:handoff,policy:'market-watch-v1',evidenceVersion:1,
+        investigationId,observationId,receiptId,entityId:subject,windowId,evidenceIds:[windowId],
+        instrument:{verified:true,assetId:'01900000-0000-4000-8000-000000000009',instrumentId:'EXAMPLE',
+          provider:'hyperliquid',venue:'hyperliquid',market:'perp',currency:'USD',baseUnit:'EXAMPLE'},
+        start:measurement.from,close:at,availableAt:at+1,cutoff:at+2,direction:'up',changePct:measurement.value,
+        origin:{provider:'hyperliquid',references:['hl:EXAMPLE:1']},
+      });
+      const report={kind:'entity',entityId:subject,investigationId,instrument:{target:{instrument:payload.instrument}},
+        window:{id:windowId,start:payload.start,close:at,retrievedAt:payload.availableAt,references:payload.origin.references},
+        observation:{changePct:measurement.value,direction:payload.direction},
+        facts:[{status:'supported',observedAt:at,publishedAt:at,availableAt:payload.availableAt,
+          evidenceIds:payload.evidenceIds,references:payload.origin.references}]};
+      const receipt={id:receiptId,observationId,evidenceVersion:1,eligible:true,kind:'decision',
+        decision:'publish',policy:payload.policy};
+      const client=await admin.connect();
+      try {
+        await client.query('begin');
+        await client.query(`insert into atlas.market_investigations
+          (hour_ms,candidate_key,observation_id,version,cutoff_ms,historical,report)
+          values ($1,$2,$2,1,$3,false,$4)`,[Math.floor(payload.cutoff/3600000)*3600000,observationId,payload.cutoff,report]);
+        await client.query('set local role market_analyst_worker');
+        await client.query(`insert into atlas.market_watch_events(id,observation_id,version,eligible,receipt)
+          values ($1,$2,1,true,$3)`,[receiptId,observationId,receipt]);
+        await client.query(`insert into atlas.market_handoffs(handoff_key,receipt_id,original_key,mode,payload)
+          values ($1,$2,$1,'live',$3)`,[handoff,receiptId,payload]);
+        await client.query('set local role entity_worker');
+        await client.query(`insert into atlas.item_event_claims
+          (item_id,entity_id,handoff_key,story_revision,is_origin,correction,event)
+          values ($1,$2,$3,$4,$5,$6,'{}')`,[id,subject,handoff,revision,origin,revision>1]);
+        await client.query(`insert into atlas.market_item_evidence
+          (item_id,entity_id,handoff_key,story_revision,is_origin,correction,source_id,provider,
+           reference,observed_ms,published_ms,available_ms,measurement)
+          values ($1,$2,$3,$4,$5,$6,$7,'hyperliquid','hl:EXAMPLE:1',$8,$8,$8::bigint+1,$9)`,
+          [id,subject,handoff,revision,origin,revision>1,source,at,measurement]);
+        if(revision>1) await client.query(
+          "select atlas.correct_market_story($1,$2,'Corrected move','The exchange corrected the figure.','verified')",
+          [id,handoff]);
+        await client.query('update atlas.market_handoffs set item_id=$1,outcome=$2 where handoff_key=$3',
+          [id,revision>1?'corrected':origin?'story':'attached',handoff]);
+        await client.query('commit');
+      } catch(error) {
+        await client.query('rollback');
+        throw error;
+      } finally {client.release();}
       return {source,handoff};
     }
     async function marketFirst() {
@@ -158,9 +202,7 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       expect((await item()).origin.support).toMatchObject([{kind:'measurement',value:10}]);
       expect((await item()).report).toEqual(original.report);
       expect((await runItemReports(worker,opts())).published).toBe(0);
-      const {handoff,source}=await attachMeasurement(subject,id,false,2);
-      await q("select atlas.correct_market_story($1,$2,'Corrected move','The exchange corrected the figure.','verified')",
-        [id,handoff]);
+      const {source}=await attachMeasurement(subject,id,false,2);
       expect((await item()).report).toBeNull();
       expect((await runItemReports(worker,opts())).published).toBe(1);
       const corrected=await item();
