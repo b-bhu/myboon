@@ -1,6 +1,6 @@
 import type { MarketCandle, StoryMarker } from '@myboon/shared/stories';
 import { validateMarketCandle } from '../charts/market-chart.normalization';
-import { storyRanges } from './story-markers';
+import { storyRanges, type ReportChart } from './story-markers';
 
 type Range = typeof storyRanges[number];
 type Chart = {
@@ -14,8 +14,17 @@ type Chart = {
 export type ChartCache = ReadonlyMap<string, Chart>;
 const capacity = 3 * storyRanges.length; // Three ranked markets per story.
 
-export function chartKey(slug: string, symbol: string, range: Range) {
-  return JSON.stringify([slug, symbol, range.label, range.interval, range.hours, range.count]);
+export function chartKey(slug: string, symbol: string, range: Range, scope?: Pick<ReportChart, 'entityId' | 'instrument'>) {
+  const { entityId, instrument } = scope ?? {};
+  return JSON.stringify([slug, symbol, range.label, range.interval, range.hours, range.count,
+    entityId, instrument?.assetId, instrument?.provider, instrument?.instrumentId]);
+}
+
+export function matchingInstrument(symbol: string, instrument?: ReportChart['instrument']) {
+  if (!instrument) return true;
+  return instrument.provider === 'coingecko'
+    ? symbol === 'coin:' + instrument.instrumentId
+    : !symbol.startsWith('coin:') && symbol === instrument.instrumentId;
 }
 
 // Global OHLC may publish the last close just after a UTC boundary.

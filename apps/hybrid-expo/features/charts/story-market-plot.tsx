@@ -10,7 +10,7 @@ interface StoryMarketPlotProps {
   mode: MarketChartMode;
   width: number;
   step: number;
-  groups: readonly { at: number; count: number }[];
+  groups: readonly { at: number; count: number; accessibilityLabel?: string }[];
   selectedGroup: number;
   selectedAt: number;
   onGroupPress: (index: number) => void;
@@ -86,12 +86,12 @@ export function StoryMarketPlot({
         </Svg>
       </View>
       <View style={styles.rail}>
-        {graph && groups.map(({ at, count }, index) => {
+        {graph && groups.map(({ at, count, accessibilityLabel }, index) => {
           if (!candles[at]) return null;
           const active = selectedGroup === index;
           const box = storyHitBox(graph.x(at), width);
           return <Pressable key={at} accessibilityRole="button" accessibilityState={{ selected: active }}
-            accessibilityLabel={count + (count === 1 ? ' event, ' : ' events, ') + formatTime(candles[at].timeMs)}
+            accessibilityLabel={accessibilityLabel ?? count + (count === 1 ? ' event, ' : ' events, ') + formatTime(candles[at].timeMs)}
             onPress={() => onGroupPress(index)}
             style={({ pressed }) => [styles.target, { left: box.left, width: box.width, opacity: pressed ? 0.6 : 1 }]}>
             <View style={[styles.marker, active && styles.active, { left: box.offset }]}>

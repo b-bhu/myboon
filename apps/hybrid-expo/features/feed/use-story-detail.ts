@@ -286,7 +286,30 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
       }
     }
   }, [publish, storySlug, reports, confirm]);
-  return { detail, selectedEvent, selectEvent, expanded: selection?.expanded ?? false, unavailable,
+  const openMarker = useCallback(async (id: string, occurredAt: string, signal: AbortSignal, onSelected?: () => void) => {
+    const source = latest.current;
+    if (!reports || !storySlug || source?.story.storySlug !== storySlug || signal.aborted) return false;
+    const matches = (event: StoryEvent) => event.id === id && Date.parse(event.eventAt) === Date.parse(occurredAt);
+    const visible = source.events.find(matches);
+    if (visible) {
+      selectEvent(visible);
+      onSelected?.();
+      return true;
+    }
+    // Older chart markers are hints only. Resolve the exact public item in
+    // this entity, with its original source time, before selecting or scrolling.
+    if (!source.story.entityId || !source.pagination.hasMore || request.current) return false;
+    const key = chosenKey.current;
+    const item = await fetchStoryItem(storySlug, source.story.entityId, id, signal);
+    if (signal.aborted || !matches(item) || latest.current?.events !== source.events ||
+        chosenKey.current !== key || request.current) return false;
+    const window = source.events.filter(event => !source.detachedId || event.id !== source.detachedId);
+    publish({ ...latest.current, events: reportHistory([...window, item]), detachedId: id });
+    selectEvent(item);
+    onSelected?.();
+    return true;
+  }, [publish, reports, selectEvent, storySlug]);
+  return { detail, selectedEvent, selectEvent, openMarker, expanded: selection?.expanded ?? false, unavailable,
     loading: loading && !detail, error: error && !detail, refreshing: loading && !!detail,
     refreshRevision, refreshError: error && !!detail, loadingMore, loadMoreError, loadEarlierMemories, refreshMarkets, retry };
 }

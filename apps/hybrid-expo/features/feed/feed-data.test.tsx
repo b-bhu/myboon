@@ -416,6 +416,50 @@ test('V5 commits withdrawals before the next await and a newer price read invali
   } finally { if (view) await act(async () => view.unmount()); globalThis.fetch = original; }
 });
 
+test('V5 opens an older marker only by its exact entity, item and event time, without changing pagination', async () => {
+  const original = globalThis.fetch;
+  const id = '00000000-0000-4000-8000-000000000030';
+  const eventAt = '2026-12-13T12:30:00Z';
+  const story = { entityId: 'e', storySlug: 'news', name: 'News', eventCount: 30,
+    latestDevelopment: 'Latest', updatedAt: '2026-12-14T00:00:00Z' };
+  const older = { id, itemId: id, revision: '1', eventAt, text: 'Older item', report: null, sources: [] };
+  const rows = Array.from({ length: 20 }, (_, n) => ({ id: String(n), text: 'Report ' + n, eventAt: story.updatedAt }));
+  const exact = () => Response.json({ entityId: 'e', storySlug: 'news', item: older });
+  let reply: () => Response | Promise<Response> = exact;
+  globalThis.fetch = async input => new URL(String(input)).pathname.endsWith('/items/' + id)
+    ? reply() : Response.json({ story, events: rows, pagination: { offset: 0, total: 30, limit: 20, nextOffset: 20, hasMore: true } });
+  let state!: ReturnType<typeof useStoryDetail>;
+  function Harness() { state = useStoryDetail('news', {}); return null; }
+  let renderer!: ReactTestRenderer;
+  let scrolls = 0;
+  const controller = new AbortController();
+  const open = (time: string) => state.openMarker(id, time, controller.signal, () => { scrolls++; });
+  try {
+    await act(async () => { renderer = create(createElement(Harness)); });
+    const first = state.selectedEvent;
+    await act(async () => { assert.equal(await open(story.updatedAt), false); });
+    assert.equal(state.selectedEvent, first);
+    let release!: (response: Response) => void;
+    reply = () => new Promise<Response>(resolve => { release = resolve; });
+    let pending!: Promise<boolean>;
+    await act(async () => { pending = open(eventAt); });
+    await act(async () => { state.selectEvent(state.detail!.events[4]!); });
+    await act(async () => { release(exact()); assert.equal(await pending, false); });
+    assert.equal(state.selectedEvent?.id, '4');
+    assert.equal(scrolls, 0);
+    reply = exact;
+    await act(async () => { assert.equal(await open('2026-12-13T14:30:00+02:00'), true); });
+    assert.equal(state.selectedEvent?.itemId, id);
+    assert.equal(state.detail?.events.at(-1)?.text, 'Older item');
+    assert.equal(state.detail?.detachedId, id);
+    assert.equal(state.detail?.pagination.nextOffset, 20);
+    assert.equal(scrolls, 1);
+    controller.abort();
+    assert.equal(await open(eventAt), false);
+    assert.equal(scrolls, 1);
+  } finally { if (renderer) await act(async () => renderer.unmount()); globalThis.fetch = original; }
+});
+
 test('closing/switching/retrying Story aborts older-page requests and cannot leak their failures into the new view', async () => {
   const original = globalThis.fetch;
   let resolveEarlier!: (value: Response) => void;

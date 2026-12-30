@@ -1,6 +1,6 @@
 import type { StoryMarker } from '@myboon/shared/stories';
 import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
-import { selectedMarker } from '../story-markers';
+import { reportTime, selectedMarker } from '../story-markers';
 import { FEED_TOKENS } from '../feed-design';
 
 const { colors, type } = FEED_TOKENS;
@@ -30,6 +30,35 @@ function Steps({ label, index, count, step }: {
     {arrow(-1)}
     <Text style={styles.count} accessibilityLabel={`${label} ${index + 1} of ${count}`}>{label} {index + 1}/{count}</Text>
     {arrow(1)}
+  </View>;
+}
+
+export function ReportChartEvent({ choices, selected, observed, missing, choose, dismiss }: {
+  choices: StoryMarker[];
+  selected: StoryMarker | null;
+  observed?: { observedAt: number; price: string };
+  missing: boolean;
+  choose: (item: StoryMarker) => void;
+  dismiss: () => void;
+}) {
+  if (choices.length) return <View style={styles.line}>
+    <View style={styles.row}>
+      <Text accessibilityRole="header" style={styles.meta}>{choices.length} updates</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close update choices" style={styles.icon} onPress={dismiss}>
+        <Text style={styles.glyph}>×</Text>
+      </Pressable>
+    </View>
+    {choices.map((item, index) => <Pressable key={item.id} accessibilityRole="button"
+      accessibilityState={{ selected: selected?.id === item.id }} style={styles.choice} onPress={() => choose(item)}>
+      <Text style={styles.meta}>{index + 1}. {reportTime(Date.parse(item.occurredAt))}</Text>
+      <Text style={styles.body}>{item.text}</Text>
+    </Pressable>)}
+  </View>;
+  if (!selected) return null;
+  return <View style={styles.choice} accessibilityLiveRegion="polite">
+    <Text style={styles.meta}>Update at {reportTime(Date.parse(selected.occurredAt))}</Text>
+    {missing ? <Text style={styles.meta}>{observed ? 'No candle covers this update.' : 'Update outside this range.'}</Text> : null}
+    {observed ? <Text style={styles.body}>First later close {observed.price} at {reportTime(observed.observedAt)}</Text> : null}
   </View>;
 }
 
@@ -91,6 +120,7 @@ export function StoryChartEvent({ groups, selected, select, openPost, formatDate
 }
 
 const styles = StyleSheet.create({
+  choice: { minHeight: 44, justifyContent: 'center', gap: 4, paddingVertical: 8 },
   line: { borderTopColor: colors.border, borderTopWidth: StyleSheet.hairlineWidth },
   row: { minHeight: 44, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   controls: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
