@@ -10,6 +10,20 @@ import type { ActivityItem } from '@/features/polymarket/polymarket.api';
 import type { PolymarketActivityItem } from '@/features/polymarket/polymarketActivityState';
 import { activityCashValue, activityLabel, formatAge } from '@/features/portfolio/polymarket/polymarket.format';
 import type { VenuePortfolioRow } from '@/features/portfolio/venue-portfolio.contract';
+import type { HistoryRow } from '@/features/polymarket/activityTimeline';
+
+/** The preview represents an order once, with its individual trade legs in
+ * the receipt. Never display a bridge estimate as a credit or a net fill. */
+export function historySummary(item: HistoryRow) {
+  const context = [item.question || item.conditionId, item.outcome].filter(Boolean).join(' / ');
+  const at = item.at ? new Date(item.at).toLocaleString() : 'Date unavailable';
+  const filled = item.fills.filter(f => f.state === 'CONFIRMED');
+  const amount = item.amount != null ? item.amount + ' pUSD' :
+    item.gross != null && !item.missingFills ? item.gross + ' pUSD' :
+    filled.length === 1 ? filled[0].shares + ' at ' + filled[0].price + ' pUSD' :
+    filled.length ? filled.length + ' fills' : item.transfer ? 'Transfer receipt' : undefined;
+  return { title: item.title, context, at, amount, status: item.status };
+}
 
 /**
  * The account activity the History tab shows: newest first, capped at 50,

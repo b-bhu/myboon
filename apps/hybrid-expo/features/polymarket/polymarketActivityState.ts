@@ -1,4 +1,4 @@
-import type { ClosedPortfolioPosition, OpenOrder, PortfolioPosition } from '@/features/polymarket/polymarket.api';
+import type { ClosedPortfolioPosition, HistoryCursor, OpenOrder, PortfolioPosition } from '@/features/polymarket/polymarket.api';
 import { formatPolymarketTitle } from '@/features/polymarket/formatPolymarketTitle';
 import { portfolioPositionCost } from '@/features/polymarket/formatPolymarketMoney';
 import { getPositionSellQuote, type PositionSellQuoteMap } from '@/features/polymarket/positionSellQuotes';
@@ -16,6 +16,74 @@ export const receiptTitles: Record<ReceiptStatus, string> = {
 export function receiptAttempts(rows: OperationAttempt[]) {
   return rows.filter(row => !!row.target && (row.kind === 'buy' || row.kind === 'sell') &&
     row.state !== 'prepared' && (row.state !== 'failed' || !!row.refusal));
+}
+
+type HistoryPage<T> = { items: T[]; hasMore: boolean; nextCursor?: HistoryCursor; limitReached?: boolean };
+type HistoryRead<T> = {
+  items: T[]; status: 'initial' | 'loading' | 'ready' | 'failed'; more: boolean; capped: boolean;
+};
+
+/** One SDK cursor per source. A failed continuation keeps its cursor. Refresh
+ * re-walks the loaded depth, without splicing a new head onto an old cursor. */
+export function historySource<T>(
+  read: (cursor: HistoryCursor | undefined, signal: AbortSignal) => Promise<HistoryPage<T>>,
+  key: (item: T) => string,
+  merge?: (prior: T, next: T) => T,
+) {
+  let value: HistoryRead<T> = { items: [], status: 'initial', more: false, capped: false };
+  const listeners = new Set<() => void>();
+  let cursors: HistoryCursor[] = [];
+  let pending: AbortController | undefined;
+  let retryMore = false;
+  function publish(next: HistoryRead<T>) {
+    value = next;
+    listeners.forEach(fn => fn());
+  }
+  async function load(more = false) {
+    if (pending || (more && !value.more)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    pending = controller;
+    retryMore = more;
+    publish({ ...value, status: 'loading' });
+    const path = more ? [...cursors] : [];
+    const depth = more ? 1 : Math.max(1, cursors.length + (value.more ? 0 : 1));
+    const items = new Map(value.items.map(item => [key(item), item]));
+    const seen = new Set<string>();
+    try {
+      for (let i = 0; i < depth; i++) {
+        const page = await read(path.at(-1), signal);
+        if (signal.aborted) return;
+        for (const item of page.items) {
+          const id = key(item);
+          const prior = items.get(id);
+          if (!seen.has(id) && (!more || !prior)) items.set(id, prior && merge ? merge(prior, item) : item);
+          seen.add(id);
+        }
+        const next = page.hasMore && !page.limitReached ? page.nextCursor : undefined;
+        if (page.hasMore && !page.limitReached && (!next || path.includes(next))) {
+          // Retain this verified page but retry from the last valid boundary.
+          publish({ ...value, items: [...items.values()], status: 'failed' });
+          return;
+        }
+        if (next) path.push(next);
+        if (!next || i === depth - 1) {
+          cursors = path;
+          publish({ items: [...items.values()], more: !!next, capped: !!page.limitReached, status: 'ready' });
+          return;
+        }
+      }
+    } catch {
+      if (!signal.aborted) publish({ ...value, status: 'failed' });
+    } finally {
+      if (pending === controller) pending = undefined;
+    }
+  }
+  return {
+    subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    snapshot: () => value, refresh: () => load(), retry: () => load(retryMore), more: () => load(true),
+    stop() { pending?.abort(); pending = undefined; },
+  };
 }
 
 export { getPolymarketActivityStatusLabel } from '@/features/polymarket/polymarketActivityStatus';

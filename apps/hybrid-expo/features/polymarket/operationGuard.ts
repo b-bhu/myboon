@@ -19,6 +19,8 @@ export type OperationIds = {
 export type OperationResult = 'accepted' | 'completed' | 'failed' | 'pending';
 export type OperationAttempt = Omit<OperationIntent, 'owner'> & OperationIds & {
   id: string; createdAt: number; state: 'prepared' | OperationResult;
+  /** A reviewed predecessor, never inferred from the time or the amount. */
+  reviewedAfterId?: string;
 };
 type Storage = {
   getItem(key: string): Promise<string | null>;
@@ -83,6 +85,17 @@ function parse(raw: string | null, owner: string): OperationAttempt[] {
         ((row.kind === 'buy' || row.kind === 'sell') && !row.target)) throw invalid();
     mergeIds(row, row);
     seen.add(row.id);
+  }
+  const byId = new Map<string, OperationAttempt>();
+  // Rows are stored newest first. A predecessor must already exist in this wallet.
+  for (let index = data.rows.length - 1; index >= 0; index--) {
+    const row: OperationAttempt = data.rows[index];
+    if (row.reviewedAfterId !== undefined) {
+      const previous = byId.get(row.reviewedAfterId);
+      if (!previous || previous.state !== 'failed' || previous.subject !== row.subject ||
+          previous.kind !== row.kind) throw invalid();
+    }
+    byId.set(row.id, row);
   }
   return data.rows;
 }
@@ -162,7 +175,8 @@ export function createOperationGuard(storage: Storage, enabled: () => boolean) {
         if (previous?.state === 'prepared') previous.state = 'failed';
         const createdAt = Date.now();
         const row: OperationAttempt = { id: String(createdAt) + '-' + (rows.length + 1),
-          subject, kind, createdAt, state: 'prepared', ...(target && { target }) };
+          subject, kind, createdAt, state: 'prepared', ...(target && { target }),
+          ...(previous?.state === 'failed' && { reviewedAfterId: previous.id }) };
         rows.unshift(row);
         return row;
       });
