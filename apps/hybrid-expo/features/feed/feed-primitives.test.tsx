@@ -10,6 +10,8 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import { useStoryDiscovery } from './use-story-discovery';
 import { feedTabKey } from './feed-home';
+import { storyActionContext } from './story-action';
+import type { MarketAction } from '@myboon/shared/market-data';
 import type { StorySummary } from './feed.types';
 
 (
@@ -245,6 +247,7 @@ function loadFeedModule(relativePath: string, options: LoadOptions = {}): Record
     react_jsx_dev_runtime: jsxRuntimeMock(),
     'react-native': makeReactNativeMocks(),
     '@/components/TokenIcon': { TokenIcon: 'TokenIcon' },
+    './components/story-action-footer': { StoryActionFooter: 'PinnedStoryActions' },
     ...options.mocks,
   };
 
@@ -901,6 +904,126 @@ test('Story tabs expire without a refresh, keep the primary visible and reset a 
   } finally { await act(async () => view.unmount()); }
 });
 
+test('V5 pinned actions recheck the report and venue, cancel cleanly and never sign', async () => {
+  const routes: unknown[] = [];
+  const paths: string[] = [];
+  let writes = 0;
+  let account = 'A';
+  let network = 137;
+  let connected = true;
+  const sign = () => { writes++; };
+  const app = { currentState: 'active', addEventListener(_: string, listener: (state: string) => void) {
+    updateApp = listener;
+    return { remove() {} };
+  } };
+  let updateApp: (state: string) => void;
+  const link = { role: 'primary', assetId: 'SOL-1', name: 'Solana', symbol: 'SOL', type: 'crypto',
+    instrument: { instrumentId: 'solana', currency: 'USD', baseUnit: 'SOL', market: 'spot', provider: 'coingecko' } } as const;
+  const context = storyActionContext('entity', 'item', link, Date.now());
+  let current = [link] as unknown[];
+  const mint = 'So11111111111111111111111111111111111111112';
+  const pool = 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE';
+  const pair = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const condition = '0x' + 'a'.repeat(64);
+  const actions: MarketAction[] = [
+    { kind: 'swap', label: 'Swap', mint }, { kind: 'spot', label: 'Spot', mint },
+    { kind: 'perps', label: 'Perp', symbol: 'SOL-PERP' },
+    { kind: 'pool', label: 'SOL/USDC', id: pool, mint, pairMint: pair },
+    { kind: 'prediction', label: 'Question?', id: 'question', conditionId: condition, endDate: '2099-01-01T00:00:00Z' },
+  ];
+  let live = actions;
+  let fail = false;
+  let hold: Promise<void> | undefined;
+  let release!: () => void;
+  let quoteTime = 0;
+  let checks = 0;
+  const Footer = componentOf(loadFeedComponent('./components/story-action-footer.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), AppState: app },
+    'react-native-svg': { SvgXml: 'Mark' }, '@expo/vector-icons/MaterialIcons': 'Icon',
+    '../../home/marketBrandAssets': {}, '../feed-design': { FEED_TOKENS: { colors: {} } },
+    'expo-router': { useRouter: () => ({ push: (route: unknown) => routes.push(route) }) },
+    '@/hooks/useWallet': { useWallet: () => ({ connected, address: account, source: 'mwa',
+      sessionKey: 'mwa:' + account, signMessage: sign, signTransaction: sign, signAndSendTransaction: sign }) },
+    '@/features/chain/useChainSigner': { useChainSigner: () => ({ status: 'ready', privyOwner: account,
+      connect: sign, signer: { descriptor: { chain: 'evm', address: account, chainId: network, canSignTypedData: true },
+        signTypedData: sign, sendTransaction: sign } }) },
+    '../stories.api': { StoryRequestError: Error, fetchStoryItemResponse: async (slug: string, entity: string, item: string) => {
+      checks++;
+      assert.deepEqual([slug, entity, item], ['solana', 'entity', 'item']);
+      return { item: {}, currentAssets: current };
+    } },
+    '../use-replay': { readFeed: async (path: string) => {
+      paths.push(path);
+      if (hold) await hold;
+      if (fail) throw new Error('offline');
+      return { entitySlug: 'solana', asOf: new Date(Date.now() - quoteTime).toISOString(), actions: live,
+        partial: false, related: [], failed: [] };
+    } },
+  } }), 'StoryActionFooter');
+  const props = { slug: 'solana', entityId: 'entity', context, active: true, itemId: 'item', revision: 1 };
+  const view = await mount(Footer, props);
+  const render = async (active = true) => act(async () => view.update(React.createElement(Footer, { ...props, active })));
+  const find = (label: string) => view.root.findAll(node => node.props.accessibilityLabel?.startsWith(label) &&
+    typeof node.props.onPress === 'function')[0];
+  const press = (label: string) => pressNode(find(label), label);
+  const copy = () => textFromJson(view.toJSON()).join(' ');
+  try {
+    assert.equal(paths.length, 1);
+    assert.match(paths[0]!, /^\/feed\/destinations\?subjectType=story&subjectId=solana&assetId=solana&retry=/);
+    for (const label of ['Swap', 'Spot', 'Phoenix', 'Meteora', 'Polymarket']) {
+      const button = find(label)!;
+      await act(async () => { button.props.onPress(); button.props.onPress(); });
+      assert.equal(find(label)?.props.disabled, true);
+      await render(false);
+      await render();
+    }
+    assert.equal(checks, 5);
+    assert.deepEqual(routes, [
+      { pathname: '/swap', params: { mode: 'buy', token: mint, caller: 'feed' } },
+      { pathname: '/spot', params: { token: mint } },
+      { pathname: '/markets/phoenix/[symbol]', params: { symbol: 'SOL-PERP' } },
+      { pathname: '/markets/meteora/[poolAddress]', params: { poolAddress: pool } },
+      { pathname: '/markets/polymarket/market/[slug]', params: { slug: 'question' } },
+    ]);
+    live = actions.map(a => a.kind === 'prediction' ? { ...a, conditionId: '0x' + 'b'.repeat(64) } : a);
+    await press('Polymarket');
+    live = actions.map(a => a.kind === 'pool' ? { ...a, pairMint: '11111111111111111111111111111111' } : a);
+    await press('Meteora');
+    live = actions;
+    fail = true;
+    await press('Phoenix');
+    assert.ok(find('Retry actions') && find('Phoenix'));
+    fail = false;
+    await press('Retry actions');
+    quoteTime = 120_000;
+    await press('Spot');
+    assert.ok(find('Retry actions'));
+    quoteTime = 0;
+    await press('Retry actions');
+    hold = new Promise<void>(done => { release = done; });
+    await press('Phoenix');
+    account = 'B';
+    await render();
+    await act(async () => { release(); });
+    hold = new Promise<void>(done => { release = done; });
+    await press('Spot');
+    await act(async () => { app.currentState = 'background'; updateApp('background'); release(); });
+    hold = undefined;
+    await act(async () => { app.currentState = 'active'; updateApp('active'); });
+    current = [{ ...link, assetId: 'SOL-2' }];
+    await press('Swap');
+    assert.match(copy(), /No actions available/);
+    network = 1;
+    await render();
+    assert.equal(find('Polymarket'), undefined);
+    connected = false;
+    await render();
+    assert.match(copy(), /No actions available/);
+    assert.equal(routes.length, 5);
+    assert.equal(writes, 0);
+  } finally { await act(async () => view.unmount()); }
+});
+
 test('V5 Story scrolls to the selected report, expands evidence in place and returns from the viewer without navigation', async () => {
   const opened: string[] = [];
   const routes: string[] = [];
@@ -987,9 +1110,14 @@ test('V5 Story scrolls to the selected report, expands evidence in place and ret
     await rerender();
     const chart = () => view.root.findByType('Chart' as never);
     const originalChart = chart();
+    const footer = () => view.root.findByType('PinnedStoryActions' as never);
+    assert.equal(footer().props.context.link.assetId, primary.assetId);
+    assert.equal(footer().props.itemId, older.itemId);
+    assert.equal(footer().parent, view.root.findByType(Scroll).parent);
     assert.equal(chart().props.reports.instrument.assetId, primary.assetId);
     assert.equal(chart().props.market.price, 17);
     await pressNode(view.root.findByProps({ children: 'ABC Spot' }).parent!, 'Switch to the related spot instrument');
+    assert.equal(footer().props.context.link.assetId, secondary.assetId);
     assert.notEqual(chart(), originalChart);
     assert.equal(chart().props.reports.instrument.assetId, secondary.assetId);
     assert.equal(chart().props.reports.instrument.provider, 'coingecko');
