@@ -35,12 +35,14 @@ function news({signal:s}:AnalystHandoff):Event {
   const raw=s.raw_ids;
   const at=Date.parse(s.occurred_at ?? s.created_at);
   const url=article(s.link);
-  const refs=['signal:'+s.signal_id,'source:'+JSON.stringify([s.source,s.source_id])];
-  // An exchange quote URL identifies a series, never one particular move.
+  // A landing page can be reused across unrelated actions. A quote URL
+  // identifies an instrument, never one particular move.
+  const refs=['signal:'+s.signal_id];
+  const specific=(id:string|undefined)=>!!id && !/^https?:\/\//i.test(id);
+  if (specific(s.source_id)) refs.push('source:'+JSON.stringify([s.source,s.source_id]));
   const quote=url?.link.match(/^https:\/\/app\.hyperliquid\.xyz\/trade\/([A-Za-z0-9][\w.:-]{0,119})$/);
-  if (url && !quote) refs.push('url:'+url.link);
-  if (raw.wire_id) refs.push('wire:'+raw.wire_id);
-  if (raw.origin_id) refs.push('origin:'+raw.origin_id);
+  if (specific(raw.wire_id)) refs.push('wire:'+raw.wire_id);
+  if (specific(raw.origin_id)) refs.push('origin:'+raw.origin_id);
   // A later cause can cite the original observation even when reported
   // outside the measurement interval. The article retains its own time.
   for (const id of [s.source_id,raw.origin_id,raw.market_observation_id,raw.market_window_id])
@@ -48,14 +50,17 @@ function news({signal:s}:AnalystHandoff):Event {
   const base={refs,close:at,start:at-1,publisher:url && JSON.stringify([s.source,url.origin,raw.handle ?? raw.outlet]),
     corrects:raw.corrects};
   const text=s.text ?? '';
-  const gain=/\b(rose|rise[sn]?|rising|rall(?:y|ies|ied)|surge[sd]?|jump(?:s|ed)?|gain(?:s|ed)?|up)\b/i.test(text);
-  const loss=/\b(fell|falls?|falling|slid|plunge[sd]?|drop(?:s|ped)?|slump(?:s|ed)?|down)\b/i.test(text);
+  const percent=/\d\s*%/.test(text);
+  const price=/\b(price|perps?|perpetuals?|rally|selloff|plunges?|surges?)\b/i.test(text);
+  const gain=/(?:^|[\s:(])\+\s*\d+(?:\.\d+)?\s*%|\b(rose|rise[sn]?|rising|rall(?:y|ies|ied)|surge[sd]?|jump(?:s|ed)?|gain(?:s|ed)?|climb(?:s|ed|ing)?|advance[sd]?|up)\b/i.test(text);
+  const loss=/(?:^|[\s:(])[-−]\s*\d+(?:\.\d+)?\s*%|\b(fell|falls?|falling|slid|plunge[sd]?|drop(?:s|ped)?|slump(?:s|ed)?|decline[sd]?|down)\b/i.test(text);
   const value=s.numbers.change_pct;
   // A partial description can require review, never an automatic merge.
   // Scout news has no numbers. Its outlet/coingecko tags alone cannot
   // disambiguate a native spot price from a perpetual or wrapped asset.
-  if (s.type!=='price_move' && !raw.market_instrument && !raw.market_observation_id && !raw.market_window_id &&
-      !(/\b(price|perps?|perpetuals?|rally|selloff|plunges?|surges?)\b|\d\s*%/i.test(text) && (gain || loss)))
+  const priceReport=((price || quote) && (percent || gain || loss)) || (percent && (gain || loss));
+  if (!priceReport && s.type!=='price_move' && !raw.market_instrument && !raw.market_observation_id &&
+      !raw.market_window_id && !(raw.market_start && raw.market_close))
     return {...base,kind:'action'};
   const direction=value ? (value>0?'up':'down') : gain===loss?undefined:gain?'up':'down';
   const start=Date.parse(raw.market_start ?? '');
@@ -86,6 +91,7 @@ function match(a:Event,rows:Row[],fromMarket:boolean):Match {
     const shared=b.refs.some(id=>a.refs.includes(id) &&
       (!id.startsWith('market:') || !!row.handoff_key || fromMarket));
     const sameInstrument=a.instrument && a.instrument===b.instrument;
+    const point=a.close-a.start===1 || b.close-b.start===1;
     const conflict=(a.instrument && b.instrument && !sameInstrument) ||
       (a.direction && b.direction && a.direction!==b.direction);
     if (a.corrects) {
@@ -100,7 +106,7 @@ function match(a:Event,rows:Row[],fromMarket:boolean):Match {
     }
     if (a.kind!=='move' || b.kind!=='move') continue;
     if (conflict) {
-      if (sameInstrument && a.start===b.start && a.close===b.close) uncertain=true;
+      if (sameInstrument && (a.start===b.start || point) && a.close===b.close) uncertain=true;
       continue;
     }
     const overlaps=a.close>b.start && b.close>a.start;
@@ -151,9 +157,13 @@ export async function compare(db:DB,id:string,h:MarketHandoff|AnalystHandoff) {
       join atlas.decisions d on d.signal_id=i.signal_id and d.em_status='story'
       where i.main_entity_id=$1 and i.status='active' and i.merged_into_id is null
         and not exists(select 1 from atlas.item_event_claims c where c.item_id=i.id and c.is_origin)
-        and (i.occurred_at between $2 and $3 or d.handoff#>>'{signal,raw_ids,market_observation_id}'=$4
-          or d.handoff#>>'{signal,raw_ids,market_window_id}'=$5)`,
-      [id,new Date(h.start),new Date(h.cutoff),h.observationId,h.windowId]);
+        and (i.occurred_at between $2 and $3
+          or (i.occurred_at>$3 and d.handoff#>'{signal,raw_ids}' ?& array['market_start','market_close'])
+          or d.handoff#>>'{signal,source_id}'=any($4::text[])
+          or d.handoff#>>'{signal,raw_ids,origin_id}'=any($4::text[])
+          or d.handoff#>>'{signal,raw_ids,market_observation_id}'=any($4::text[])
+          or d.handoff#>>'{signal,raw_ids,market_window_id}'=any($4::text[]))`,
+      [id,new Date(h.start),new Date(h.cutoff),[h.observationId,h.windowId,...h.origin.references]]);
     for (const row of old.rows) {
       const parsed=analystHandoffSchema.safeParse(row.handoff);
       if (parsed.success && parsed.data.signal_id===row.signal_id)

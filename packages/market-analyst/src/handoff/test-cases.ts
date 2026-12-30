@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { afterAll,beforeAll,beforeEach,describe,expect,it,vi } from 'vitest';
 import type { Instrument } from '../../../entity-manager/src/market-evidence/anchors.js';
@@ -145,6 +146,49 @@ export function handoffCases(context:()=>Context,qualify:(historical?:boolean)=>
       expect(await stories()).toMatchObject([{signal_id:signal,story_revision:'1'}]);
     });
 
+    it.each(['interval','origin','window','bar'])('attaches to an older worker’s late story via its exact %s',async kind=>{
+      const {admin,hour}=context();
+      const {eligible}=await qualify();
+      const key=await submit(eligible);
+      const {rows:[{payload}]}=await admin.query('select payload from atlas.market_handoffs where handoff_key=$1',[key]);
+      const raw=kind==='interval'?interval():{origin_id:kind==='origin'?eligible.observationId:
+        kind==='window'?payload.windowId:payload.origin.references[0]};
+      const signal=await article('Example rose 10% in the earlier hour',raw,hour+2*HOUR,kind==='interval'?10:undefined);
+      expect(await processNews()).toMatchObject({story:1});
+      await admin.query('delete from atlas.item_event_claims where signal_id=$1',[signal]);
+      const original=await stories();
+      expect(await deliver(key)).toMatchObject({outcome:'attached',itemId:original[0].id});
+      expect(await stories()).toEqual(original);
+    });
+
+    it.each(['+10%','climbs 10%','advances 10%'])('matches an unmodified exchange report of price %s',async phrase=>{
+      const {hour}=context();
+      const key=await submit((await qualify()).eligible);
+      expect(await deliver(key)).toMatchObject({outcome:'story'});
+      const original=await stories();
+      await article('Example price '+phrase,{},hour,undefined,'https://app.hyperliquid.xyz/trade/EXAMPLE');
+      expect(await processNews()).toMatchObject({duplicate:1});
+      expect(await stories()).toEqual(original);
+    });
+
+    it('holds a price report with no resolved direction for review',async()=>{
+      const {hour}=context();
+      await deliver(await submit((await qualify()).eligible));
+      await article('Example price fluctuates 10%',{},hour,undefined,'https://app.hyperliquid.xyz/trade/EXAMPLE');
+      expect(await processNews()).toMatchObject({parked:1});
+      expect(await stories()).toHaveLength(1);
+    });
+
+    it('keeps two independent actions that share an issuer URL',async()=>{
+      const {hour}=context();
+      const url='https://example.test/company';
+      await article('Example proposes a deal',{},hour,undefined,url);
+      expect(await processNews()).toMatchObject({story:1});
+      await article('Example sued over accounting practices',{},hour+3*HOUR,undefined,url);
+      expect(await processNews()).toMatchObject({story:1});
+      expect(await stories()).toHaveLength(2);
+    });
+
     it('persists review rather than a second item when ambiguous reporting came first',async()=>{
       const key=await submit((await qualify()).eligible);
       await article('Example price rose 10%',{market_instrument:'EXAMPLE'},context().hour+60000);
@@ -240,6 +284,34 @@ export function handoffCases(context:()=>Context,qualify:(historical?:boolean)=>
       } finally { await admin.query('grant insert on atlas.market_item_evidence to entity_worker'); }
       expect(await deliver(key)).toMatchObject({status:'applied',outcome:'story'});
       expect(await stories()).toHaveLength(1);
+    });
+
+    it('restores worker permissions after both rollbacks without losing prior evidence or replaying a story',async()=>{
+      const {admin,pool}=context();
+      const {eligible}=await qualify();
+      const key=await submit(eligible);
+      const original=await deliver(key);
+      const saved=(await admin.query('select * from atlas.market_item_evidence')).rows;
+      expect(saved).toHaveLength(1);
+      const sql=async(name:string,down=false)=>admin.query(await readFile(new URL(
+        '../../../../supabase/'+(down?'rollbacks/':'migrations/')+name+(down?'.down.sql':'.sql'),import.meta.url),'utf8'));
+      const handoff='20261230130000_atlas_market_handoff';
+      const editions='20261230131000_atlas_market_item_editions';
+      for (let cycle=0;cycle<2;cycle++) {
+        await sql(editions,true);
+        await sql(handoff,true);
+        await expect(pool.query('select mode from atlas.market_handoffs')).rejects.toThrow(/permission denied/);
+        await expect(em.query('select * from atlas.item_event_claims')).rejects.toThrow(/permission denied/);
+        await article('Example action during rollback '+cycle);
+        expect(await processNews()).toMatchObject({story:1});
+        await sql(handoff);
+        await sql(editions);
+        expect(await queueMarketHandoff(pool,eligible.id,'live')).toMatchObject({status:'replayed',key});
+        expect(await deliver(key)).toEqual({...original,status:'replayed'});
+        expect((await admin.query('select * from atlas.market_item_evidence')).rows).toEqual(saved);
+        expect((await admin.query('select * from atlas.item_event_claims')).rowCount).toBe(1);
+      }
+      expect(await stories()).toHaveLength(3);
     });
   });
 }

@@ -4,7 +4,9 @@ begin;
 set local lock_timeout = '3s';
 set local statement_timeout = '60s';
 
-create table atlas.market_handoffs (
+-- Rollback retains these relations and their immutable history. Restoring
+-- worker access must neither replace the tables nor replay old handoffs.
+create table if not exists atlas.market_handoffs (
   handoff_key text primary key,
   receipt_id text not null unique references atlas.market_watch_events(id),
   original_key text not null,
@@ -20,7 +22,7 @@ create table atlas.market_handoffs (
 
 -- Each source is claimed once per entity. A chain of overlapping windows
 -- keeps each interval, so a later extension can match any part of the chain.
-create table atlas.item_event_claims (
+create table if not exists atlas.item_event_claims (
   item_id uuid not null references atlas.entity_items(id),
   entity_id uuid not null references atlas.entities(id),
   signal_id text references atlas.signals(signal_id),
@@ -32,12 +34,12 @@ create table atlas.item_event_claims (
   check((signal_id is null)<>(handoff_key is null)),
   unique(entity_id,signal_id), unique(handoff_key)
 );
-create unique index item_event_origin on atlas.item_event_claims(item_id) where is_origin;
-create index item_event_history on atlas.item_event_claims(entity_id,item_id);
+create unique index if not exists item_event_origin on atlas.item_event_claims(item_id) where is_origin;
+create index if not exists item_event_history on atlas.item_event_claims(entity_id,item_id);
 
 -- Only this narrow, attributed projection reaches the Editor. No Analyst
 -- prompts, profile text, credentials, context or provider response bodies.
-create table atlas.market_item_evidence (
+create table if not exists atlas.market_item_evidence (
   handoff_key text primary key,
   item_id uuid not null references atlas.entity_items(id),
   entity_id uuid not null references atlas.entities(id),
@@ -50,8 +52,8 @@ create table atlas.market_item_evidence (
   measurement jsonb not null check(jsonb_typeof(measurement)='object'),
   check(observed_ms<=published_ms and published_ms<=available_ms)
 );
-create unique index market_origin on atlas.market_item_evidence(item_id) where is_origin;
-create index market_evidence_item on atlas.market_item_evidence(item_id,story_revision);
+create unique index if not exists market_origin on atlas.market_item_evidence(item_id) where is_origin;
+create index if not exists market_evidence_item on atlas.market_item_evidence(item_id,story_revision);
 
 alter table atlas.market_handoffs enable row level security;
 alter table atlas.item_event_claims enable row level security;
@@ -63,15 +65,21 @@ grant select(handoff_key,mode),insert(handoff_key,receipt_id,original_key,mode,p
 grant select,update(outcome,reason,item_id) on atlas.market_handoffs to entity_worker;
 grant select,insert on atlas.item_event_claims to entity_worker;
 grant insert on atlas.market_item_evidence to entity_worker;
+drop policy if exists submitted on atlas.market_handoffs;
 create policy submitted on atlas.market_handoffs for select to market_analyst_worker using(true);
+drop policy if exists em_handoff_read on atlas.market_handoffs;
 create policy em_handoff_read on atlas.market_handoffs for select to entity_worker using(true);
+drop policy if exists em_handoff_once on atlas.market_handoffs;
 create policy em_handoff_once on atlas.market_handoffs for update to entity_worker
   using(outcome is null) with check(outcome is not null);
+drop policy if exists em_event_claim on atlas.item_event_claims;
 create policy em_event_claim on atlas.item_event_claims to entity_worker using(true) with check(true);
+drop policy if exists em_evidence on atlas.market_item_evidence;
 create policy em_evidence on atlas.market_item_evidence for insert to entity_worker with check(true);
 
 -- No user-supplied observation, instrument or value can replace the one
 -- that was actually admitted. Historical work remains shadow-only.
+drop policy if exists qualified on atlas.market_handoffs;
 create policy qualified on atlas.market_handoffs for insert to market_analyst_worker with check(exists(
   select 1 from atlas.market_watch_events e
   join atlas.market_investigations r using(observation_id,version)
@@ -104,7 +112,7 @@ create policy qualified on atlas.market_handoffs for insert to market_analyst_wo
 
 -- Resolve only the immutable handoff subject. Registry installation is
 -- optional in existing workspaces. Never infer an entity from a symbol.
-create function atlas.market_handoff_identity(p_key text)
+create or replace function atlas.market_handoff_identity(p_key text)
 returns uuid language plpgsql stable security definer set search_path = '' as $$
 declare
   claim jsonb;
@@ -123,7 +131,7 @@ end $$;
 -- A correction requires an attributed claim against the current visible
 -- revision. Updating the text fires invalidate_story_review. Restore only
 -- the explicit EM verdict for this correction. Never move time or origin.
-create function atlas.correct_market_story(p_item uuid,p_source text,p_title text,p_summary text,p_reason text)
+create or replace function atlas.correct_market_story(p_item uuid,p_source text,p_title text,p_summary text,p_reason text)
 returns void language plpgsql security definer set search_path = '' as $$
 declare
   v bigint;
@@ -152,6 +160,7 @@ grant execute on function atlas.market_handoff_identity(text),atlas.correct_mark
 grant select(story_revision) on atlas.entity_items to entity_worker;
 
 -- V4's signal-based Editor cannot attribute a market-only item.
+drop policy if exists market_live_items on atlas.entity_items;
 create policy market_live_items on atlas.entity_items as restrictive for select to latest_update_worker
   using(signal_id is not null or item_key not like 'market:%');
 commit;
