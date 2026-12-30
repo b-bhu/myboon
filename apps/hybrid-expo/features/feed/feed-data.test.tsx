@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement } from 'react';
+import { createElement, useLayoutEffect } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { useFeedSection } from './use-feed-section';
 import { useReportPages } from './use-report-pages';
@@ -402,6 +402,39 @@ test('V5 commits withdrawals before the next await and a newer price read invali
     assert.equal(state.refreshError, true);
     assert.doesNotMatch(JSON.stringify(state.detail), /Summary 19|Document 19/);
 
+    const first = head[0]!;
+    const older = row(21);
+    const assertFirstWithdrawn = () => {
+      const event = state.detail?.events[0];
+      assert.equal(event?.id, first.id);
+      assert.equal(event?.report, null);
+      assert.deepEqual(event?.sources, []);
+    };
+    for (const outcome of ['success', 'error']) {
+      await mount('marker-' + outcome, first.id);
+      assert.equal(state.selectedEvent?.report?.summary, first.report.summary);
+      assert.equal(state.selectedEvent?.sources?.[0]?.label, 'Document 1');
+      const exact = new Promise<Response>(resolve => { release = resolve; });
+      read = url => url.pathname.endsWith(older.id) ? exact : page([{ ...first, report: null, sources: [] }], 21);
+      let opening!: Promise<boolean>;
+      await act(async () => { opening = state.openMarker(older.id, older.eventAt, new AbortController().signal); });
+      await act(async () => { await state.refreshMarkets(false); });
+      assert.equal(state.selectedEvent?.id, first.id);
+      assertFirstWithdrawn();
+      await act(async () => {
+        if (outcome === 'error') {
+          release(failed());
+          await assert.rejects(opening);
+        } else {
+          release(Response.json({ entityId: 'tree', storySlug: 'orchard', item: older }));
+          assert.equal(await opening, true);
+        }
+      });
+      assert.equal(state.selectedEvent?.id, outcome === 'error' ? first.id : older.id);
+      assertFirstWithdrawn();
+      assert.equal(state.detail?.pagination.nextOffset, 20);
+    }
+
     await mount('price', head[0]!.id);
     const tail = new Promise<Response>(resolve => { release = resolve; });
     read = url => url.searchParams.get('offset') === '20' ? tail : page([head[0]], 1);
@@ -499,51 +532,155 @@ test('a late perpetual price page cannot restore withdrawn bindings or clear a n
   const old = { role: 'primary', assetId: '00000000-0000-4000-8000-000000000021', name: 'Orchard', symbol: 'ORC', type: 'coin', instrument };
   const replacement = { ...old, assetId: '00000000-0000-4000-8000-000000000022' };
   const item = { id, itemId: id, revision: '1', eventAt: '2026-12-13T12:30:00Z', text: 'Report', report: null, sources: [] };
-  const page = (price: number | null) => Response.json({
-    story: { entityId: 'e', storySlug: 'news', name: 'News', eventCount: 21, currentAssets: [old],
+  const secondary = { ...replacement, role: 'secondary', symbol: 'REL', instrument: { ...instrument, instrumentId: 'REL' },
+    sourceItemId: id, category: 'reaction', reason: 'Related', observedAt: new Date(Date.now() - 60000).toISOString(),
+    expiresAt: new Date(Date.now() + 60000).toISOString() };
+  const page = (price: number | null, currentAssets = [old]) => Response.json({
+    story: { entityId: 'e', storySlug: 'news', name: 'News', eventCount: 21, currentAssets,
       latestDevelopment: 'Latest', updatedAt: '2026-12-14T00:00:00Z', markets: [{ symbol: 'ORC', rank: 1,
         displayName: 'Orchard', displaySymbol: 'ORC', price, asOf: price ? new Date().toISOString() : null }] },
     events: [{ id: 'first', text: 'First', eventAt: '2026-12-14T00:00:00Z' }],
     pagination: { offset: 0, total: 21, limit: price ? 1 : 20, nextOffset: price ? 1 : 20, hasMore: true },
   });
   let state!: ReturnType<typeof useStoryDetail>;
-  function Harness() { state = useStoryDetail('news', {}); return null; }
+  let chartController!: AbortController;
+  function Chart({ revision }: { revision: number }) {
+    useLayoutEffect(() => {
+      const controller = new AbortController();
+      chartController = controller;
+      return () => controller.abort();
+    }, [revision]);
+    return null;
+  }
+  function Harness() {
+    state = useStoryDetail('news', {});
+    const asset = state.detail?.story.currentAssets?.[0];
+    return asset ? createElement(Chart, { key: asset.assetId, revision: state.selectionRevision }) : null;
+  }
   let renderer!: ReactTestRenderer;
   try {
-    for (const scenario of ['revoked', 'rebound', 'missing', 'quote-first']) {
+    for (const scenario of ['revoked', 'rebound', 'missing', 'quote-first', 'marker-then-quote', 'marker-then-item',
+      'marker-withdrawal', 'marker-remove', 'marker-rebind', 'marker-explicit-abort', 'marker-reselect',
+      'marker-secondary', 'marker-secondary-error', 'error', 'abort']) {
+      const markerFirst = scenario.startsWith('marker-');
+      const checkCancellation = markerFirst && !scenario.startsWith('marker-then-');
+      const secondaryChange = scenario.startsWith('marker-secondary');
+      const itemFails = scenario === 'error' || scenario === 'marker-withdrawal' || scenario === 'marker-secondary-error';
+      const initialAssets = secondaryChange ? [old, secondary] : [old];
+      const quoteFirst = scenario === 'quote-first' || scenario === 'marker-then-quote';
       const currentAssets = scenario === 'revoked' ? [] : [replacement];
       let release!: (response: Response) => void;
       const quote = new Promise<Response>(resolve => { release = resolve; });
       let resolveItem!: () => void;
       const itemGate = new Promise<void>(resolve => { resolveItem = resolve; });
-      globalThis.fetch = async input => {
+      let itemSignal!: AbortSignal;
+      globalThis.fetch = async (input, options) => {
         const url = new URL(String(input));
         if (url.pathname.endsWith('/items/' + id)) {
-          if (scenario === 'quote-first') await itemGate;
-          return Response.json({ entityId: 'e', storySlug: 'news', item, currentAssets });
+          itemSignal = options?.signal as AbortSignal;
+          await itemGate;
+          if (itemFails) return new Response(null, { status: 503 });
+          return Response.json({ entityId: 'e', storySlug: 'news', item,
+            currentAssets: checkCancellation ? initialAssets : currentAssets });
         }
         if (url.searchParams.get('limit') === '1') return quote;
-        return page(null);
+        return page(null, initialAssets);
       };
       await act(async () => {
         const element = createElement(Harness, { key: scenario });
         if (renderer) renderer.update(element);
         else renderer = create(element);
       });
+      const pagination = state.detail?.pagination;
+      const controller = chartController;
       let request!: Promise<void>;
-      await act(async () => { request = state.refreshMarkets(false); });
+      const retryPrice = async () => { request = state.refreshMarkets(false); };
+      if (!markerFirst && scenario !== 'error' && scenario !== 'abort') await act(retryPrice);
       let opening!: Promise<boolean>;
-      await act(async () => { opening = state.openMarker(id, item.eventAt, new AbortController().signal); });
-      if (scenario !== 'quote-first') assert.deepEqual(state.detail?.story.currentAssets, currentAssets);
+      let jumps = 0;
+      await act(async () => { opening = state.openMarker(id, item.eventAt, controller.signal, () => { jumps++; }); });
+      if (markerFirst) await act(retryPrice);
+      if (checkCancellation) {
+        const removed = scenario === 'marker-withdrawal' || scenario === 'marker-remove';
+        const chartSurvives = secondaryChange || scenario === 'marker-reselect';
+        const confirmed = removed ? [] : chartSurvives ? [old] : [replacement];
+        assert.deepEqual(state.detail?.story.currentAssets, initialAssets);
+        await act(async () => {
+          release(page(44, confirmed));
+          await request;
+          if (scenario === 'marker-explicit-abort') {
+            assert.equal(controller.signal.aborted, false);
+            controller.abort();
+            assert.equal(itemSignal.aborted, true);
+            resolveItem();
+            assert.equal(await opening, false);
+          }
+        });
+        assert.deepEqual(state.detail?.story.currentAssets, confirmed);
+        assert.equal(controller.signal.aborted, !chartSurvives);
+        assert.equal(itemSignal.aborted, !chartSurvives);
+        if (scenario === 'marker-reselect') {
+          await act(async () => { state.selectEvent(state.selectedEvent!, false); });
+          assert.equal(itemSignal.aborted, true);
+        }
+        if (scenario !== 'marker-explicit-abort') await act(async () => {
+          resolveItem();
+          if (itemFails) await assert.rejects(opening);
+          else assert.equal(await opening, scenario === 'marker-secondary');
+        });
+        assert.deepEqual(state.detail?.story.currentAssets, confirmed);
+        assert.equal(state.selectedEvent?.id, scenario === 'marker-secondary' ? id : 'first');
+        assert.equal(jumps, scenario === 'marker-secondary' ? 1 : 0);
+        assert.deepEqual(state.detail?.pagination, pagination);
+        if (!removed) assert.equal(state.detail?.story.markets[0]?.price, 44);
+        continue;
+      }
+      if (scenario === 'error' || scenario === 'abort') {
+        if (scenario === 'abort') {
+          controller.abort();
+          assert.equal(itemSignal.aborted, true);
+        }
+        await act(async () => {
+          resolveItem();
+          if (scenario === 'error') await assert.rejects(opening);
+          else assert.equal(await opening, false);
+        });
+        assert.equal(state.selectedEvent?.id, 'first');
+        globalThis.fetch = async () => page(45, [replacement]);
+        await act(async () => { await state.refreshMarkets(false); });
+        assert.deepEqual(state.detail?.story.currentAssets, [replacement]);
+        assert.equal(state.detail?.story.markets[0]?.price, 45);
+        continue;
+      }
+      const finishItem = async () => { resolveItem(); assert.equal(await opening, true); };
+      if (!quoteFirst) {
+        await act(finishItem);
+        assert.deepEqual(state.detail?.story.currentAssets, currentAssets);
+      }
       await act(async () => {
         release(scenario === 'missing' ? new Response(null, { status: 404 }) : page(44));
         await request;
       });
-      await act(async () => { resolveItem(); assert.equal(await opening, true); });
+      if (scenario === 'marker-then-quote') {
+        assert.equal(controller.signal.aborted, false);
+        assert.equal(itemSignal.aborted, false);
+        assert.equal(state.detail?.story.markets[0]?.price, 44);
+      }
+      if (quoteFirst) await act(finishItem);
+      assert.equal(jumps, 1);
       assert.deepEqual(state.detail?.story.currentAssets, currentAssets);
       assert.equal(state.detail?.story.markets[0]?.price, null);
       assert.equal(state.selectedEvent?.id, id);
       assert.equal(state.unavailable, false);
+      assert.equal(state.detail?.detachedId, id);
+      assert.deepEqual(state.detail?.pagination, pagination);
+      if (markerFirst) {
+        globalThis.fetch = async () => page(45, currentAssets);
+        await act(async () => { await state.refreshMarkets(false); });
+        assert.equal(state.detail?.story.markets[0]?.price, 45);
+        assert.equal(state.selectedEvent?.id, id);
+        assert.deepEqual(state.detail?.pagination, pagination);
+      }
     }
   } finally { if (renderer) await act(async () => renderer.unmount()); globalThis.fetch = original; }
 });
