@@ -1,4 +1,4 @@
-import { PriceProvider, type CryptoPriceEvent, type SecureClient } from '@polymarket/client';
+import { PriceProvider, type CryptoPriceEvent, type CryptoTwapPriceEvent, type SecureClient } from '@polymarket/client';
 import { client } from './catalog/client';
 import { fetchSpot, fixedRound, freshSpot, type FixedRound } from './catalog/fastLifecycle';
 import { contractRules, lifecycle } from './catalog/marketRules';
@@ -55,9 +55,8 @@ export function alertContract(subject: AlertSubject, event: Match, root: Match, 
   if (rules.fast) {
     if (!fixed || fixed.row.link.roundSlug !== target.roundSlug) throw Error('Round changed');
     const { asset } = fixed.series;
-    const chainlink = new RegExp('^https://data\\.chain\\.link/streams/' + asset + '-usd/?(?:[?#]|$)', 'i');
     round = { asset, start: fixed.row.start, end: fixed.row.end, seriesId: fixed.series.id, reference: fixed.target,
-      source: !fixed.target ? null : fixed.comparable ? 'binance' : chainlink.test(fixed.source ?? '') ? 'chainlink' : null };
+      source: !fixed.target ? null : fixed.comparable ? 'binance' : chainlinkFeed(asset, fixed.source) ? 'chainlink' : null };
   }
   const phase = lifecycle(rules, null, checked);
   const closed = rules.closed || rules.final || rules.gameFinished ||
@@ -74,6 +73,13 @@ export async function readAlertContract(subject: AlertSubject, signal: AbortSign
 }
 
 export type Input = { subject: AlertSubject; contract: AlertContract; kind: AlertKind };
+function chainlinkFeed(asset: string, source?: string | null) {
+  if (!source) return null;
+  const root = '^https://data\\.chain\\.link/streams/' + asset + '-usd';
+  if (new RegExp(root + '-twap-60s-streams/?(?:[?#]|$)', 'i').test(source)) return 'twap';
+  if (new RegExp(root + '/?(?:[?#]|$)', 'i').test(source)) return 'spot';
+  return null;
+}
 function reading({ subject, contract, kind }: Input, time: number, value: number, since: number, now: number) {
   const { round, cutoff, checked, status } = contract;
   const { target, label, title, question } = subject;
@@ -90,17 +96,20 @@ export function probability(input: Input, stream: MarketState, since: number, no
   if (input.kind !== 'probability' || stream.status !== 'live' || stream.closed.includes(id) ||
       !book || book.invalid || book.stale || book.assetId !== id || book.conditionId?.toLowerCase() !== conditionId.toLowerCase() ||
       p == null || time == null) return null;
-  return reading(input, time, Number((p * 100).toFixed(8)), since, now);
+  return reading(input, time, Number((p * 100).toFixed(8)), Math.min(since, now - 15_000), now);
 }
 
 // Subscribe snapshots contain history. Only actual live updates from the
 // contract's named feed qualify, including after a provider fallback.
-export function chainlinkPrice(input: Input, event: CryptoPriceEvent, since: number, now: number) {
+export function chainlinkPrice(input: Input, event: CryptoPriceEvent | CryptoTwapPriceEvent, since: number, now: number) {
   const { round } = input.contract;
-  if (input.kind !== 'price' || round?.source !== 'chainlink' || event.type !== 'update' ||
-      event.payload.symbol !== round.asset.toLowerCase() + 'usd' || event.payload.source !== 'chainlink' ||
-      event.payload.isCarriedForward) return null;
-  return reading(input, event.payload.timestamp, Number(event.payload.value), since, now);
+  const feed = round ? chainlinkFeed(round.asset, input.contract.fixed?.source) : null;
+  if (input.kind !== 'price' || round?.source !== 'chainlink' || event.type !== 'update' || !feed ||
+      event.payload.symbol !== round.asset.toLowerCase() + 'usd' || event.payload.source !== 'chainlink') return null;
+  if (feed === 'twap') {
+    if (event.topic !== 'prices.crypto.twap' || event.payload.windowSeconds !== 60) return null;
+  } else if (event.topic !== 'prices.crypto' || event.payload.isCarriedForward) return null;
+  return reading(input, event.payload.timestamp, Number(event.payload.value), Math.min(since, now - 15_000), now);
 }
 
 // One shared CLOB handle, one Chainlink handle and at most one public spot
@@ -114,6 +123,8 @@ export function watchAlertQuotes<T extends Input>(
   const odds = inputs.filter(input => input.kind === 'probability');
   const prices = inputs.filter(input => input.kind === 'price');
   const chain = prices.filter(input => input.contract.round?.source === 'chainlink');
+  const twap = chain.filter(input => chainlinkFeed(input.contract.round!.asset, input.contract.fixed?.source) === 'twap');
+  const spot = chain.filter(input => chainlinkFeed(input.contract.round!.asset, input.contract.fixed?.source) === 'spot');
   const binance = prices.filter(input => input.contract.round?.source === 'binance');
   const lastPrice = new Map<T, number>();
   function publish(input: T, sample: Reading | null) {
@@ -132,41 +143,45 @@ export function watchAlertQuotes<T extends Input>(
     for (const input of odds) report(input, probability(input, state, started, now),
       state.closed.includes(input.subject.target.assetId));
   }, { unbatched }) : undefined;
-  let retry: ReturnType<typeof setTimeout>;
-  async function connect() {
-    if (!secure || !chain.length) return;
-    const symbols = [...new Set(chain.map(input => input.contract.round!.asset.toLowerCase() + 'usd'))];
-    let connected = Date.now();
-    try {
-      const handle = await secure.subscribe([{
-        topic: 'prices.crypto', symbols, provider: PriceProvider.Chainlink,
-        onSubscribed: () => {
-          connected = Date.now();
-          if (!signal.aborted) for (const input of chain) report(input, null);
-        },
-      }]);
-      const close = () => { void handle.close().catch(() => {}); };
-      if (signal.aborted) return close();
-      signal.addEventListener('abort', close, { once: true });
+  const retries: ReturnType<typeof setTimeout>[] = [];
+  function watchChain(group: T[], topic: 'prices.crypto' | 'prices.crypto.twap') {
+    async function connect() {
+      if (!secure || !group.length) return;
+      const symbols = [...new Set(group.map(input => input.contract.round!.asset.toLowerCase() + 'usd'))];
+      let connected = Date.now();
       try {
-        for await (const event of handle) {
-          if (signal.aborted) return;
-          for (const input of chain) {
-            if (event.payload.symbol === input.contract.round!.asset.toLowerCase() + 'usd') {
-              publish(input, chainlinkPrice(input, event, connected, Date.now()));
+        const handle = await secure.subscribe([{
+          topic, symbols, provider: PriceProvider.Chainlink,
+          onSubscribed: () => {
+            connected = Date.now();
+            if (!signal.aborted) for (const input of group) report(input, null);
+          },
+        }]);
+        const close = () => { void handle.close().catch(() => {}); };
+        if (signal.aborted) return close();
+        signal.addEventListener('abort', close, { once: true });
+        try {
+          for await (const event of handle) {
+            if (signal.aborted) return;
+            for (const input of group) {
+              if (event.payload.symbol === input.contract.round!.asset.toLowerCase() + 'usd') {
+                publish(input, chainlinkPrice(input, event, connected, Date.now()));
+              }
             }
           }
+        } finally {
+          signal.removeEventListener('abort', close);
+          if (!signal.aborted) close();
         }
-      } finally {
-        signal.removeEventListener('abort', close);
-        if (!signal.aborted) close();
-      }
-    } catch { /* Leave the price unavailable until the actual source returns. */ }
-    if (signal.aborted) return;
-    for (const input of chain) report(input, null);
-    retry = setTimeout(connect, 10_000);
+      } catch { /* Leave the price unavailable until the actual source returns. */ }
+      if (signal.aborted) return;
+      for (const input of group) report(input, null);
+      retries.push(setTimeout(connect, 10_000));
+    }
+    void connect();
   }
-  void connect();
+  watchChain(spot, 'prices.crypto');
+  watchChain(twap, 'prices.crypto.twap');
   let poll: ReturnType<typeof setTimeout>;
   async function spots() {
     if (!binance.length) return;
@@ -185,5 +200,5 @@ export function watchAlertQuotes<T extends Input>(
     if (!signal.aborted) poll = setTimeout(spots, 4000);
   }
   void spots();
-  return () => { controller.abort(); clearTimeout(poll); clearTimeout(retry); stop?.(); };
+  return () => { controller.abort(); clearTimeout(poll); retries.forEach(clearTimeout); stop?.(); };
 }
