@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import { CURATED_GEOPOLITICS_SLUGS } from '../curated.js'
+import { DATA_API_V2_HOST } from '../read/data-api-v2.js'
 import {
   clobFetch,
   fetchBuyPricesForTokenIds,
@@ -18,6 +19,70 @@ import {
   FEATURED_MARKET_SLUG,
   mapSingleMatchGammaEventToFeaturedMarket,
 } from '../read/featured-markets.js'
+
+class PriceHistoryUpstreamError extends Error {
+  constructor(readonly category: 'rejected' | 'malformed' | 'interrupted') {
+    super(category)
+  }
+}
+
+function parseHistoryPoint(row: unknown): { t: number; p: number } {
+  if (!row || typeof row !== 'object') throw new PriceHistoryUpstreamError('malformed')
+  const point = row as Record<string, unknown>
+  const t = typeof point.timestamp === 'number' ? point.timestamp : Number.NaN
+  const p = typeof point.price === 'number' ? point.price : typeof point.price === 'string' ? Number(point.price) : Number.NaN
+  if (!Number.isFinite(t) || t <= 0 || !Number.isFinite(p)) throw new PriceHistoryUpstreamError('malformed')
+  return { t, p }
+}
+
+async function readPriceHistory(
+  tokenId: string,
+  startTs: number,
+  endTs: number,
+  bucketSeconds: number,
+): Promise<Array<{ t: number; p: number }>> {
+  const history: Array<{ t: number; p: number }> = []
+  let cursor: string | undefined
+  for (let page = 0; page < 20; page++) {
+    const url = new URL('/v2/prices-history', DATA_API_V2_HOST)
+    url.searchParams.set('token_id', tokenId)
+    url.searchParams.set('start', String(startTs))
+    url.searchParams.set('end', String(endTs))
+    url.searchParams.set('bucket_seconds', String(bucketSeconds))
+    url.searchParams.set('limit', '10000')
+    if (cursor) url.searchParams.set('cursor', cursor)
+
+    let res: Response
+    try {
+      res = await fetch(url)
+    } catch {
+      throw new PriceHistoryUpstreamError('interrupted')
+    }
+    if (!res.ok) throw new PriceHistoryUpstreamError('rejected')
+
+    let raw: unknown
+    try {
+      raw = await res.json()
+    } catch {
+      throw new PriceHistoryUpstreamError('malformed')
+    }
+    if (!raw || typeof raw !== 'object') throw new PriceHistoryUpstreamError('malformed')
+    const body = raw as Record<string, unknown>
+    if (!Array.isArray(body.data)) throw new PriceHistoryUpstreamError('malformed')
+    for (const row of body.data) history.push(parseHistoryPoint(row))
+
+    const pagination = body.pagination
+    if (pagination == null) return history
+    if (typeof pagination !== 'object') throw new PriceHistoryUpstreamError('malformed')
+    const pageInfo = pagination as Record<string, unknown>
+    if (pageInfo.has_more !== true) return history
+    if (typeof pageInfo.next_cursor !== 'string' || pageInfo.next_cursor === '') {
+      throw new PriceHistoryUpstreamError('malformed')
+    }
+    cursor = pageInfo.next_cursor
+  }
+  throw new PriceHistoryUpstreamError('interrupted')
+}
 
 export function createPolymarketMarketRoutes(): Hono {
   const routes = new Hono()
@@ -194,10 +259,10 @@ export function createPolymarketMarketRoutes(): Hono {
     }
 
     const interval = c.req.query('interval') ?? '1h'
-    const fidelityMap: Record<string, number> = { '1m': 1, '5m': 5, '1h': 60, '1d': 1440 }
-    const fidelity = fidelityMap[interval]
+    const bucketSecondsMap: Record<string, number> = { '1m': 60, '5m': 300, '1h': 3600, '1d': 86400 }
+    const bucketSeconds = bucketSecondsMap[interval]
 
-    if (!fidelity) {
+    if (!bucketSeconds) {
       return c.json({ error: 'Bad request', detail: 'interval must be one of: 1m, 5m, 1h, 1d' }, 400)
     }
 
@@ -205,22 +270,11 @@ export function createPolymarketMarketRoutes(): Hono {
     const startTs = endTs - 7 * 24 * 60 * 60 // last 7 days
 
     try {
-      const res = await clobFetch(
-        `prices-history?market=${encodeURIComponent(tokenId)}&startTs=${startTs}&endTs=${endTs}&fidelity=${fidelity}`
-      )
-
-      if (!res.ok) {
-        console.error(`[api] CLOB prices-history error ${res.status} for ${tokenId}`)
-        return c.json({ error: 'Internal server error' }, 500)
-      }
-
-      // Normalise to { history: [{ t, p }] } — CLOB already returns this shape,
-      // but wrap defensively so the contract holds if the upstream shape changes.
-      const raw = await res.json() as Record<string, unknown>
-      const history = Array.isArray(raw.history) ? raw.history : []
+      const history = await readPriceHistory(tokenId, startTs, endTs, bucketSeconds)
       return c.json({ history })
     } catch (err) {
-      console.error(`[api] Unexpected error in GET /polymarket/history/${tokenId}:`, err)
+      const category = err instanceof PriceHistoryUpstreamError ? err.category : 'interrupted'
+      console.error(`[api] price history ${category} for ${tokenId}`)
       return c.json({ error: 'Internal server error' }, 500)
     }
   })
