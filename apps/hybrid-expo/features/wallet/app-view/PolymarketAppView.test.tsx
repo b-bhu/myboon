@@ -312,3 +312,20 @@ test('an unsuccessful Collect still permits a retry', async () => {
   assert.deepEqual(h.operations, ['collect', 'collect']);
   h.close();
 });
+
+test('preview holding detail opens without a claim or sale dispatch', async () => {
+  const h = polymarketView(true, false, true);
+  h.data.orders = [];
+  h.data.readPositions = async () => snapshot();
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(React.createElement(h.PolymarketAppView, { evm: 'deposit', solana: 'solana' }));
+  });
+  const manage = tree.root.findAllByType('Pressable' as never)
+    .find(node => /Manage Live/.test(String(node.props.accessibilityLabel)))!.props;
+  assert.equal(manage.disabled, false);
+  act(() => manage.onPress());
+  assert.equal(h.markets.length, 1);
+  assert.deepEqual(h.operations, []);
+  act(() => tree.unmount());
+});

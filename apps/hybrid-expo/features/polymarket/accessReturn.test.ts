@@ -193,6 +193,7 @@ async function mount(t: TestContext, identity: Account = guest) {
   const state = {
     ...identity, funds: 2, fail: false, refused: false, approved: true, ready: !!identity.wallet,
     venue: 'open', loading: false, focus: 0, close: false, marketChanged: false, credited: true,
+    book: true, operations: true,
   };
   const secure = { placeOrder: () => { calls.orders++; } };
   const request = { target, label: 'No', side: 'no', question: 'Will it launch?', price: .52 };
@@ -203,7 +204,7 @@ async function mount(t: TestContext, identity: Account = guest) {
   f.router.push = () => { calls.funding++; };
   const { AccessDraftSheet } = f.load('AccessDraftSheet.tsx', {
     './fundingReturn': { beginFunding: () => ({ cancel() {}, credited: () => state.credited }) },
-    './TradingConfirmation': { operationsEnabled: () => true, SetupConfirmation: 'Setup', BuyConfirmation: 'Buy' },
+    './TradingConfirmation': { operationsEnabled: () => state.operations, SetupConfirmation: 'Setup', BuyConfirmation: 'Buy' },
     '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({
       ...wallet, signer: state.signer && { descriptor: { address: state.signer } }, tradingAddress: state.wallet,
       isReady: state.ready, client: state.ready ? secure : null, canSignLocally: !!state.signer,
@@ -244,7 +245,7 @@ async function mount(t: TestContext, identity: Account = guest) {
     './polymarket.errors': { normalizePolymarketError: (e: Error) => ({ message: e.message }) },
     './orderbookQuote': quote,
     './usePolymarketMarketStream': { usePolymarketMarketStream: () => ({
-      books: { '102': { assetId: '102', conditionId: target.conditionId, bids: [], asks: [{ price: .52, size: 30 }] } },
+      books: state.book ? { '102': { assetId: '102', conditionId: target.conditionId, bids: [], asks: [{ price: .52, size: 30 }] } } : {},
       status: 'live', closed: [],
     }) },
   });
@@ -411,6 +412,34 @@ test('releasing the secure client during background suspends the same-wallet dra
   assert.equal(h.composer().access.limitPriceCents, 31);
   assert.equal(h.calls.orders, 0);
   assert.equal(h.state.close, false);
+});
+
+test('operations off still reaches preview review, a missing book stays gated, and retry keeps the same draft', async t => {
+  const h = await mount(t, signedIn);
+  h.state.operations = false;
+  h.state.funds = 5;
+  await h.edit();
+  await h.focus(true);
+  assert.equal(h.composer().access.label, 'Preview only');
+  assert.equal(h.composer().amount, '3');
+  assert.equal(h.composer().access.limitPriceCents, 31);
+  h.state.book = false;
+  await h.focus(true);
+  assert.equal(h.composer().access.label, 'Refresh review');
+  assert.equal(h.composer().selectedDepth.book, null);
+  assert.equal(h.calls.orders, 0);
+  h.state.book = true;
+  h.state.fail = true;
+  await h.advance();
+  assert.equal(h.composer().access.label, 'Retry checks');
+  assert.match(h.composer().access.message, /account or market/);
+  h.state.fail = false;
+  await h.advance();
+  assert.equal(h.composer().access.label, 'Preview only');
+  assert.equal(h.composer().amount, '3');
+  assert.equal(h.composer().access.limitPriceCents, 31);
+  assert.equal(h.calls.orders, 0);
+  assert.equal(h.calls.setup, 0);
 });
 
 test('a different restored trading wallet, signer or owner cannot inherit a suspended draft', async t => {
