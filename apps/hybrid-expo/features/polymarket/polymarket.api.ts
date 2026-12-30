@@ -994,6 +994,48 @@ export async function fetchActivity(client: SecureClient): Promise<ActivityItem[
   return activities.map(mapSdkActivity);
 }
 
+// Profile History consumes SDK rows. The legacy DTO above intentionally drops
+// transaction IDs, maker allocations and sub-second execution times.
+export type HistoryCursor = NonNullable<Parameters<ReturnType<SecureClient['listActivity']>['from']>[0]>;
+export type HistoryTrade = Awaited<ReturnType<ReturnType<SecureClient['listAccountTrades']>['firstPage']>>['items'][number];
+
+async function historyPage<T>(client: SecureClient, owner: OperationOwner, signal: AbortSignal | undefined,
+  read: () => Promise<{ items: T[]; hasMore: boolean; nextCursor?: HistoryCursor; limitReached?: boolean }>,
+  owned: (row: T) => boolean) {
+  const check = () => {
+    if (signal?.aborted || client.account.wallet.toLowerCase() !== owner.wallet.toLowerCase() ||
+      client.account.signer.toLowerCase() !== owner.signer.toLowerCase()) throw Error('Account changed');
+  };
+  check();
+  const page = await read();
+  check();
+  if (!page.items.every(owned)) throw Error('Could not verify activity owner');
+  return page;
+}
+
+export function fetchHistoryActivityPage(client: SecureClient, owner: OperationOwner, cursor?: HistoryCursor, signal?: AbortSignal) {
+  return historyPage<Activity>(client, owner, signal, () => {
+    const listing = client.listActivity({ window: 'full', pageSize: 100 }, { signal });
+    return (cursor ? listing.from(cursor) : listing).firstPage();
+  }, row => row.wallet.toLowerCase() === owner.wallet.toLowerCase());
+}
+
+export function fetchHistoryTradesPage(client: SecureClient, owner: OperationOwner, cursor?: HistoryCursor, signal?: AbortSignal) {
+  const mine = (row: { makerAddress: string }) => row.makerAddress.toLowerCase() === owner.wallet.toLowerCase();
+  return historyPage<HistoryTrade>(client, owner, signal, () => {
+    const listing = client.listAccountTrades({}, { signal });
+    return (cursor ? listing.from(cursor) : listing).firstPage();
+  }, trade => trade.traderSide === 'TAKER' ? mine(trade) :
+    trade.traderSide === 'MAKER' && trade.makerOrders.some(mine));
+}
+
+export function fetchHistoryClosedPage(client: SecureClient, owner: OperationOwner, cursor?: HistoryCursor, signal?: AbortSignal) {
+  return historyPage<Position>(client, owner, signal, () => {
+    const listing = client.listPositions({ status: PositionStatus.Closed, pageSize: 50 }, { signal });
+    return (cursor ? listing.from(cursor) : listing).firstPage();
+  }, row => row.wallet.toLowerCase() === owner.wallet.toLowerCase() && row.status === 'CLOSED');
+}
+
 // The SDK's OPEN filter is inclusive. The row, not the page, identifies a
 // winner. Reject inconsistent reads before the legacy mapper can turn a
 // missing number into zero or a duplicate can hide a conflicting row.

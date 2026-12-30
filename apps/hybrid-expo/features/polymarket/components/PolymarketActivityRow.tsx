@@ -5,6 +5,26 @@ import { getPolymarketActivityStatusLabel } from '@/features/polymarket/polymark
 import { PolymarketPositionRow } from '@/features/polymarket/components/PolymarketPositionRow';
 import { makeSignedMoneyFormatter, truncateUsd, type MoneyFormatter } from '@/features/polymarket/formatPolymarketMoney';
 import { semantic, tokens } from '@/theme';
+import type { Ref } from 'react';
+import type { HistoryRow } from '../activityTimeline';
+import { historySummary } from '@/features/portfolio/polymarket/PolymarketHistoryTab';
+
+export function HistoryActionRow({ item, onPress, trigger }: { item: HistoryRow; onPress(): void; trigger: Ref<View> }) {
+  const { title, status, context, amount, at } = historySummary(item);
+  return <Pressable ref={trigger} accessibilityRole="button" accessibilityHint="Open receipt"
+    accessibilityLabel={[title, status, context, amount, at].filter(Boolean).join(', ')}
+    style={styles.actionRow} onPress={onPress}>
+    <View style={styles.actionHeading}>
+      <Text style={styles.actionTitle}>{title}</Text>
+      <Text style={styles.actionStatus}>{status}</Text>
+    </View>
+    {!!context && <Text style={styles.actionCopy} numberOfLines={2}>{context}</Text>}
+    <View style={styles.actionHeading}>
+      <Text style={styles.actionCopy}>{at}</Text>
+      {!!amount && <Text style={styles.actionTitle}>{amount}</Text>}
+    </View>
+  </Pressable>;
+}
 
 interface PolymarketActivityRowProps {
   item: PolymarketActivityItem;
@@ -189,6 +209,11 @@ export function PolymarketActivityRow({
 }
 
 const styles = StyleSheet.create({
+  actionRow: { paddingVertical: 14, gap: 5, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: semantic.border.muted },
+  actionHeading: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between' },
+  actionTitle: { color: semantic.text.primary, fontWeight: '700', fontSize: 15 },
+  actionStatus: { color: tokens.colors.accent, fontSize: 14, fontWeight: '600' },
+  actionCopy: { color: semantic.text.dim, fontSize: 14, lineHeight: 19 },
   card: {
     borderWidth: 1,
     borderRadius: 8,
