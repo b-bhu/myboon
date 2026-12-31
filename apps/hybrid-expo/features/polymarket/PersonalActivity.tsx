@@ -9,6 +9,7 @@ import { Control, s } from './CivicFeed';
 import type { PersonalScope } from './catalog/following';
 import { personalRows, readActivityEvents, savedActivity, walletActivity, type PersonalItem } from './catalog/personalActivity';
 import { getPolymarketInspectionHref } from './polymarket.navigation';
+import { matchesOwner } from './operationRecovery';
 import { useWatchlist } from './WatchSave';
 
 type Props = { scope: PersonalScope; remember: (trigger: RefObject<View | null>) => void };
@@ -85,7 +86,8 @@ export function PersonalActivity({ wallet, ...props }: Props & { wallet: string 
   const owner = wallet.toLowerCase();
   const key = owner + ':' + poly.polygonAddress + ':' + poly.tradingAddress;
   const connected = poly.isReady && !!poly.tradingAddress && poly.signer?.descriptor.address.toLowerCase() === owner &&
-    poly.polygonAddress?.toLowerCase() === owner && poly.client?.account.wallet.toLowerCase() === poly.tradingAddress.toLowerCase();
+    poly.polygonAddress?.toLowerCase() === owner && !!poly.client &&
+    matchesOwner(poly.client, { signer: owner, wallet: poly.tradingAddress });
   return <>
     {connected && <Portfolio key={key} {...props} poly={poly} walletScopedKey={key} />}
     {list.loading && <ActivityIndicator color={tokens.colors.accent} accessibilityLabel="Reading saved markets" />}

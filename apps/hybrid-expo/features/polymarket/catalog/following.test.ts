@@ -260,7 +260,7 @@ test('mounted account keeps distinct open orders and held sides, rejects late pr
     } },
     '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({
       signer: { descriptor: { address: signer } }, isReady: true, polygonAddress: signer,
-      client: { account: { wallet: '0xA' } }, tradingAddress: '0xA',
+      client: { account: { wallet: '0xA', signer } }, tradingAddress: '0xA',
     }) },
     '@/features/portfolio/polymarket/usePolymarketPortfolioData': { usePolymarketPortfolioData: () => ({
       portfolio: snapshot, openOrders: orders, ordersKnown: true, ordersFresh: true, positionsFresh: true,

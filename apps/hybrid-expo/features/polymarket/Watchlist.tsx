@@ -25,7 +25,7 @@ import { StorageStatus, useWatchlist, WatchAction, WatchSignIn } from './WatchSa
 import { pendingRow, sorts, watchGroups, watchKey, watchRows,
   type Sort, type WatchReads, type WatchRow, type WatchSave } from './watchlistState';
 
-const reads: WatchReads = {
+export const reads: WatchReads = {
   resolution: readResolution,
   family: (id, signal) => matchDetails({ id }, undefined, signal),
   windows: async (series, signal, now) => (await fetchRoundPage(series, false, signal, undefined, now)).rows,
@@ -151,6 +151,7 @@ function Row({ row, manage, retry, remember }: {
 
 type Props = {
   walletKey: string | null; onBack: () => void; onDiscover: () => void;
+  initialAlerts?: boolean;
   dismissPanel: RefObject<(() => boolean) | null>;
 };
 
@@ -158,13 +159,13 @@ export function Watchlist(props: Props) {
   return <WatchBody key={props.walletKey ?? 'guest'} {...props} />;
 }
 
-function WatchBody({ walletKey, onBack, onDiscover, dismissPanel }: Props) {
+function WatchBody({ walletKey, onBack, onDiscover, dismissPanel, initialAlerts }: Props) {
   const insets = useSafeAreaInsets();
   const { format } = useOddsFormat();
   const [tab, setTab] = useState<typeof tabs[number]>('Active');
   const [category, setCategory] = useState('All');
   const [sort, setSort] = useState<Sort>('Recently saved');
-  const [panel, show] = useState<WatchSave | 'sort' | 'category' | 'alerts'>();
+  const [panel, show] = useState<WatchSave | 'sort' | 'category' | 'alerts'>(initialAlerts && walletKey ? 'alerts' : undefined);
   const [editing, edit] = useState<AlertSubject>();
   const alertBack = useRef<(() => boolean) | null>(null);
   const alerts = useAlertList(walletKey);

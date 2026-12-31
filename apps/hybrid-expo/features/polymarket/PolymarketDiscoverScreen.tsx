@@ -26,6 +26,9 @@ import { UniversalSearch } from './UniversalSearch';
 import { Watchlist } from './Watchlist';
 import { DiscoverPreferences, FollowLeague, FollowingBar, useFollowing } from './Following';
 import { PersonalFeed } from './PersonalFeed';
+import { UpdatesButton, UpdatesInbox } from './UpdatesInbox';
+import { useNativeUpdates } from './useUpdatesDigest';
+import { HistoryReceipt } from './HistoryReceipt';
 import { destinations, useNavigationSession, type Destination } from './navigationSession';
 import { BrowseHeader, BrowseCarousel, BrowseRows, useBrowseBack, type BrowseRow } from './PolymarketBrowseShell';
 import { DiscoverCard, DiscoverRound, Heading, Shortcut } from './DiscoverCards';
@@ -800,7 +803,31 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
   const generation = useRef<symbol | null>(null);
   const searchRef = useRef<View>(null);
   const inspectingSearch = useRef(false);
+  const [updatesOpen, setUpdatesOpen] = useState(false);
+  const [updatePreferences, setUpdatePreferences] = useState(false);
+  const [alertDirectory, setAlertDirectory] = useState(false);
+  const updateNodes = useRef(new Map<string, View>());
+  const updateTrigger = useRef<RefObject<View | null> | null>(null);
+  const updates = useNativeUpdates(preview ? walletKey : null, updateNodes.current, () => {
+    setAlertDirectory(true);
+    setUpdatesOpen(false);
+    setWatchOpen(true);
+  });
+  const closeUpdates = useCallback(() => {
+    setUpdatePreferences(false);
+    setUpdatesOpen(false);
+    requestAnimationFrame(() => {
+      const tag = findNodeHandle(updateTrigger.current?.current ?? null);
+      if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+    });
+  }, []);
+  const updatesEntry = { model: updates, show: (trigger: RefObject<View | null>) => {
+    updateTrigger.current = trigger;
+    setUpdatesOpen(true);
+  } };
   const dismissSheet = useCallback(() => {
+    if (updatePreferences) { setUpdatePreferences(false); return true; }
+    if (updatesOpen) { closeUpdates(); return true; }
     if (watchOpen) {
       if (!watchBack.current?.()) closeWatch();
       return true;
@@ -819,8 +846,8 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       closeTrending();
     } else return false;
     return true;
-  }, [searchOpen, leagueOpen, trending, closeTrending, watchOpen, closeWatch, pins, follows]);
-  const { remember, tabs, onBack, leaguesRef, leagueCards, leagueInvoker } = useBrowseBack(preview, session, dismissSheet);
+  }, [searchOpen, leagueOpen, trending, closeTrending, watchOpen, closeWatch, pins, follows, updatesOpen, updatePreferences, closeUpdates]);
+  const { remember, tabs, onBack, leaguesRef, leagueCards, leagueInvoker } = useBrowseBack(preview, session, dismissSheet, updates);
   useFocusEffect(useCallback(() => {
     if (!preview) return;
     inspectingSearch.current = false;
@@ -1184,6 +1211,7 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       ) });
     }
 
+    if (home && walletKey) rows.unshift({ id: 'updates', content: <UpdatesButton {...updatesEntry} /> });
     const browseList = (
       <BrowseRows
         key={`${destination}:${selectedLeague ?? ''}`}
@@ -1198,10 +1226,11 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
       <View style={[styles.screen, { paddingTop: insets.top }]}>
         <View
           style={styles.scroll}
-          accessibilityElementsHidden={searchOpen || leagueOpen || watchOpen || pins.manage || !!follows.section}
-          importantForAccessibility={searchOpen || leagueOpen || watchOpen || pins.manage || follows.section ? 'no-hide-descendants' : 'auto'}
+          accessibilityElementsHidden={updatesOpen || searchOpen || leagueOpen || watchOpen || pins.manage || !!follows.section}
+          importantForAccessibility={updatesOpen || searchOpen || leagueOpen || watchOpen || pins.manage || follows.section ? 'no-hide-descendants' : 'auto'}
         >
           <BrowseHeader
+            updates={<UpdatesButton {...updatesEntry} compact />}
             pins={pins.tabs}
             session={trending ? { ...session, select: name => { closeTrending(); select(name); },
               openCategory: id => { closeTrending(); session.openCategory(id); } } : session}
@@ -1210,7 +1239,7 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
             title={trending ? 'Trending predictions' : leagueTitle}
             searchRef={searchRef}
             watchRef={watchRef}
-            onWatch={() => setWatchOpen(true)}
+            onWatch={() => { setAlertDirectory(false); setWatchOpen(true); }}
             onSearch={() => {
               if (destination === 'More') return openFinder('Search', searchRef);
               restoreSearch.current = null;
@@ -1243,7 +1272,7 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
             />
           ) : state.personal && destination !== 'Sports' && destination !== 'Crypto' ? (
             !watchOpen && <PersonalFeed key={destination} scope={destination} session={session}
-              bottom={insets.bottom} remember={remember} model={follows} />
+              bottom={insets.bottom} remember={remember} model={follows} updates={updatesEntry} />
           ) : destination === 'More' ? (
             <MoreDirectory session={session} model={pins} bottom={insets.bottom} open={openFinder} following={following} />
           ) : destination === 'Crypto' ? (
@@ -1258,7 +1287,10 @@ function Discovery({ preview, walletKey, entry }: { preview: boolean; walletKey:
               follow={competition => <FollowLeague model={follows} competition={competition} />} />
           ) : browseList}
         </View>
-        {watchOpen && <Watchlist walletKey={walletKey} onBack={closeWatch} dismissPanel={watchBack}
+        {updatesOpen && <UpdatesInbox key={updates.accountKey} model={updates} close={closeUpdates} remember={remember} nodes={updateNodes.current}
+          preferences={updatePreferences} setPreferences={setUpdatePreferences} />}
+        {updatesOpen && updates.receipt && <HistoryReceipt key={JSON.stringify([updates.accountKey, updates.receipt.item.id])} {...updates.receipt} />}
+        {watchOpen && <Watchlist walletKey={walletKey} initialAlerts={alertDirectory} onBack={closeWatch} dismissPanel={watchBack}
           onDiscover={() => { closeWatch(); closeTrending(); if (state.personal) session.back(); select('Discover'); }} />}
         <DiscoverPreferences model={follows} />
         <ManagePins model={pins} />

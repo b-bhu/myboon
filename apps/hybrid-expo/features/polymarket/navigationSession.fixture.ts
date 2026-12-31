@@ -48,6 +48,30 @@ export function navigationFixture(storage: Parameters<typeof oddsFormat.createOd
     },
   };
   const modules: Record<string, unknown> = {
+    './UpdatesInbox': { UpdatesButton: 'UpdatesButton', UpdatesInbox: 'UpdatesInbox' },
+    './operationRecovery': {
+      matchesOwner(client: { account: { wallet: string; signer: string } }, owner: { wallet: string; signer: string }) {
+        try {
+          return client.account.wallet.toLowerCase() === owner.wallet.toLowerCase() &&
+            client.account.signer.toLowerCase() === owner.signer.toLowerCase();
+        } catch { return false; }
+      },
+    },
+    './HistoryReceipt': { HistoryReceipt: 'HistoryReceipt' },
+    './useUpdatesDigest': {
+      useNativeUpdates(owner: string | null, _nodes: Map<string, unknown>, manageAlerts: () => void) {
+        const manage = React.useRef(manageAlerts);
+        manage.current = manageAlerts;
+        return React.useMemo(() => ({
+          accountKey: JSON.stringify([owner?.toLowerCase() ?? null, 'watching']),
+          phase: owner ? 'empty' : 'signedOut', rows: [], unread: 0, sinceVisit: 0,
+          filter: 'All', prefs: { results: true, closing: true, moves: true, threshold: 5 },
+          failedSources: [], missing: null, receipt: undefined,
+          select() {}, markRead() {}, visit() {}, configure() {}, open() {}, retry() {},
+          back: () => false, manageAlerts: () => manage.current(),
+        }), [owner]);
+      },
+    },
     react: React,
     './legacyDispatch': legacy,
     './previewOdds': previewOdds,

@@ -4,15 +4,17 @@ import { AppState } from 'react-native';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { isPolymarketPreviewEnabled } from './navigationSession';
 import { monitorAlerts } from './watchAlertMonitor';
+import { matchesOwner } from './operationRecovery';
 
 export function AlertListener() {
   return isPolymarketPreviewEnabled() ? <Foreground /> : null;
 }
 
 function Foreground() {
-  const { signer, tradingAddress, client } = usePolymarketWallet();
+  const { signer, tradingAddress, client, polygonAddress, isReady } = usePolymarketWallet();
   const wallet = signer?.descriptor.address;
-  const secure = client?.account.wallet.toLowerCase() === tradingAddress?.toLowerCase() ? client : null;
+  const secure = isReady && wallet && tradingAddress && client && polygonAddress?.toLowerCase() === wallet.toLowerCase() &&
+    matchesOwner(client, { signer: wallet, wallet: tradingAddress }) ? client : null;
   useLayoutEffect(() => {
     if (!wallet) return;
     let stop: (() => void) | undefined;
