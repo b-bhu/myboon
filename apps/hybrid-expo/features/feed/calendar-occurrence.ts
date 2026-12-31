@@ -6,6 +6,15 @@ export interface CalendarReturnContext {
   selectedDay: string
   timeZone: string
   filters: Record<string, never>
+  agenda?: {
+    start: string
+    expanded: string[]
+    query: string | null
+    searchY: number
+    occurrenceDay: string
+    seriesId?: string | null
+    history: Record<string, boolean>
+  }
   occurrenceKey: string
   occurrenceId: string
   sourceEventId: string

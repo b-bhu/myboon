@@ -35,6 +35,18 @@ function ImpactPips({ filled }: { filled: number }) {
   );
 }
 
+type CalendarProps = { day?: string; eventId?: string; embedded?: boolean; active?: boolean; feedV5?: boolean };
+
+export default function CalendarScreen(props: CalendarProps = {}) {
+  if (props.embedded && props.feedV5) {
+    // Defer agenda code for standalone and legacy month screens.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { CalendarAgenda } = require('./CalendarAgenda') as typeof import('./CalendarAgenda');
+    return <CalendarAgenda key={JSON.stringify([props.day, props.eventId])} {...props} />;
+  }
+  return <MonthScreen {...props} />;
+}
+
 /**
  * Full-screen Calendar (issue #498, markup per feed-mock.html #s-calendar,
  * DESIGN.md §7): top bar, month header with arrows, Monday-first month grid
@@ -42,7 +54,7 @@ function ImpactPips({ filled }: { filled: number }) {
  * event list. One month of calendar events per fetch; days and times follow
  * the device's local zone.
  */
-export default function CalendarScreen({ embedded = false, active = true, day, eventId }: { day?: string; eventId?: string; embedded?: boolean; active?: boolean } = {}) {
+function MonthScreen({ embedded = false, active = true, day, eventId }: CalendarProps) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const focused = useIsFocused();
