@@ -11,6 +11,7 @@ import { semantic, tokens } from '@/theme';
 import { destinations, nearestAnchor, type Destination, type useNavigationSession } from './navigationSession';
 
 import type { Category } from './catalog/moreDirectory';
+import type { Model } from './updatesDigest';
 
 type Navigation = ReturnType<typeof useNavigationSession>;
 const PROFILE = { pathname: '/', params: { openApp: 'polymarket' } } as const;
@@ -58,7 +59,7 @@ function useProfileOpen(session: Navigation) {
 }
 
 export function useBrowseBack(
-  enabled: boolean, session: Navigation, dismissSheet: () => boolean,
+  enabled: boolean, session: Navigation, dismissSheet: () => boolean, updates?: Pick<Model, 'back'>,
 ) {
   const router = useRouter();
   const returnTarget = useRef<RefObject<View | null> | null>(null);
@@ -68,8 +69,9 @@ export function useBrowseBack(
   const leagueInvoker = useRef<string | null>(null);
   const pendingFocus = useRef<{ tab: Destination; returnToLeagues: boolean } | null>(null);
   const { back, state: { league, category }, destination, leagueOrigin } = session;
+  const recover = updates?.back;
   const onBack = useCallback(() => {
-    if (dismissSheet()) return true;
+    if (recover?.() || dismissSheet()) return true;
     pendingFocus.current = {
       tab: category ? 'More' : league ? leagueOrigin ?? destination : 'Discover',
       returnToLeagues: Boolean(league),
@@ -82,7 +84,7 @@ export function useBrowseBack(
       router.replace('/');
     }
     return true;
-  }, [back, category, destination, dismissSheet, league, leagueOrigin, router]);
+  }, [back, category, destination, dismissSheet, league, leagueOrigin, recover, router]);
 
   // A league drill-down remounts the list. Resolve the invoking card from the
   // restored page after commit, never from the old native view.
@@ -121,8 +123,9 @@ export function useBrowseBack(
 }
 
 export function BrowseHeader({
-  session, onBack, tabs, connected, onSearch, searchRef, title, pins = [], onWatch, watchRef,
+  session, onBack, tabs, connected, onSearch, searchRef, title, pins = [], onWatch, watchRef, updates,
 }: {
+  updates?: ReactNode;
   session: Navigation;
   onBack: () => void;
   tabs: RefObject<Map<string, View>>;
@@ -169,6 +172,7 @@ export function BrowseHeader({
         >
           <MaterialIcons name="search" size={24} color={semantic.text.primary} />
         </Pressable>
+        {updates}
         <Pressable ref={watchRef} accessibilityRole="button" accessibilityLabel="Watchlist"
           onPress={onWatch} style={styles.control}>
           <MaterialIcons name="bookmark-border" size={23} color={semantic.text.primary} />
