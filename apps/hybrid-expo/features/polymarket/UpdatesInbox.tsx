@@ -111,14 +111,14 @@ export function UpdatesInbox({ model, close, remember, nodes, preferences, setPr
         {model.phase === 'loading' && <ActivityIndicator accessibilityLabel="Loading updates" color={tokens.colors.accent} />}
         {(model.phase === 'failed' || model.phase === 'stale') && <View style={s.row}>
           <Text accessibilityLiveRegion="polite" style={s.text}>{model.phase === 'stale' ? 'Showing earlier updates. Some information may be stale.' : 'Couldn’t load updates.'}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Retry updates" style={s.button} onPress={model.retry}><Text style={s.count}>Retry</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Retry updates" style={s.button} onPress={() => model.retry('sources')}><Text style={s.count}>Retry</Text></Pressable>
         </View>}
         {model.missing && <View style={s.row} accessibilityLiveRegion="polite">
           <Text accessibilityRole="header" style={s.title}>Destination unavailable</Text>
           <Text style={s.text}>{model.missing.title} · {model.missing.target.side}</Text>
           <Text style={s.meta}>{model.missing.target.roundSlug ?? model.missing.target.marketId}</Text>
           {!!model.missing.receiptId && <Text style={s.meta}>Receipt {model.missing.receiptId}</Text>}
-          <Pressable accessibilityRole="button" accessibilityLabel="Retry destination" onPress={model.retry} style={s.button}><Text style={s.count}>Retry destination</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Retry destination" onPress={() => model.retry('destination')} style={s.button}><Text style={s.count}>Retry destination</Text></Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Back to update" onPress={model.back} style={s.button}><Text style={s.count}>Back to update</Text></Pressable>
         </View>}
         {!model.rows.length && (model.phase === 'ready' || model.phase === 'empty') && <Text style={s.meta}>No updates here yet.</Text>}

@@ -669,15 +669,16 @@ export function useNativeUpdates(owner: string | null, nodes: Map<string, View>,
     if (!selection) return model.back();
     closeReceipt();
     return true;
-  }, retry() {
-    if (!model.missing && model.failedSources.includes('activity') && history && !portfolio.positionsFresh) void portfolio.loadPortfolio();
-    if (!model.missing && model.failedSources.includes('watching') && list.failed) {
+  }, retry(scope?: 'sources' | 'destination') {
+    const retrySources = scope === 'sources' || (scope === undefined && !model.missing);
+    if (retrySources && model.failedSources.includes('activity') && history && !portfolio.positionsFresh) void portfolio.loadPortfolio();
+    if (retrySources && model.failedSources.includes('watching') && list.failed) {
       if (model.failedSources.includes('activity')) refreshHistory();
       awaitingWatchRefresh.current = true;
       list.refresh();
       if (model.failedSources.includes('alerts')) invalidate.current?.('alerts');
       return;
     }
-    retry();
+    retry(scope);
   } };
 }

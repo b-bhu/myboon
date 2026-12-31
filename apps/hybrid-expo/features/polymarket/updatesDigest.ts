@@ -36,7 +36,7 @@ export type Model = {
   phase: 'signedOut' | 'loading' | 'empty' | 'ready' | 'failed' | 'stale'; rows: Row[];
   unread: number; sinceVisit: number; filter: Filter; prefs: Prefs; failedSources: Source[];
   select(f: Filter): void; markRead(): void; visit(): void; configure(p: Partial<Prefs>): void;
-  open(key: string, receiptId?: string): void; retry(): void; back(): boolean; manageAlerts(): void;
+  open(key: string, receiptId?: string): void; retry(scope?: 'sources' | 'destination'): void; back(): boolean; manageAlerts(): void;
   missing: Missing | null;
 };
 export type Ports = {
@@ -497,9 +497,10 @@ function createDigest(owner: string | null, ports: Ports) {
         emit();
       },
       open, back,
-      retry() {
+      retry(scope) {
         if (!active) return;
-        if (missing) { open(missing.key, missing.receiptId); return; }
+        if (scope !== 'sources' && missing) { open(missing.key, missing.receiptId); return; }
+        if (scope === 'destination') return;
         if (storageFailed) {
           storageFailed = false;
           if (!hydrated) {
