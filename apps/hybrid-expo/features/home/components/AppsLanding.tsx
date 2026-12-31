@@ -226,8 +226,8 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
         <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: compare }}
           onPress={() => save({ ...prefs, comparePools: !compare })} style={state => [styles.entry, pressed(state)]}>
           <MaterialIcons name="bar-chart" size={24} color={c.viridian} />
-          <View style={styles.grow}><Text style={styles.option}>SOL / USDC</Text>
-            <Text style={styles.dim}>Meteora / Orca / Raydium</Text></View>
+          <View style={styles.grow}><Text style={styles.option}>Compare SOL / USDC</Text>
+            <Text style={styles.dim}>Liquidity and volume across three apps</Text></View>
           <MaterialIcons name={compare ? 'check' : 'add'} color={compare ? c.accent : c.textDim} size={20} />
         </Pressable>
         {marketOrder.map(id => {

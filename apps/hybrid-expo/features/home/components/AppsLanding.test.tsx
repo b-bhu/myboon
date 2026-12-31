@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { URL } from 'node:url';
+import * as comparison from '../shortcuts/pool-comparison';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -74,6 +76,8 @@ async function mount(fontScale = 1) {
     listeners.add(fn); return { remove: () => listeners.delete(fn) };
   } };
   const mocks: Record<string, unknown> = {
+    '../components/LauncherMark': { LauncherMark: 'Mark' }, './pool-comparison': comparison,
+    './preferences': preferences,
     react: React, '../apps-catalog': catalog, '../shortcuts/preferences': preferences, './reference': reference,
     '@expo/vector-icons/MaterialIcons': 'Icon', './LauncherMark': { LauncherMark: 'Mark' },
     '@react-native-async-storage/async-storage': {
@@ -107,6 +111,7 @@ async function mount(fontScale = 1) {
       require: (id: string) => { assert.ok(Object.hasOwn(mocks, id), 'Unexpected import ' + id); return mocks[id]; } });
     return exports;
   }
+  mocks['../shortcuts/PoolComparison'] = load('../shortcuts/PoolComparison.tsx');
   for (const name of ['phoenix','meteora','polymarket','reference-cards']) {
     mocks['../shortcuts/' + name] = load('../shortcuts/' + name + '.tsx');
   }
@@ -122,7 +127,10 @@ async function mount(fontScale = 1) {
   const button = (name: string, scope = tree.root) => one(scope.findAllByType('Button' as never).filter(n => text(n).includes(name)), name);
   const press = async (node: ReactTestInstance) => { await act(async () => { if (!node.props.disabled) node.props.onPress(); }); };
   const scroll = () => one(nodes('Scroll'), 'launcher scroll view');
-  const card = (action: string) => button(action, scroll()).parent!;
+  const card = (action: string) => {
+    if (action === 'Open swap') return scroll().findByProps({ testID: 'shortcut-swap' });
+    return button(action === 'Perps' ? '24h change' : action, scroll()).parent!;
+  };
   async function event(node: ReactTestInstance, key: string, nativeEvent: object) {
     assert.equal(typeof node.props[key], 'function', key + ' handler');
     await act(async () => { node.props[key]({ nativeEvent }); });
@@ -142,6 +150,38 @@ async function mount(fontScale = 1) {
   return { time, storage, reads, writes, routes, nodes, text, label, button, press, scroll, card, layout, go, update, app,
     restore, kinds, of, reply, close, viewport: () => layout(scroll(), 0, 400), body: () => text(scroll()) };
 }
+
+test('a visible comparison shares reads with pinned venues and never triggers hidden depth', async () => {
+  const ui = await mount();
+  try {
+    await ui.restore({ comparePools: true, pins: { ...empty, meteora: [poolPin],
+      orca: [{ id: 'orca:sol-usdc', label: 'SOL / USDC' }] } });
+    await ui.viewport();
+    const compare = () => ui.scroll().findByProps({ testID: 'shortcut-comparison' });
+    await ui.layout(compare(), 400, 260);
+    await ui.layout(ui.card('All pools'), 680, 140);
+    await ui.layout(ui.scroll().findByProps({ testID: 'shortcut-orca' }), 840, 80);
+    assert.deepEqual(ui.kinds(), []);
+    await ui.go(50);
+    assert.deepEqual(ui.kinds(), ['pools', 'earn', 'earn']);
+    assert.deepEqual(ui.of('earn').map(call => call.args[0]), ['/orca/pools', '/raydium/pools']);
+    await ui.reply('pools', { rows: [pool], defaults: [pool.id],
+      comparison: { venue: 'meteora', liquidity: 25, volume: 12, address: poolAddress, asOf: ui.time.now() } });
+    assert.match(ui.text(compare()), /\$25/);
+    await ui.press(ui.button('Volume / $1', compare()));
+    assert.match(ui.text(compare()), /\$0\.48/);
+    assert.deepEqual(ui.kinds(), ['pools', 'earn', 'earn']);
+    await ui.go(500);
+    assert.equal(ui.of('pools').length, 1);
+    assert.equal(ui.of('depth').length, 1);
+    assert.equal(ui.of('earn').length, 2);
+    await ui.go(0);
+    for (const call of ui.of('earn')) assert.ok(call.args[1].signal.aborted);
+    const before = ui.kinds();
+    await ui.time.tick(180000);
+    assert.deepEqual(ui.kinds(), before);
+  } finally { await ui.close(); }
+});
 
 test('Pending storage permits public navigation and search while restored choices defeat an early toggle', async () => {
   const ui = await mount();
@@ -177,7 +217,8 @@ test('Pending storage permits public navigation and search while restored choice
         else fallback.storage.resolve(mode === 'list' ? JSON.stringify({ list: true, pins: {} }) : 'not json');
       });
       assert.equal(fallback.label(mode === 'list' ? 'List view' : 'Grid view').props.accessibilityState.selected, true);
-      for (const action of ['Perps','All pools','All markets','Open swap']) assert.ok(fallback.card(action));
+      for (const action of ['Perps','All markets','Open swap']) assert.ok(fallback.card(action));
+      assert.ok(fallback.scroll().findByProps({ testID: 'shortcut-comparison' }));
       await fallback.press(fallback.button('Spot', fallback.scroll())); assert.deepEqual(fallback.routes, ['/spot']);
       assert.deepEqual(fallback.writes, []); assert.deepEqual(fallback.kinds(), []);
     } finally { await fallback.close(); }

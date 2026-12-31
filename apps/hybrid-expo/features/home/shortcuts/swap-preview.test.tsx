@@ -172,6 +172,13 @@ async function mount(t: TestContext, hidden = false) {
   assert.equal(reads.length, 0, 'preferences still pending');
   await act(async () => { storage.resolve(JSON.stringify({ ...preferences.initial, comparePools: false,
     pins: hidden ? { swap: [] } : {} })); });
+  // Only measure the quote section. The remaining shortcuts are outside this viewport.
+  await act(async () => {
+    tree.root.findByType('main').props.onLayout({ nativeEvent: { layout: { height: 640 } } });
+    if (!hidden) tree.root.findByProps({ testID: 'shortcut-swap' }).props.onLayout({
+      nativeEvent: { layout: { y: 460, height: 90 } },
+    });
+  });
   function texts() { return tree.root.findAllByType(Text).map(n => String(n.props.children)); }
   function amounts() { return texts().filter(s => s.endsWith(' USDC') && !s.includes('→')); }
   function button(label: string) {
