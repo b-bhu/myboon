@@ -1,7 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
 import { tokens } from '@/theme';
 import { launchApp, type CatalogEntry } from '../apps-catalog';
@@ -9,7 +9,8 @@ import { usePhoenixShortcuts } from '../shortcuts/phoenix';
 import { useMeteoraShortcuts } from '../shortcuts/meteora';
 import { usePolymarketShortcuts } from '../shortcuts/polymarket';
 import { useReference } from '../shortcuts/reference-cards';
-import { byId, changePin, initial, launcherOrder, marketOrder, readPreferences, selection,
+import { PoolComparison } from '../shortcuts/PoolComparison';
+import { byId, comparePools, changePin, initial, launcherOrder, marketOrder, readPreferences, selection,
   type AppId, type Preferences } from '../shortcuts/preferences';
 import type { ShortcutSection } from '../shortcuts/types';
 import { LauncherMark } from './LauncherMark';
@@ -17,7 +18,7 @@ import { LauncherMark } from './LauncherMark';
 const c = tokens.colors;
 const storage = 'apps.shortcuts.v1';
 const actions: Record<AppId, string> = {
-  phoenix: 'Perps · 24h', meteora: 'All pools', polymarket: 'All markets', swap: 'Open swap',
+  phoenix: '24h change', meteora: 'All pools', polymarket: 'All markets', swap: 'Open swap',
   spot: 'Tokens', orca: 'Browse only', raydium: 'Browse only', kamino: 'Browse only',
 };
 const pressed = ({ pressed }: { pressed: boolean }) => pressed && styles.pressed;
@@ -28,14 +29,15 @@ type Props = {
   navigate: (route: CatalogEntry['route']) => void;
 };
 
-type CardFrames = Partial<Record<AppId, { y: number; height: number }>>;
+type FrameId = AppId | 'comparison';
+type CardFrames = Partial<Record<FrameId, { y: number; height: number }>>;
 
 function shownSections(prefs: Preferences) {
-  return marketOrder.filter(id => prefs.pins[id] ? !!prefs.pins[id]?.length : ['phoenix','meteora','polymarket','swap'].includes(id));
+  return marketOrder.filter(id => prefs.pins[id] ? !!prefs.pins[id]?.length : ['phoenix','polymarket','swap'].includes(id));
 }
 
 function layoutKey(prefs: Preferences) {
-  return JSON.stringify([prefs.list, shownSections(prefs).map(id => [id, prefs.pins[id]?.length])]);
+  return JSON.stringify([prefs.list, comparePools(prefs), shownSections(prefs).map(id => [id, prefs.pins[id]?.length])]);
 }
 
 function useSectionRefresh(visible: boolean, retry: ShortcutSection['retry']) {
@@ -102,22 +104,35 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
   const enabled = active && foreground && !!restored && !search;
   const pins = prefs.pins;
   const shown = shownSections(prefs);
-  function visibleCard(id: AppId) {
+  const compare = comparePools(prefs);
+  function measure(id: FrameId) {
+    return ({ nativeEvent: { layout: { y, height } } }: LayoutChangeEvent) => {
+      setLayout(previous => {
+        if (previous.revision !== revision) return previous;
+        const frame = previous.frames[id];
+        if (frame?.y === y && frame.height === height) return previous;
+        return { ...previous, frames: { ...previous.frames, [id]: { y, height } } };
+      });
+    };
+  }
+  function visibleCard(id: FrameId) {
     const frame = frames[id];
-    return enabled && !edit && shown.includes(id) && viewport.height > 0 && !!frame && frame.height > 0
+    return enabled && !edit && (id === 'comparison' ? compare : shown.includes(id)) && viewport.height > 0 && !!frame && frame.height > 0
       && frame.y < viewport.y + viewport.height && frame.y + frame.height > viewport.y;
   }
   const editing = enabled && edit;
   const showPhoenix = visibleCard('phoenix');
-  const showMeteora = visibleCard('meteora');
+  const comparing = visibleCard('comparison');
+  const showMeteora = comparing || visibleCard('meteora');
   const sections: Record<AppId, ShortcutSection> = {
     phoenix: usePhoenixShortcuts(showPhoenix, showPhoenix),
-    meteora: useMeteoraShortcuts(showMeteora || editing, pins.meteora?.map(item => item.id), showMeteora),
+    meteora: useMeteoraShortcuts(showMeteora || editing, pins.meteora?.map(item => item.id), visibleCard('meteora'),
+      visibleCard('meteora') || editing),
     polymarket: usePolymarketShortcuts(visibleCard('polymarket') || editing, pins.polymarket?.map(item => item.id)),
     swap: useReference('swap', visibleCard('swap'), () => open('swap')),
     spot: useReference('spot', visibleCard('spot'), () => open('spot')),
-    orca: useReference('orca', visibleCard('orca'), () => open('orca')),
-    raydium: useReference('raydium', visibleCard('raydium'), () => open('raydium')),
+    orca: useReference('orca', comparing || visibleCard('orca'), () => open('orca')),
+    raydium: useReference('raydium', comparing || visibleCard('raydium'), () => open('raydium')),
     kamino: useReference('kamino', visibleCard('kamino'), () => open('kamino')),
   };
   // Polymarket and Swap manage their own expiry.
@@ -179,27 +194,28 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
       {storageError && <Pressable accessibilityRole="button" style={styles.edit} onPress={() => save(prefs)}>
         <Text style={styles.action}>Couldn’t save shortcuts. Tap to retry.</Text>
       </Pressable>}
-      {!shown.length && <Pressable accessibilityRole="button" style={styles.entry} onPress={() => setEdit(true)}>
+      {compare && <View key={`comparison:${revision}`} testID="shortcut-comparison" onLayout={measure('comparison')}>
+        <PoolComparison sections={sections} open={open} />
+      </View>}
+      {!compare && !shown.length && <Pressable accessibilityRole="button" style={styles.entry} onPress={() => setEdit(true)}>
         <Text style={styles.action}>Choose your first market</Text>
       </Pressable>}
       {shown.map(id => {
         const section = sections[id];
         const { ids, visible, unavailable } = selection(prefs, id, section);
         const live = visibleCard(id);
-        return <View key={`${revision}:${id}`} style={[styles.card, id === 'phoenix' && styles.perps]}
-          onLayout={({ nativeEvent: { layout: { y, height } } }) => {
-            setLayout(previous => {
-              if (previous.revision !== revision) return previous;
-              const frame = previous.frames[id];
-              if (frame?.y === y && frame.height === height) return previous;
-              return { ...previous, frames: { ...previous.frames, [id]: { y, height } } };
-            });
-          }}>
+        // Replacing a scrolled-away compact row with a taller placeholder would
+        // put the card back into view and trigger another read at the same offset.
+        const height = frames[id]?.height;
+        const reserve = !live && height ? { height, overflow: 'hidden' as const } : undefined;
+        return <View key={`${revision}:${id}`} style={[styles.card, id === 'phoenix' && styles.perps, reserve]}
+          testID={'shortcut-' + id} onLayout={measure(id)}>
+          {(id === 'phoenix' || id === 'meteora' || id === 'polymarket' || (live && (!visible.length || !!section.error))) &&
           <Pressable accessibilityRole="button" onPress={() => open(id)} style={state => [styles.head, pressed(state)]}>
             <LauncherMark id={id} size={22} />
-            <Text style={[styles.name, styles.grow]}>{byId[id].name}</Text>
+            <Text style={[styles.name, styles.grow]}>{byId[id].name}{id === 'phoenix' ? ' perps' : ''}</Text>
             <Text style={styles.link}>{actions[id]}</Text><MaterialIcons name="chevron-right" size={16} color={c.accent} />
-          </Pressable>
+          </Pressable>}
           {live && visible.length > 0 && section.render(visible)}
           {!live || section.loading ? <MarketPlaceholder id={id} count={Math.max(1, ids.length)} />
             : (section.error || unavailable > 0 || !visible.length) && <Retry section={section} />}
@@ -212,18 +228,26 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
           accessibilityLabel="App or activity" placeholder="App or activity" placeholderTextColor={c.textDim} />
         {filtered.length ? filtered.map(appRow) : <Text style={styles.dim}>No matching apps</Text>}
       </> : edit ? <>
+        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: compare }}
+          onPress={() => save({ ...prefs, comparePools: !compare })} style={state => [styles.entry, pressed(state)]}>
+          <MaterialIcons name="bar-chart" size={24} color={c.viridian} />
+          <View style={styles.grow}><Text style={styles.option}>Compare SOL / USDC</Text>
+            <Text style={styles.dim}>Liquidity and volume across three apps</Text></View>
+          <MaterialIcons name={compare ? 'check' : 'add'} color={compare ? c.accent : c.textDim} size={20} />
+        </Pressable>
         {marketOrder.map(id => {
           const section = sections[id];
-          const { options, ids } = selection(prefs, id, section);
+          const source = id === 'meteora' ? { ...section, defaults: [] } : section;
+          const { options, ids } = selection(prefs, id, source);
           return <View key={id}>
             {options.map(option => {
               const selected = ids.includes(option.id);
               const missing = !section.options.some(item => item.id === option.id);
               return <Pressable key={option.id} accessibilityRole="checkbox" accessibilityState={{ checked: selected }}
-                onPress={() => save(changePin(prefs, id, section, option.id))} style={state => [styles.entry, pressed(state)]}>
+                onPress={() => save(changePin(prefs, id, source, option.id))} style={state => [styles.entry, pressed(state)]}>
                 <LauncherMark id={id} size={24} />
                 <View style={styles.grow}><Text style={styles.option}>{option.label}</Text>
-                  <Text style={styles.dim}>{byId[id].name}{missing && !section.loading ? ' · Unavailable' : ''}</Text></View>
+                  <Text style={styles.dim}>{byId[id].name}{missing && !section.loading ? ' unavailable' : ''}</Text></View>
                 <MaterialIcons name={selected ? 'check' : 'add'} color={selected ? c.accent : c.textDim} size={20} />
               </Pressable>;
             })}
@@ -231,8 +255,8 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
               : !!section.error && <Retry section={section} />}
           </View>;
         })}
-        {Object.keys(prefs.pins).length > 0 && <Pressable accessibilityRole="button" style={styles.edit}
-          onPress={() => save({ ...prefs, pins: {} })}><Text style={styles.action}>Restore default shortcuts</Text></Pressable>}
+        {(Object.keys(prefs.pins).length > 0 || !compare) && <Pressable accessibilityRole="button" style={styles.edit}
+          onPress={() => save({ list: prefs.list, pins: {} })}><Text style={styles.action}>Restore default shortcuts</Text></Pressable>}
         <Pressable style={styles.done} accessibilityRole="button" onPress={close}><Text style={styles.action}>Done</Text></Pressable>
       </> : null}
     </WalletSecondarySheet>
@@ -241,9 +265,9 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
 
 // Reserve the final row heights on the first visit so late data does not move tap targets.
 function MarketPlaceholder({ id, count }: { id: AppId; count: number }) {
-  const height = id === 'phoenix' ? 52 : id === 'meteora' ? 108 : id === 'polymarket' ? 146 : 58;
+  const height = id === 'phoenix' ? 112 : id === 'meteora' ? 108 : id === 'polymarket' ? 146 : 58;
   return <View accessible accessibilityLabel={'Loading ' + byId[id].name} accessibilityState={{ busy: true }}>
-    {Array.from({ length: count }, (_, index) => (
+    {Array.from({ length: id === 'phoenix' ? 1 : count }, (_, index) => (
       <View key={index} style={[styles.skeleton, { height }]}>
         <View style={styles.block} /><View style={[styles.block, styles.short]} />
       </View>
@@ -272,8 +296,7 @@ const styles = StyleSheet.create({
   edit: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 6 },
   action: { color: c.accent, fontSize: 14, fontWeight: '600' },
   link: { color: c.accent, fontSize: 12, fontWeight: '600', marginRight: -6 },
-  card: { backgroundColor: c.backgroundDark, borderColor: c.borderMuted, borderWidth: 1,
-    borderRadius: 8, paddingHorizontal: 12, paddingBottom: 12, marginBottom: 12 },
+  card: { marginTop: 8, marginBottom: 12 },
   perps: { paddingBottom: 4 },
   head: { flexDirection: 'row', alignItems: 'center', minHeight: 46, gap: 8 },
   name: { fontSize: 18, fontWeight: '600', color: c.bone, letterSpacing: -0.35 },

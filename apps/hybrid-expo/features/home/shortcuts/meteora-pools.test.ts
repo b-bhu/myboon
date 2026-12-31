@@ -31,6 +31,27 @@ function fixture(reply: (url: URL) => unknown) {
   return { urls, client };
 }
 
+test('an older or stale result cannot hide a valid comparison from another page', async () => {
+  const { client } = fixture(() => [main, saved]);
+  const { comparison, rows } = await loadPools({
+    getPool: client.getPool.bind(client),
+    async listPools(options) {
+      const result = await client.listPools(options);
+      const old = options?.query === 'USDT/USDC';
+      const stale = options?.query === 'SOL/USDC';
+      result.freshness = { ...result.freshness, servedAt: new Date(5000).toISOString(),
+        ageMs: old ? 2000 : 0, state: stale ? 'stale' : 'fresh' };
+      if (old || stale) result.data.items[0].tvlUsd = '20';
+      if (stale) result.data.items[1].tvlUsd = '9999999';
+      return result;
+    },
+  }, ['meteora:' + main.address]);
+  assert.equal(rows.find(row => row.pool.address === main.address)?.pool.tvlUsd, String(main.tvl));
+  assert.equal(comparison?.address, main.address);
+  assert.equal(comparison?.liquidity, main.tvl);
+  assert.equal(comparison?.asOf, 5000);
+});
+
 test('ranks exact mint pairs by liquidity and opens the exact tier with the real metrics', async () => {
   const { urls, client } = fixture(() => [
     { ...main, address: 'unverified', token_x: { ...sol, is_verified: false }, tvl: 9000000 },
@@ -45,6 +66,18 @@ test('ranks exact mint pairs by liquidity and opens the exact tier with the real
   assert.deepEqual(rows.map(row => row.pool.address), [main.address, stable.address, 'another']);
   assert.deepEqual(rows[0].href, { pathname: '/markets/meteora/[poolAddress]', params: { poolAddress: main.address } });
   assert.deepEqual([rows[0].liquidity, rows[0].volume, rows[0].fee], ['$1.3M', '$0', '0.04%']);
+});
+
+test('a saved tier outside the list waits until the individual pin is visible', async () => {
+  const { urls, client } = fixture(url => url.pathname === '/pools/' + saved.address ? saved : [main]);
+  const result = await loadPools(client, ['meteora:' + saved.address], undefined, true);
+  assert.equal(result.comparison?.address, main.address);
+  assert.equal(urls.length, 3);
+  assert.ok(result.completeSaved);
+  const completed = await result.completeSaved();
+  assert.equal(urls.length, 4);
+  assert.equal(completed.rows[1].pool.address, saved.address);
+  assert.deepEqual(completed.comparison, result.comparison);
 });
 
 test('recovers the saved pool by address once and keeps usable data through partial failures', async () => {

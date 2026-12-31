@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import { URL } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import * as React from 'react';
@@ -77,11 +78,11 @@ environment.IS_REACT_ACT_ENVIRONMENT = true;
 async function mount(t: TestContext, hidden = false) {
   const time = clock();
   const storage = deferred();
-  const reads: Array<ReturnType<typeof deferred> & { input: unknown; signal: AbortSignal; at: number }> = [];
+  const reads: (ReturnType<typeof deferred> & { input: unknown; signal: AbortSignal; at: number })[] = [];
   const forbidden: string[] = [];
   const routes: string[] = [];
   const commits: string[] = [];
-  const states: Array<{ error: unknown; loading: boolean; retry: boolean }> = [];
+  const states: { error: unknown; loading: boolean; retry: boolean }[] = [];
   const listeners = new Set<(state: string) => void>();
   const appState = { currentState: 'active', addEventListener(event: string, fn: (s: string) => void) {
     assert.equal(event, 'change'); listeners.add(fn);
@@ -94,6 +95,8 @@ async function mount(t: TestContext, hidden = false) {
   }
   const other = () => ({ options: [], defaults: [], loading: false, render: () => null, retry: () => {} });
   const imports: Record<string, unknown> = {
+    '../components/LauncherMark': { LauncherMark: 'i' }, './preferences': preferences,
+    '../shortcuts/PoolComparison': { PoolComparison: () => null }, './pool-comparison': {},
     react: React, './reference': reference, '../apps-catalog': catalog, '../shortcuts/preferences': preferences,
     'react-native': { AppState: appState, Text, View: 'div', Pressable: 'button', ScrollView: 'main',
       TextInput: 'input', useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
@@ -167,7 +170,15 @@ async function mount(t: TestContext, hidden = false) {
   assert.equal(reads.length, 0);
   await focus(true);
   assert.equal(reads.length, 0, 'preferences still pending');
-  await act(async () => { storage.resolve(hidden ? JSON.stringify({ ...preferences.initial, pins: { swap: [] } }) : null); });
+  await act(async () => { storage.resolve(JSON.stringify({ ...preferences.initial, comparePools: false,
+    pins: hidden ? { swap: [] } : {} })); });
+  // Only measure the quote section. The remaining shortcuts are outside this viewport.
+  await act(async () => {
+    tree.root.findByType('main').props.onLayout({ nativeEvent: { layout: { height: 640 } } });
+    if (!hidden) tree.root.findByProps({ testID: 'shortcut-swap' }).props.onLayout({
+      nativeEvent: { layout: { y: 460, height: 90 } },
+    });
+  });
   function texts() { return tree.root.findAllByType(Text).map(n => String(n.props.children)); }
   function amounts() { return texts().filter(s => s.endsWith(' USDC') && !s.includes('→')); }
   function button(label: string) {

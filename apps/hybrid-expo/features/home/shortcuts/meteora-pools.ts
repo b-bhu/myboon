@@ -1,5 +1,6 @@
 import type { MeteoraDataApiClient, MeteoraPoolBinLiquidity, MeteoraPoolSummary } from '@myboon/shared/meteora';
 import { getMeteoraPoolLiquidityDistribution } from '@/features/meteora/meteora.liquidity-distribution';
+import { meteoraPool, type PoolReading } from './pool-comparison';
 import { formatFee, formatUsdCompact } from '@/lib/format';
 
 const SOL = 'So11111111111111111111111111111111111111112';
@@ -41,6 +42,7 @@ export async function loadPools(
   client: Pick<MeteoraDataApiClient, 'listPools' | 'getPool'>,
   ids: readonly string[],
   signal?: AbortSignal,
+  deferSaved = false,
 ) {
   // Symbol searches are fuzzy. Use exact mint pairs, never the first
   // matching label. Bound the browse list and both pair searches to a page.
@@ -48,12 +50,20 @@ export async function loadPools(
     client.listPools({ page: 1, pageSize: query ? 10 : 20, query, sortBy: 'tvl:desc', window: '24h' }),
   ));
   const byAddress = new Map<string, MeteoraPoolSummary>();
+  const samples = new Map<string, PoolReading>();
   let stale = false;
   for (const page of pages) {
     if (page.status === 'rejected') continue;
     stale ||= page.value.freshness.state === 'stale';
     for (const pool of page.value.data.items) {
-      if (pool.approvedByMeteora && pool.address) byAddress.set(pool.address, pool);
+      if (pool.approvedByMeteora && pool.address) {
+        const sample = meteoraPool(pool, page.value.freshness);
+        const previous = samples.get(pool.address);
+        // Keep the individual pin and comparison on the same fresh observation.
+        if (previous && (!sample || previous.asOf >= sample.asOf)) continue;
+        byAddress.set(pool.address, pool);
+        if (sample) samples.set(pool.address, sample);
+      }
     }
   }
 
@@ -75,30 +85,43 @@ export async function loadPools(
   // with another tier for the same pair.
   const saved = [...new Set(ids.filter(id => id.startsWith('meteora:')).map(id => id.slice('meteora:'.length)))];
   const missing = saved.filter(address => !byAddress.has(address)).slice(0, LIMIT);
-  await Promise.all(missing.map(async address => {
-    if (signal?.aborted) return;
-    try {
-      const result = await client.getPool(address);
-      if (result.data.approvedByMeteora && result.data.address === address) {
-        byAddress.set(address, result.data);
-        stale ||= result.freshness.state === 'stale';
-      }
-    } catch {
-      // The frame keeps unavailable IDs removable and offers retry.
+  function snapshot() {
+    for (const address of saved) {
+      const pool = byAddress.get(address);
+      if (pool) picks.set(address, pool);
     }
-  }));
-  for (const address of saved) {
-    const pool = byAddress.get(address);
-    if (pool) picks.set(address, pool);
+    const rows = [...picks.values()].map(toShortcut);
+    const defaultPool = pairs.get(primary);
+    const defaults = defaultPool ? ['meteora:' + defaultPool.address] : [];
+    const error = !rows.length ? 'Pools unavailable'
+      : !defaultPool ? 'SOL / USDC unavailable'
+      : stale ? 'Pool data may be outdated'
+      : pages.some(page => page.status === 'rejected') ? 'Some pools unavailable' : undefined;
+    // A stale search page may duplicate a fresh address or include a larger, outdated tier.
+    const comparison = [...samples.values()].sort((a, b) => b.liquidity - a.liquidity).at(0);
+    return { rows, defaults, error, comparison };
   }
-  const rows = [...picks.values()].map(toShortcut);
-  const defaultPool = pairs.get(primary);
-  const defaults = defaultPool ? ['meteora:' + defaultPool.address] : [];
-  const error = !rows.length ? 'Pools unavailable'
-    : !defaultPool ? 'SOL / USDC unavailable'
-    : stale ? 'Pool data may be outdated'
-    : pages.some(page => page.status === 'rejected') ? 'Some pools unavailable' : undefined;
-  return { rows, defaults, error };
+
+  async function completeSaved(signal?: AbortSignal) {
+    await Promise.all(missing.map(async address => {
+      if (signal?.aborted) return;
+      try {
+        const result = await client.getPool(address);
+        if (result.data.approvedByMeteora && result.data.address === address) {
+          byAddress.set(address, result.data);
+          stale ||= result.freshness.state === 'stale';
+        }
+      } catch {
+        // The frame keeps unavailable IDs removable and offers retry.
+      }
+    }));
+    return snapshot();
+  }
+
+  // The comparison can be read immediately. A hidden saved tier should
+  // neither delay that result nor start an additional address lookup.
+  if (deferSaved && missing.length) return { ...snapshot(), completeSaved };
+  return { ...await completeSaved(signal), completeSaved: undefined };
 }
 
 export function poolBars(
