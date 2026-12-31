@@ -1,3 +1,4 @@
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -74,6 +75,7 @@ export function PoolComparison({ sections, open }: Props) {
           <View style={s.brand}>
             <LauncherMark id={id} size={19} />
             <Text numberOfLines={1} adjustsFontSizeToFit style={s.name}>{name}</Text>
+            {row && <MaterialIcons name="chevron-right" size={14} color={c.textDim} />}
           </View>
           {!row && <Text style={s.meta}>{action}</Text>}
         </Pressable>;

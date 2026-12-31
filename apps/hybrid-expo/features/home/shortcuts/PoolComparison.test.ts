@@ -24,7 +24,7 @@ const text = (node: ReactTestInstance) => node.findAllByType('Text' as never).ma
 async function render() {
   const taps: string[] = [];
   const mocks: Record<string, unknown> = {
-    react: React,
+    react: React, '@expo/vector-icons/MaterialIcons': 'Chevron',
     'react-native': { Pressable: 'Button', Text: 'Text', View: 'View', StyleSheet: { create: (s: unknown) => s } },
     'react-native-svg': { __esModule: true, default: 'Svg', Defs: 'Defs', LinearGradient: 'Gradient', Rect: 'Rect', Stop: 'Stop' },
     'expo-router': { useRouter: () => ({ push: (route: { pathname: string; params: { poolAddress: string } }) =>

@@ -31,6 +31,26 @@ function fixture(reply: (url: URL) => unknown) {
   return { urls, client };
 }
 
+test('an older or stale result cannot hide a valid comparison from another page', async () => {
+  const { client } = fixture(() => [main, saved]);
+  const { comparison } = await loadPools({
+    getPool: client.getPool.bind(client),
+    async listPools(options) {
+      const result = await client.listPools(options);
+      const old = options?.query === 'USDT/USDC';
+      const stale = options?.query === 'SOL/USDC';
+      result.freshness = { ...result.freshness, servedAt: new Date(5000).toISOString(),
+        ageMs: old ? 2000 : 0, state: stale ? 'stale' : 'fresh' };
+      if (old || stale) result.data.items[0].tvlUsd = '20';
+      if (stale) result.data.items[1].tvlUsd = '9999999';
+      return result;
+    },
+  }, []);
+  assert.equal(comparison?.address, main.address);
+  assert.equal(comparison?.liquidity, main.tvl);
+  assert.equal(comparison?.asOf, 5000);
+});
+
 test('ranks exact mint pairs by liquidity and opens the exact tier with the real metrics', async () => {
   const { urls, client } = fixture(() => [
     { ...main, address: 'unverified', token_x: { ...sol, is_verified: false }, tvl: 9000000 },
