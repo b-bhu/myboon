@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Polygon, Polyline, Stop } from 'react-native-svg';
 
@@ -15,14 +15,18 @@ const defaults = options.map(option => option.id);
 const colors = tokens.colors;
 const candleCount = 48;
 
-export function usePhoenixShortcuts(active: boolean): ShortcutSection {
+export function usePhoenixShortcuts(active: boolean, decorate = active): ShortcutSection {
   const [markets, setMarkets] = useState<PhoenixMarket[]>();
   const [attempt, setAttempt] = useState(0);
-  const retry = () => setAttempt(n => n + 1);
+  const pending = useRef(false);
+  const retry = () => {
+    if (!pending.current) setAttempt(n => n + 1);
+  };
 
   useEffect(() => {
     if (!active) return;
     let current = true;
+    pending.current = true;
     // Keep populated rows on screen while refreshing after a return from detail.
     setMarkets(previous => previous?.length ? previous : undefined);
     fetchPhoenixMarkets().then(list => {
@@ -33,8 +37,10 @@ export function usePhoenixShortcuts(active: boolean): ShortcutSection {
       ));
     }).catch(() => {
       if (current) setMarkets([]);
+    }).finally(() => {
+      if (current) pending.current = false;
     });
-    return () => { current = false; };
+    return () => { current = false; pending.current = false; };
   }, [active, attempt]);
 
   return {
@@ -46,7 +52,7 @@ export function usePhoenixShortcuts(active: boolean): ShortcutSection {
     render: ids => markets?.length ? options.filter(option => ids.includes(option.id)).map(option => {
       const market = markets.find(item => item.symbol === option.label);
       return (
-        <PerpRow key={option.id} active={active} symbol={option.label} market={market} retry={retry} />
+        <PerpRow key={option.id} active={active && decorate} symbol={option.label} market={market} retry={retry} />
       );
     }) : null,
   };
