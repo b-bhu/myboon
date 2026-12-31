@@ -620,3 +620,210 @@ window.bActivity = {
     "status": "ready"
   }
 }
+
+// First pages from GET /market/discovery/solana/{pool}/liquidity?eventId={id}.
+// Keyed by event ID. Only the public movement fields used by Activity are retained.
+window.bActivityLiquidity = {
+  "search_F5unn2bLmvsvYVCtgT9Qbnw2fDam1rZ1cTYHawkLN95P_1798726284748": {
+    "scope": "solana",
+    "coverage": "page",
+    "asOf": "2026-12-31T14:30:24.708Z",
+    "attribution": "Data by Coingecko API",
+    "nextCursor": null,
+    "items": []
+  },
+  "trending-8hQmHW8rAgQ9DfkQGJVr7qTr9WgAUG5MazYw3963phL8-1798726284706": {
+    "scope": "solana",
+    "coverage": "page",
+    "asOf": "2026-12-31T14:30:19.951Z",
+    "attribution": "Data by Coingecko API",
+    "nextCursor": null,
+    "items": [
+      {
+        "id": "solana_488144658_3mkXZJQ4kEK7zTNUaRSnQhjPQWWkK4rYH7xmTUa5okYgYD7ZdmsUES9PWKiYK782bG7nSCJPtYeSpVuwNKwpyNah_10_1798709499",
+        "kind": "remove",
+        "observedAt": "2026-12-31T09:31:39Z",
+        "volumeUsd": 1.0564019771185034
+      },
+      {
+        "id": "solana_488121460_5XXsp9Gdqjz9WLq1sa57X9WfnZHro6E9NqsdKoGp7gk4NKk74V75H1hzU59A6ha4ZcMZuHVcEZco4tJzYzx4GZ4v_40_1798704478",
+        "kind": "add",
+        "observedAt": "2026-12-31T08:07:58Z",
+        "volumeUsd": 1.2224973984495136
+      },
+      {
+        "id": "solana_488030498_4TYYdvhvichbaUbnwZMTLpvC9vJ9fFRFSXNqnRDzi7RkLfuaCJMWLBEAUegjZpxgwCoz8nKhwTv49M4B9sxNc175_10_1798684826",
+        "kind": "remove",
+        "observedAt": "2026-12-31T02:40:26Z",
+        "volumeUsd": 2.000874885191617
+      },
+      {
+        "id": "solana_487963809_285ERctS3F1cTkwNA9SSnyB58SshZqusfzwTbZdQXPrPXi8U6ti8FW76B5gTZ2VTWEfHnoA6Vfh3tVfW1FNVh2Kk_40_1798670397",
+        "kind": "add",
+        "observedAt": "2026-12-30T22:39:57Z",
+        "volumeUsd": 1.1398609915959217
+      },
+      {
+        "id": "solana_487906610_3uLfFnEktx8o46ZWRG18Uh9aPLHR7cP6jthu4AKhGd8QY2hKTYVyMGF2CVhtmw5Nn7bY97PsHF4sAdGZUMPEBaMv_10_1798658009",
+        "kind": "remove",
+        "observedAt": "2026-12-30T19:13:29Z",
+        "volumeUsd": 0.9823297851684276
+      },
+      {
+        "id": "solana_487901946_2UQcKuxDot55uZuFm9TNNYH9uPfum8FVuhfeT7zuUYyVpSHzWbWj6TBFTsiDLfsDtThMkv9TW7GfvQ58Kp6wDgnt_40_1798656993",
+        "kind": "add",
+        "observedAt": "2026-12-30T18:56:33Z",
+        "volumeUsd": 1.139424483242531
+      },
+      {
+        "id": "solana_487823800_4ZefxyJuiostmk71mCn498UD9D4smtGqhuCPytgpGncCXrBM2VqYK7qs61pikpg7CRgYfSPX3FNLSq3bycnPdWK3_10_1798640073",
+        "kind": "remove",
+        "observedAt": "2026-12-30T14:14:33Z",
+        "volumeUsd": 1.0204471548474006
+      },
+      {
+        "id": "solana_487797950_4aenQAeF8LCzPz4KWw1xqaLkFrqU21k1Asue2EY1GGzSNC3beiDhVzRRLRXqFvuhnViyZUrNyXPBtsLye3S23JGz_40_1798634484",
+        "kind": "add",
+        "observedAt": "2026-12-30T12:41:24Z",
+        "volumeUsd": 1.2225771357449404
+      }
+    ]
+  },
+  "new-Q6ptVET6XihejFTV6bYaph9M6jEU9ykhGyfWTZptbKJ-1798726267000": {
+    "scope": "solana",
+    "coverage": "page",
+    "asOf": "2026-12-31T14:30:25.254Z",
+    "attribution": "Data by Coingecko API",
+    "nextCursor": "f0ce873a-5c81-4a5a-86c7-7c656a7ae627",
+    "items": [
+      {
+        "id": "solana_488223173_5xHN591rGMP5RhSeR6JLrJXE9eiietNgbAFi7pbbFhUAb2MjW1BMFXRNYNwhAsHhcv8ph7bicHR1zE5D7dVMvDwL_20_1798726464",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:24Z",
+        "volumeUsd": 24.128034946554884
+      },
+      {
+        "id": "solana_488223169_2MvNyvex4aEszg7hUEZp3Zf8e5LvQdaaAjbLNZdqf1HawYNYhyHZ2oc6wA1aaLepoNuLKCwoa1qmap1DC7nCrnhr_40_1798726463",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:23Z",
+        "volumeUsd": 34.311871256659046
+      },
+      {
+        "id": "solana_488223166_3X1XdfHJQ99Yi7oKSWZXR7KBieb6teu6RoCZJE5Pai2KgW9SC1jtVMcw7xBCDDMcSqLPvSFQP2aCYZ7VJ7XTf74p_40_1798726463",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:23Z",
+        "volumeUsd": 26.432377260089787
+      },
+      {
+        "id": "solana_488223164_5FiSyGNH9GUKKrGrTtgtcDq5o7JRm6BWmaCHHNGgtqvczMX2BKDLyvVHDKA7dkuHyQxWp1YpuDxkpGfR5LoJjAxs_40_1798726462",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:22Z",
+        "volumeUsd": 144.26520508400753
+      },
+      {
+        "id": "solana_488223163_5mMkr2cVvbchVKi6dZSSmTTQyWKrdZMmgY2uk8fhcvA2wXTDQYyaAE8oh7Xvfi1ef5z56pm3aTD5gYJ16bydskyu_40_1798726462",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:22Z",
+        "volumeUsd": 98.8878160655979
+      },
+      {
+        "id": "solana_488223163_5dFfNwkoUBTQALnXCsF7gN11H5d53xEqikX8uNEAqeZufRqnaMGDL8EKpknQDLdi6GL4uNxW3FtUHyHSaNVGK5a3_10_1798726462",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:22Z",
+        "volumeUsd": 33.505012563314175
+      },
+      {
+        "id": "solana_488223162_4SW2rW9SiEDog5SYYzbTjf9kjdWVrZS5hsN69h6ZfbrhrP3asUCD7mVBfYBFAEK97fTJyLyAujscMAMqw3UWMqm1_20_1798726462",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:22Z",
+        "volumeUsd": 1920.0918301335416
+      },
+      {
+        "id": "solana_488223162_2ojpCvf2W6wQrJ1uEDgw3fmL9bdfWG9EUWvGTaH2jpQjf88ekMxzZ4Ni36368NdiyXXQddE6LW7XXr7Chio7a4gz_30_1798726462",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:22Z",
+        "volumeUsd": 6.687858489601004
+      },
+      {
+        "id": "solana_488223162_2cztXW2X5rfUR9ZxAQ51C9SvVGXAH59m4PRexwZMrWyVnCKZsZrumRfnv3WK6N6mRAYcoRMp2TGaZAUZP8rnUhcN_20_1798726462",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:22Z",
+        "volumeUsd": 809.8399103941789
+      },
+      {
+        "id": "solana_488223161_5tvKWTCxvfFzt9wVHwCPNSXyanrn5ViXgEZsp1L4dGDwQeKqqopSLDB1hrg49bJUnvm7BDTSUUTUGcjivZQTNshj_20_1798726462",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:22Z",
+        "volumeUsd": 953.9059171384454
+      },
+      {
+        "id": "solana_488223161_4rWcQnFkkKLp9Pq3L85kurypHw1KGLFsYG5KuzjB8Abd37WfsqCSsK65g587xTcTdzorGzuqzekuoxtFZUjPXHHL_30_1798726462",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:22Z",
+        "volumeUsd": 824291.8635238502
+      },
+      {
+        "id": "solana_488223161_4joMsD96MArEXqYvq5rLHU6j6jLwzfjCd5aEmyPJdKY5xWZemFJFmySzq3Z71B4M1c96tGdsyevxThy4iDGQgQLK_20_1798726462",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:22Z",
+        "volumeUsd": 948.061540538475
+      },
+      {
+        "id": "solana_488223161_2iNwpGVpJPXPWA3QAtQ7H2x6GYCxXgm3hfCCwmek9u5Kzu6cdvYGqMppiYwdhMWRS3E42dfrASiWgjibTXHdYcLv_20_1798726462",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:14:22Z",
+        "volumeUsd": 799.4493962294804
+      },
+      {
+        "id": "solana_488222490_2uQPh64qSvYkwTcdAembvEuhczoPG3gTAUA4rCY4XPAbhWwGvi9BZdERLYyb6WzdA1wtMDTCdoExdNph4QkPhMBv_40_1798726316",
+        "kind": "add",
+        "observedAt": "2026-12-31T14:11:56Z",
+        "volumeUsd": 752.6715876058151
+      },
+      {
+        "id": "solana_488222429_Etb8GsGBRqJAp744fb4GsWa6F7gAZorYajvreNU8rjZz4yPkn4Fj2Fhft7MQeHZpwbeG5eLtWR1UvsuYdgmMN6t_90_1798726302",
+        "kind": "add",
+        "observedAt": "2026-12-31T14:11:42Z",
+        "volumeUsd": 6.22591206033547
+      },
+      {
+        "id": "solana_488222414_65JV8CUNcsfwS7vNrspRbjPPkXheU2S4KbNEaAuNiLA37F6c7P1LDGzyxCrxpQMMQW9SR8hto3MEH85LDJTvG6Pn_40_1798726299",
+        "kind": "add",
+        "observedAt": "2026-12-31T14:11:39Z",
+        "volumeUsd": 751.9884175151931
+      },
+      {
+        "id": "solana_488222308_4R53RM3usx95psAFKC4wCZmB75xzjshkS9EZKwyVHYA5Dr6xbX46msnEntQC5PkE9FcRFp7YUrrZgXE49QGbch3z_20_1798726277",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:11:17Z",
+        "volumeUsd": 94.06680091076699
+      },
+      {
+        "id": "solana_488222308_3rmRogfASiT4yzW7ivCab7DEgbMx2XcKS4Bwn1eD16JXqyVpnnTUrhhsaCE66Fn6VM2geGP6JigKaGXQibKCeXAD_20_1798726277",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:11:17Z",
+        "volumeUsd": 107.56919716243738
+      },
+      {
+        "id": "solana_488222307_5JGVvmDhjXpcpf3UWghmLsBvAJuoWhf55rUMgFPa3EioAtMSsXF6wnGJP755F5KDCeBUaLUKj8GKcCWb1LkdjjWe_20_1798726276",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:11:16Z",
+        "volumeUsd": 99.7722962089767
+      },
+      {
+        "id": "solana_488222306_oFgk7RHfkBDkceZbGBGJCqFhkhSVuRJmSXQzJUVotda24k1MajusSXNE5CYjx8e5WAp4kD3hG1PgdBhB5CDTi3W_30_1798726276",
+        "kind": "remove",
+        "observedAt": "2026-12-31T14:11:16Z",
+        "volumeUsd": 15.525888146103606
+      }
+    ]
+  },
+  "search_F5unn2bLmvsvYVCtgT9Qbnw2fDam1rZ1cTYHawkLN95P_1798694634325": {
+    "scope": "solana",
+    "coverage": "page",
+    "asOf": "2026-12-31T14:30:24.708Z",
+    "attribution": "Data by Coingecko API",
+    "nextCursor": null,
+    "items": []
+  }
+}

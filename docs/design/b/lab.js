@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const groups = ['On the wall','New','Trading'];
 // Each demo owns its gestures and styles. The gallery owns browsing and review.
 const entries = [
-  ['BActivity',1,'Tap a token or compare the two PRIME/SOL snapshots.','Public Solana activity and market sentiment from 31 December 2026.'],
+  ['BActivity',1,'Compare sector turnover, open P27/SOL or jump to the feed.','Overview from 31 December 2026. The feed checks for new observations while visible.'],
   ['BCalendar',1,'Tap a release or search for CPI, payrolls or the Fed.','MyBoon calendar snapshot from 31 December 2026, India time.'],
   ['BStory2',1,'Pick a market and tap Act.','December 22 Zcash story with a 15-minute market chart.'],
   ['BStory',1,'Drag the Zcash chart to rewind the story.','Rewind to 20:00 UTC. What could you tell about the rally at that point?'],
