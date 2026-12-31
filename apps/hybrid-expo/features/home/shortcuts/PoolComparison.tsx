@@ -12,7 +12,7 @@ import type { ShortcutSection } from './types';
 
 const c = tokens.colors;
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact',
-  maximumFractionDigits: 2 });
+  minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const time = (ms: number) => new Date(ms).toLocaleString(undefined,
   { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 

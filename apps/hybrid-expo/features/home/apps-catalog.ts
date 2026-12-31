@@ -4,9 +4,9 @@ export const catalog = [
   { task: 'Trade', id: 'phoenix', name: 'Phoenix', purpose: 'Trade perpetual futures', route: '/markets/phoenix' },
   { task: 'Predict', id: 'polymarket', name: 'Polymarket', purpose: 'Explore event outcomes', route: '/markets/polymarket' },
   { task: 'Earn', id: 'meteora', name: 'Meteora', purpose: 'Provide liquidity in a price range', route: '/markets/meteora' },
-  { task: 'Earn', id: 'orca', name: 'Orca', purpose: 'Explore Whirlpools (read only)', route: '/markets/orca' },
-  { task: 'Earn', id: 'raydium', name: 'Raydium', purpose: 'Browse CLMM pools (read only)', route: '/markets/raydium' },
-  { task: 'Earn', id: 'kamino', name: 'Kamino', purpose: 'Check supply rates (read only)', route: '/markets/kamino' },
+  { task: 'Earn', id: 'orca', name: 'Orca', purpose: 'Explore Whirlpools (Read only)', route: '/markets/orca' },
+  { task: 'Earn', id: 'raydium', name: 'Raydium', purpose: 'Browse CLMM pools (Read only)', route: '/markets/raydium' },
+  { task: 'Earn', id: 'kamino', name: 'Kamino', purpose: 'Check supply rates (Read only)', route: '/markets/kamino' },
 ] as const;
 
 export type CatalogEntry = typeof catalog[number];
