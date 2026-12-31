@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { AccessibilityInfo, AppState, findNodeHandle, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { FeedSheet } from './ui/FeedSheet';
 import { useRouter } from 'expo-router';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { SvgXml } from 'react-native-svg';
@@ -9,7 +10,7 @@ import { POLYMARKET_REQUIREMENT, POLYGON_CHAIN_ID } from '@/features/chain/chain
 import { METEORA_MARK_SVG, PHOENIX_MARK_SVG, POLYMARKET_MARK_SVG } from '../../home/marketBrandAssets';
 import { PACIFIC_ENV } from '../../perps/pacific.config';
 import { FEED_TOKENS } from '../feed-design';
-import { storyAssetKey } from '../feed-market';
+import { isCurrentStoryAsset, storyAssetKey } from '../feed-market';
 import { destinationPath, type Destinations } from '../latest-destination-model';
 import { fetchStoryDetail, fetchStoryItemResponse, StoryRequestError } from '../stories.api';
 import {
@@ -18,6 +19,7 @@ import {
 import { readFeed } from '../use-replay';
 
 type Props = {
+  children?: ReactNode;
   slug: string; entityId: string; itemId?: string; context?: StoryActionContext;
   active: boolean; revision: number;
 };
@@ -40,7 +42,10 @@ export function StoryActionFooter(props: Props) {
   // instrument. The report list itself stays mounted when a venue opens.
   const key = JSON.stringify([props.slug, props.entityId, props.itemId, props.context, props.revision,
     wallet.sessionKey, polygon.privyOwner, account?.address, access]);
-  return <ActionStrip key={key} {...props} access={access} />;
+  return <View style={styles.footer}>
+    {props.children}
+    <ActButton key={key} {...props} access={access} />
+  </View>;
 }
 
 async function stillPublic({ slug, entityId, itemId, context }: Props, signal: AbortSignal) {
@@ -60,23 +65,38 @@ async function stillPublic({ slug, entityId, itemId, context }: Props, signal: A
     link.observedAt === selected.observedAt && link.expiresAt === selected.expiresAt;
 }
 
-function ActionStrip(props: Props & { access: StoryAccess }) {
+function ActButton(props: Props & { access: StoryAccess }) {
   const { slug, entityId, itemId, context, active, access } = props;
   const router = useRouter();
+  const { height } = useWindowDimensions();
+  const [visible, show] = useState(false);
+  const act = useRef<View>(null);
   const [targets, setTargets] = useState<StoryTarget[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'checking'>('loading');
-  const request = useRef<AbortController | null>(null);
+  const request = useRef<{ controller: AbortController; navigating: boolean } | null>(null);
   const live = useRef(false);
   const asset = reviewedStoryAsset(context);
   const enabled = !!entityId && (access.polygon || (access.solana && !!asset)) &&
     (!context || (context.entityId === entityId && context.itemId === itemId));
+
+  const dismiss = () => {
+    // A close can arrive before React commits the pending tap's status.
+    if (request.current?.navigating) {
+      request.current.controller.abort();
+      request.current = null;
+      setStatus('ready');
+    }
+    show(false);
+    const node = act.current && findNodeHandle(act.current);
+    if (node) AccessibilityInfo.setAccessibilityFocus(node);
+  };
 
   async function refresh(choice?: StoryTarget) {
     if (!live.current || request.current || !enabled || AppState.currentState !== 'active' ||
         (choice && choice.expires <= Date.now())) return;
     const controller = new AbortController();
     const { signal } = controller;
-    request.current = controller;
+    request.current = { controller, navigating: !!choice };
     setStatus(choice ? 'checking' : 'loading');
     let opened = false;
     try {
@@ -93,12 +113,14 @@ function ActionStrip(props: Props & { access: StoryAccess }) {
           !Number.isFinite(Date.parse(data.asOf)) || Math.abs(Date.now() - Date.parse(data.asOf)) > 60_000)) {
         throw new Error('Invalid action response');
       }
-      const next = data ? storyTargets(reviewedStoryAsset(context), data, access) : [];
+      const next = data && (!context || isCurrentStoryAsset(context.link, Date.now()))
+        ? storyTargets(reviewedStoryAsset(context), data, access) : [];
       setTargets(next);
       setStatus(data?.partial ? 'error' : 'ready');
       const target = choice && next.find(row => row.identity === choice.identity);
-      if (target && !signal.aborted && live.current && AppState.currentState === 'active') {
+      if (target && choice && choice.expires > Date.now() && !signal.aborted && live.current && AppState.currentState === 'active') {
         router.push(target.route);
+        show(false);
         opened = true; // Keep the lock until the screen loses focus.
         setStatus('checking');
       }
@@ -109,20 +131,24 @@ function ActionStrip(props: Props & { access: StoryAccess }) {
         setStatus('ready');
       } else setStatus('error');
     } finally {
-      if (!opened && request.current === controller) request.current = null;
+      if (!opened && request.current?.controller === controller) request.current = null;
     }
   }
+
+  const refreshOnFocus = useRef(refresh);
+  useLayoutEffect(() => { refreshOnFocus.current = refresh; });
 
   useLayoutEffect(() => {
     function stop() {
       live.current = false;
-      request.current?.abort();
+      request.current?.controller.abort();
       request.current = null;
     }
     function resume(state: string) {
       stop();
       live.current = active && state === 'active';
-      if (live.current) void refresh();
+      if (live.current) void refreshOnFocus.current();
+      else show(false);
     }
     resume(AppState.currentState);
     const sub = AppState.addEventListener('change', resume);
@@ -140,49 +166,59 @@ function ActionStrip(props: Props & { access: StoryAccess }) {
 
   const busy = status === 'loading' || status === 'checking';
   const failed = enabled && status === 'error';
-  return <View style={styles.footer}>
-    <View style={styles.heading}>
-      <Text accessibilityRole="header" style={styles.title}>Take action</Text>
-      {failed ? <Pressable accessibilityRole="button" accessibilityLabel="Retry actions"
-        hitSlop={10} onPress={() => void refresh()}><Text style={styles.retry}>Retry</Text></Pressable> : null}
-    </View>
-    {!enabled || (!targets.length && status === 'ready') ? <Text style={styles.status}>No actions available</Text>
-      : !targets.length ? <Text style={styles.status}>{failed ? 'Actions unavailable' : 'Checking actions…'}</Text>
-      : <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.scroller}
-        contentContainerStyle={styles.row}>
-        {targets.map(target => {
-          const id = target.app;
-          const detail = id === 'polymarket' || id === 'meteora' ? target.label
-            : id === 'phoenix' ? asset?.symbol + '-PERP' : asset?.symbol;
-          return <Pressable key={target.identity} accessibilityRole="button" disabled={busy || !active}
-            accessibilityState={{ disabled: busy || !active }} accessibilityLabel={names[id] + ', ' + detail}
-            style={[styles.action, busy && styles.busy]} onPress={() => void refresh(target)}>
-            {id === 'swap' || id === 'spot'
-              ? <MaterialIcons name={id === 'spot' ? 'show-chart' : 'swap-horiz'} color={c.accent} size={21} />
-              : <SvgXml width={21} height={21} xml={brands[id]} />}
-            <View style={styles.description}>
-              <Text style={styles.name}>{names[id]}</Text>
-              <Text style={styles.detail} numberOfLines={1}>{detail}</Text>
-            </View>
-          </Pressable>;
-        })}
-      </ScrollView>}
-  </View>;
+  return <>
+    <Pressable ref={act} accessibilityRole="button" accessibilityLabel="Act" accessibilityState={{ expanded: visible }}
+      disabled={!active || status === 'checking'} style={styles.act} onPress={() => show(true)}>
+      <Text style={styles.actLabel}>Act</Text>
+    </Pressable>
+    {visible ? <FeedSheet visible onClose={dismiss} detail={{ maxHeight: height * .8, toolbar:
+      <View style={styles.heading}>
+        <Text accessibilityRole="header" style={styles.title}>{context ? 'Act on ' + context.link.symbol : 'Act'}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close actions" style={styles.close} onPress={dismiss}>
+          <Text style={styles.title}>×</Text>
+        </Pressable>
+      </View> }}>
+      <View style={styles.options}>
+        {failed ? <Pressable accessibilityRole="button" accessibilityLabel="Retry actions" style={styles.action}
+          onPress={() => void refresh()}><Text style={styles.retry}>Retry</Text></Pressable> : null}
+        {!enabled || (!targets.length && status === 'ready') ? <Text style={styles.status}>No actions available</Text>
+          : !targets.length ? <Text style={styles.status}>{failed ? 'Actions unavailable' : 'Checking actions…'}</Text>
+          : targets.map(target => {
+            const id = target.app;
+            const detail = id === 'polymarket' || id === 'meteora' ? target.label
+              : id === 'phoenix' ? asset?.symbol + '-PERP' : asset?.symbol;
+            return <Pressable key={target.identity} accessibilityRole="button" disabled={busy || !active}
+              accessibilityState={{ disabled: busy || !active }} accessibilityLabel={names[id] + ', ' + detail}
+              style={[styles.action, busy && styles.busy]} onPress={() => void refresh(target)}>
+              {id === 'swap' || id === 'spot'
+                ? <MaterialIcons name={id === 'spot' ? 'show-chart' : 'swap-horiz'} color={c.accent} size={26} />
+                : <SvgXml width={26} height={26} xml={brands[id]} />}
+              <View style={styles.description}>
+                <Text style={styles.name}>{names[id]}</Text>
+                <Text style={styles.detail}>{detail}</Text>
+              </View>
+              <Text style={styles.title}>›</Text>
+            </Pressable>;
+          })}
+      </View>
+    </FeedSheet> : null}
+  </>;
 }
 
 const styles = StyleSheet.create({
-  footer: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, gap: 8, minHeight: 98,
-    borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: c.ground },
-  heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { color: c.text, fontSize: 16, fontWeight: '700' },
-  status: { fontSize: 14, color: c.textDim, paddingVertical: 10 },
-  retry: { color: c.accent, fontSize: 14, fontWeight: '600' },
-  scroller: { flexGrow: 0 },
-  row: { gap: 8 },
-  action: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 50,
-    paddingHorizontal: 12, paddingVertical: 6, backgroundColor: c.card, borderRadius: 8 },
-  description: { gap: 2, maxWidth: 160 },
-  name: { fontSize: 14, fontWeight: '600', color: c.text },
-  detail: { fontSize: 12, color: c.textDim },
+  footer: { paddingHorizontal: 16, paddingVertical: 10, gap: 8, flexDirection: 'row', alignItems: 'center', backgroundColor: c.screen },
+  act: { minWidth: 102, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5,
+    borderRadius: 24, borderColor: c.accent },
+  actLabel: { fontSize: 19, color: c.accent, fontWeight: '800', letterSpacing: -.5 },
+  options: { paddingHorizontal: 16, paddingBottom: 32 },
+  heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
+  close: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  title: { color: c.text, fontSize: 23, fontWeight: '800', flexShrink: 1 },
+  status: { fontSize: 15, color: c.textDim, paddingVertical: 16 },
+  retry: { color: c.accent, fontSize: 15, fontWeight: '600' },
+  action: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 73, paddingVertical: 10, paddingHorizontal: 6 },
+  description: { flex: 1, gap: 2 },
+  name: { color: c.text, fontSize: 17, fontWeight: '700' },
+  detail: { color: c.textDim, fontSize: 14, lineHeight: 20 },
   busy: { opacity: 0.55 },
 });

@@ -1,6 +1,6 @@
 import { MarketCredit } from '@/components/MarketCredit';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'react-native';
 import { MarketChartToolbar } from '@/features/charts/market-chart-toolbar';
 import { StoryMarketPlot } from '@/features/charts/story-market-plot';
 import type { MarketChartMode } from '@/features/charts/market-chart.types';
@@ -15,6 +15,7 @@ import { clusterMarkers, containingCandle, firstLaterClose, rangeForEvent, repor
 import { chartKey, closedWindow, currentChart, matchingInstrument, storeMarkers, storeWindow, type ChartCache } from '../story-chart-cache';
 import { SegmentedTabs } from './ui/SegmentedTabs';
 import { FeedSectionState } from './feed-section-state';
+import { FeedSheet } from './ui/FeedSheet';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 
 const c = FEED_TOKENS.colors;
@@ -24,16 +25,31 @@ function dollars(value: number) {
 
 const noMarkers: StoryMarker[] = [];
 const noCandles: MarketCandle[] = [];
-export function StoryMarketsSection({ story, market, onMarketChange, refreshRevision = 0, selected, select, publish, openPost, active, onRetryQuote, reports }: {
-  story: StorySummary; market: StoryMarket; onMarketChange: (symbol: string) => void; refreshRevision?: number;
+const quarterHour = { interval: '15m', label: '15m', key: '15m', hours: 0.25, count: 96 };
+const readerRanges = [quarterHour, ...storyRanges];
+
+function CandleClock({ closeAt }: { closeAt: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.ceil((closeAt - now) / 1000);
+  if (seconds <= 0) return null;
+  const time = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+  return <Text style={styles.clock} accessibilityLabel={'Candle closes in ' + time}>{time}</Text>;
+}
+
+export function StoryMarketsSection({ readerMode, story, market, onMarketChange, refreshRevision = 0, selected, select, publish, openPost, active, onRetryQuote, reports }: {
+  readerMode?: boolean; story: StorySummary; market: StoryMarket; onMarketChange: (symbol: string) => void; refreshRevision?: number;
   selected: StoryMarker | null; select: (marker: StoryMarker | null) => void;
   publish: (markers: StoryMarker[]) => void; openPost: (id: string) => void; active: boolean;
   onRetryQuote?: (spot: boolean, current?: () => boolean) => void;
   reports?: ReportChart;
 }) {
   const spot = market.symbol.startsWith('coin:');
-  const ranges = spot ? spotRanges : storyRanges;
-  const [interval, setIntervalKey] = useState('1h');
+  const ranges = spot ? spotRanges : readerMode ? readerRanges : storyRanges;
+  const [interval, setIntervalKey] = useState(readerMode && !spot ? '15m' : '1h');
   const range = ranges.find(option => option.interval === interval) ?? spotRanges[0]!;
   const step = range.hours * 3600000;
   const [cache, setCache] = useState<ChartCache>(() => new Map());
@@ -45,6 +61,7 @@ export function StoryMarketsSection({ story, market, onMarketChange, refreshRevi
   const [retry, reload] = useState(0);
   const [markerRetry, reloadMarkers] = useState(0);
   const [width, setWidth] = useState(0);
+  const [inspected, inspect] = useState(-1);
   const [, tick] = useState(0);
   const [mode, setMode] = useState<MarketChartMode>('line');
   const now = Date.now();
@@ -162,6 +179,46 @@ export function StoryMarketsSection({ story, market, onMarketChange, refreshRevi
     if (next && next !== range) { if (!reports) select(null); setIntervalKey(next.interval); }
   };
 
+  if (readerMode && compatible) {
+    const readPoint = (e: GestureResponderEvent) => {
+      if (width <= 36 || !candles.length) return;
+      const t = Math.max(0, Math.min(1, (e.nativeEvent.locationX - 18) / (width - 36)));
+      inspect(Math.round(t * (candles.length - 1)));
+    };
+    const close = candles[inspected];
+    const caption = close ? dollars(close.close) + ' at ' + storyChartTime(close.timeMs + step, 'time') + ' UTC' : null;
+    const historyError = failedKey === key;
+    const markerError = requestMarkers && failedWindow === windowKey;
+    return <View style={styles.plot} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+      {chart || !historyError ? <StoryMarketPlot width={width} candles={candles} mode="line" step={step} loading={!chart}
+        formatTime={ms => storyChartTime(ms + step, 'time')} formatPrice={dollars} selectedAt={inspected} selectedGroup={group}
+        groups={groups.map(g => ({ at: g.at, count: g.items.length, accessibilityLabel: g.items.length > 1
+          ? 'Choose from ' + g.items.length + ' updates' : 'Open update at ' + reportTime(Date.parse(g.items[0]!.occurredAt)) }))}
+        onGroupPress={pressGroup} /> : null}
+      {chart ? <>
+        <View style={styles.inspect} onTouchStart={readPoint} onTouchMove={readPoint}
+          onTouchEnd={() => inspect(-1)} onTouchCancel={() => inspect(-1)} />
+        <View pointerEvents="none" style={styles.caption}>
+          {caption ? <Text style={styles.clock}>{caption}</Text>
+            : !spot && active && hasPrice && !historyError && Date.parse(chart.to) === period * step
+              ? <CandleClock key={period} closeAt={(period + 1) * step} /> : null}
+        </View>
+        <View pointerEvents="none" style={styles.credit}>
+          <MarketCredit style={styles.body} sources={spot ? 'coingecko' : 'Hyperliquid'} />
+        </View>
+      </> : null}
+      {historyError || markerError || failedItem || pending ? <View style={styles.notice}>
+        {pending ? <FeedSectionState title="Loading update" loading />
+          : failedItem ? <FeedSectionState title="This update is unavailable" onRetry={() => void choose(failedItem)} />
+          : <FeedSectionState title={historyError ? 'Price history unavailable' : 'Older updates unavailable'}
+              onRetry={() => historyError ? reload(n => n + 1) : reloadMarkers(n => n + 1)} />}
+      </View> : null}
+      {choices.length > 0 ? <FeedSheet visible onClose={() => setChooser(undefined)}>
+        <ReportChartEvent choices={choices} selected={selectedReport} missing={!event} choose={choose}
+          dismiss={() => setChooser(undefined)} />
+      </FeedSheet> : null}
+    </View>;
+  }
   if (!compatible) return <FeedSectionState title="Price unavailable" />;
   return <View style={styles.section}>
     {!reports?.instrument && story.markets.length > 1 ? <View style={styles.tabs}>
@@ -241,6 +298,11 @@ const styles = StyleSheet.create({
   body: { color: c.textDim, fontSize: 12, lineHeight: 18, fontWeight: '400' },
   retry: { color: c.accent, fontSize: 12, fontWeight: '600', lineHeight: 18 },
   close: { paddingHorizontal: 12, color: c.accent, fontSize: 12, fontWeight: '600', lineHeight: 18 },
+  inspect: { position: 'absolute', top: 0, right: 0, left: 0, height: 164 },
+  caption: { position: 'absolute', right: 16, top: 4, backgroundColor: c.ground, paddingHorizontal: 4 },
+  credit: { position: 'absolute', left: 12, top: 4 },
+  clock: { color: c.textDim, fontVariant: ['tabular-nums'], fontSize: 12 },
+  notice: { position: 'absolute', top: 30, left: 12, right: 12, backgroundColor: c.ground },
   plot: { minHeight: 232, justifyContent: 'center' },
   events: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 12 },
   pending: { height: 10, width: '35%', backgroundColor: c.lift, borderRadius: 4 },
