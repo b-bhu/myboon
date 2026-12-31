@@ -47,21 +47,21 @@ body:has(dialog[open]){overflow:hidden}
 .story-study{--story-height:592px}
 .story-study .stage{padding:8px}
 #focus .story-study{--story-height:clamp(364px,100dvh - 150px,758px)}
-#focus :is(.story-study,.mosaic-study,.calendar-study) :is(.hint,h2),dialog:has(.story-study,.mosaic-study,.calendar-study) #note{display:none}
-dialog:has(.story-study,.mosaic-study,.calendar-study) .controls{height:46px;gap:1px;padding:0 6px}
-dialog:has(.story-study,.mosaic-study,.calendar-study) #position{font-size:0;letter-spacing:0}
-dialog:has(.story-study,.mosaic-study,.calendar-study) #position::before{content:attr(data-study-name);color:var(--bone);text-transform:none;font:650 15px var(--sans)}
-#focus :is(.story-study,.mosaic-study,.calendar-study) .caption{margin:0;position:absolute;right:54px;top:3px}
+#focus :is(.story-study,.mosaic-study,.calendar-study,.activity-study) :is(.hint,h2),dialog:has(.story-study,.mosaic-study,.calendar-study,.activity-study) #note{display:none}
+dialog:has(.story-study,.mosaic-study,.calendar-study,.activity-study) .controls{height:46px;gap:1px;padding:0 6px}
+dialog:has(.story-study,.mosaic-study,.calendar-study,.activity-study) #position{font-size:0;letter-spacing:0}
+dialog:has(.story-study,.mosaic-study,.calendar-study,.activity-study) #position::before{content:attr(data-study-name);color:var(--bone);text-transform:none;font:650 15px var(--sans)}
+#focus :is(.story-study,.mosaic-study,.calendar-study,.activity-study) .caption{margin:0;position:absolute;right:54px;top:3px}
 @media(max-width:490px) {
-  dialog:has(.story-study,.mosaic-study,.calendar-study){width:100%;max-width:100%;border-radius:16px}
+  dialog:has(.story-study,.mosaic-study,.calendar-study,.activity-study){width:100%;max-width:100%;border-radius:16px}
   #focus .story-study .stage{padding:0}
   #focus .story-study{--story-height:clamp(364px,100dvh - 138px,790px)}
 }
 .mosaic-study{--mosaic-height:516px}
-.calendar-study{--calendar-height:592px}
-.calendar-study .stage{padding:6px 0}
-#focus .calendar-study{--calendar-height:clamp(220px,100dvh - 84px,810px)}
-#focus .calendar-study .stage{min-height:0;padding:0}
+.calendar-study,.activity-study{--calendar-height:592px;--activity-height:var(--calendar-height)}
+:is(.calendar-study,.activity-study) .stage{padding:6px 0}
+#focus :is(.calendar-study,.activity-study){--calendar-height:clamp(220px,100dvh - 84px,810px)}
+#focus :is(.calendar-study,.activity-study) .stage{min-height:0;padding:0}
 .mosaic-study .stage{padding:10px}
 #focus .mosaic-study{--mosaic-height:clamp(230px,100dvh - 114px,800px)}
 #focus .mosaic-study .stage{min-height:0}
