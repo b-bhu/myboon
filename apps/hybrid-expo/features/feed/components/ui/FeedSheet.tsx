@@ -45,6 +45,8 @@ const CLOSE_DRAG_VELOCITY = 0.8;
 interface FeedSheetProps {
   visible: boolean;
   reducedMotion?: boolean;
+  /** The caller supplies one retained scroll surface per page of a nested reader. */
+  ownsScroll?: boolean;
   /** Fit the body up to this height, keeping the toolbar outside the scroll view. */
   detail?: { toolbar: ReactNode; maxHeight: number };
   onClose: () => void;
@@ -146,7 +148,7 @@ function SheetGrabber({ style }: SheetGrabberProps) {
  * or dragging the grabber area down at least 80px (or a fast 0.8 vy flick);
  * shorter drags spring back.
  */
-export function FeedSheet({ visible, reducedMotion, detail, onClose, children }: FeedSheetProps) {
+export function FeedSheet({ visible, reducedMotion, detail, onClose, children, ownsScroll }: FeedSheetProps) {
   const systemReducedMotion = useMaybeReducedMotion();
   const reduced = reducedMotion ?? systemReducedMotion;
   // Android recreates the dialog if animationType changes while it is visible.
@@ -181,6 +183,8 @@ export function FeedSheet({ visible, reducedMotion, detail, onClose, children }:
       },
       onPanResponderRelease: (_event, gesture) => {
         if (gesture.dy > CLOSE_DRAG_DISTANCE || gesture.vy > CLOSE_DRAG_VELOCITY) {
+          // A nested reader can go back without dismissing this dialog.
+          if (ownsScroll) translateY.setValue(0);
           onCloseRef.current();
           return;
         }
@@ -217,7 +221,7 @@ export function FeedSheet({ visible, reducedMotion, detail, onClose, children }:
             <SheetGrabber style={styles.grabber} testID="feed-sheet-grabber" />
           </View>
           {detail?.toolbar}
-          <ScrollView ref={scroll} style={detail ? styles.detailScroll : undefined}
+          {ownsScroll ? children : <ScrollView ref={scroll} style={detail ? styles.detailScroll : undefined}
             onLayout={restoreOffset} onContentSizeChange={restoreOffset}
             onScrollBeginDrag={() => { restoring.current = 0; }}
             onScroll={event => {
@@ -229,7 +233,7 @@ export function FeedSheet({ visible, reducedMotion, detail, onClose, children }:
             }} scrollEventThrottle={16}
             contentContainerStyle={detail ? undefined : styles.content} showsVerticalScrollIndicator={false}>
             {children}
-          </ScrollView>
+          </ScrollView>}
         </Animated.View>
       </View>
     </Modal>

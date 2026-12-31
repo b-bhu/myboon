@@ -1,15 +1,16 @@
 import { MarketCredit } from '@/components/MarketCredit';
 import { ActivityMacro } from './components/activity-macro';
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import type { ActivityEvent } from '@myboon/shared/activity-engine';
+import type { ActivityEvent, ActivityPage } from '@myboon/shared/activity-engine';
 import { validMint, tokenRoute } from '../token-detail/state';
 import { FEED_COLORS as c } from './feed.constants';
 import { WalletRows } from './components/activity-wallet';
 import { formatFeedUsd } from './feed-format';
 import { ActivityHeatmap } from './components/activity-heatmap';
-import { HEATMAP_INTERVALS, type HeatmapInterval } from './token-heatmap.types';
+import { HEATMAP_INTERVALS, type HeatmapInterval, type HeatmapToken } from './token-heatmap.types';
+import { heatmapRows, heatmapCoverage, layoutVolumeTreemap, formatHeatmapChange } from './token-heatmap-layout';
 import { useTokenHeatmap } from './use-token-heatmap';
 import { fetchWalletActivity } from './wallet-activity.api';
 import type { WalletActivityResult } from './wallet-activity.types';
@@ -17,17 +18,20 @@ import { readFeed } from './use-replay';
 
 import { isActivityPage, visibleSample, type Data, type Item, type Liquidity } from './activity-data';
 
-import { ActivityTimeline } from './components/activity-timeline';
+import { ActivityTimeline, SectorChart } from './components/activity-timeline';
+import { activityStamp, clean, compactAmount, eventLiquidityPath, openedPool, sameMovementSample } from './activity-presentation';
 import { ActivityEventSheet } from './components/activity-event';
+import { FeedSheet } from './components/ui/FeedSheet';
 
 const Active = createContext(false);
+const noTokens: HeatmapToken[] = [];
 
 // Hosts without navigation focus events use the mounted screen and its active tab gate.
 const useScreenFocusEffect = useFocusEffect ?? function useMountedFocus(effect: () => void | (() => void)) {
   useEffect(() => effect(), [effect]);
 };
 const short = (id: string) => id.slice(0,4) + '…' + id.slice(-4);
-const when = (s?: string | null) => s && Number.isFinite(Date.parse(s)) ? new Date(s).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const when = (s?: string | null) => s && Number.isFinite(Date.parse(s)) ? activityStamp(s) : '';
 function usd(v?: number | null) {
   return v == null || !Number.isFinite(v) ? '—' : '$' + v.toLocaleString(undefined,{maximumFractionDigits:2});
 }
@@ -81,11 +85,21 @@ function Remote<T>({ path, children, read }: {
 }
 // Keep earlier pages visible while loading or retrying a continuation.
 // The parent keys each list by its source so cursors never cross pools or sectors.
-function usePages<T extends Data | Liquidity>(path: string) {
-  const active = useContext(Active);
+function usePages<T extends Data | Liquidity>(path: string, enabled?: boolean, sampleKey = path) {
+  const focused = useContext(Active);
+  const active = enabled ?? focused;
+  const [key, setKey] = useState(sampleKey);
   const [pages, setPages] = useState<T[]>([]);
   const [error, fail] = useState(false);
   const [request, start] = useState<{ cursor?: string } | null>({});
+  // The featured pool is shared between the overview and its detail. Never
+  // pass a previous event's continuation to a newly selected pool.
+  if (key !== sampleKey) {
+    setKey(sampleKey);
+    setPages([]);
+    fail(false);
+    start({});
+  }
   useEffect(() => {
     if (!active || !request) return;
     const controller = new AbortController();
@@ -119,16 +133,22 @@ function usePages<T extends Data | Liquidity>(path: string) {
 function Movements({pool, eventId}:{pool:string; eventId?:string}) {
   const path = '/market/discovery/solana/' + encodeURIComponent(pool) + '/liquidity'
     + (eventId ? '?eventId=' + encodeURIComponent(eventId) : '');
-  const {pages, last, controls} = usePages<Liquidity>(path);
+  return <MovementList {...usePages<Liquidity>(path)} />;
+}
+
+function MovementList({pages, last, controls}: ReturnType<typeof usePages<Liquidity>>) {
   if (!last) return controls;
   if (last.coverage === 'unsupported') return <Text style={s.meta}>Liquidity events unsupported for this pool</Text>;
   const items = new Map(pages.flatMap(page => page.items.map(event => [event.id, event] as const)));
   const incomplete = pages.some(page => page.coverage === 'partial');
   return <>
-    <Text style={s.meta}>Liquidity events · {when(pages[0].asOf)}</Text>
-    {[...items.values()].map(event => <Text key={event.id} style={s.meta}>
-      {event.kind === 'add' ? 'Added' : 'Removed'} · {usd(event.volumeUsd)} · {when(event.observedAt)}
-    </Text>)}
+    <Text style={s.meta}>Sample at {when(pages[0].asOf)}</Text>
+    <View style={s.wrap}>{[...items.values()].map(event => <View key={event.id} style={s.movement}>
+      <Text style={[s.value, event.kind === 'add' ? s.mint : s.removal]}>
+        {event.kind === 'add' ? 'Added' : 'Removed'} {event.volumeUsd == null ? 'Amount unavailable' : usd(event.volumeUsd)}
+      </Text>
+      <Text style={s.meta}>{when(event.observedAt)}</Text>
+    </View>)}</View>
     {incomplete ? <Text style={s.meta}>Event coverage incomplete</Text>
       : !items.size && !last.nextCursor && <Text style={s.meta}>No liquidity events in this sample</Text>}
     {controls}
@@ -152,7 +172,7 @@ function PoolList({path}:{path:string}) {
   </>;
 }
 
-function EventExploration({event}: {event: ActivityEvent}) {
+function EventExploration({event, movements}: {event: ActivityEvent; movements?: ReactNode}) {
   const [sector, select] = useState<string>();
   if (event.kind === 'sectors') {
     const options = event.sectors?.filter(row => row.categoryId);
@@ -170,7 +190,7 @@ function EventExploration({event}: {event: ActivityEvent}) {
     return <Text style={s.meta}>Liquidity events unavailable for this venue</Text>;
   }
   return <Section title="Pool liquidity events">
-    <Movements pool={event.pool} eventId={event.id} />
+    {movements ?? <Movements pool={event.pool} eventId={event.id} />}
   </Section>;
 }
 
@@ -273,12 +293,102 @@ function CategoryList({path}:{path:string}){
     <MarketCredit style={s.meta} sources={data.attribution} />
   </>}</Remote>;
 }
+type ReaderPage = { kind: 'volume' } | { kind: 'token' | 'event'; id: string };
+
+function TokenVolume({tokens, interval, open}: {
+  tokens: HeatmapToken[]; interval: HeatmapInterval; open: (mint: string) => void;
+}) {
+  const rows = heatmapRows(tokens);
+  const { source, volumeOnly } = heatmapCoverage(tokens);
+  return <>
+    <Text style={s.text}>Ranked by {interval} volume in this Solana sample.</Text>
+    {!volumeOnly && source !== 'mixed' && <Text style={s.meta}>
+      {source === 'top pool' ? 'Percentages show price change in each token’s top pool.' : 'Percentages show token price change.'}
+    </Text>}
+    {rows.map(({token, mint}, index) => <Pressable key={token.address} accessibilityRole="button"
+      style={s.token} onPress={() => open(token.address)}>
+      <View style={[s.volumeBar, {width: `${100 * token.volumeUsd / (rows[0].token.volumeUsd || 1)}%`}]} />
+      <View style={s.wrap}>
+        <Text style={s.meta}>{index + 1}</Text>
+        <Text style={[s.value, s.grow]}>{token.symbol}</Text>
+        <Text style={s.value}>{compactAmount(token.volumeUsd)}</Text>
+        {token.priceChangePct != null && <Text style={token.priceChangePct < 0 ? s.removal : s.mint}>
+          {formatHeatmapChange(token.priceChangePct)}
+        </Text>}
+      </View>
+      {(mint || token.volumeScope === 'sampled pools' || (source === 'mixed' && token.priceChangePct != null)) && <Text style={s.meta}>
+        {[mint, token.volumeScope === 'sampled pools' && 'Pool sample volume', source === 'mixed' && token.priceChangePct != null &&
+          (token.changeScope === 'top pool' ? 'Top-pool price change' : 'Token price change')].filter(Boolean).join(' / ')}
+      </Text>}
+    </Pressable>)}
+  </>;
+}
+
+function TokenReading({address, tokens, interval, events, open, onEvent}: {
+  address: string; tokens: HeatmapToken[]; interval: HeatmapInterval; events: ActivityEvent[];
+  open: (address: string) => void; onEvent: (id: string) => void;
+}) {
+  const sorted = heatmapRows(tokens);
+  const index = sorted.findIndex(row => row.token.address === address);
+  const token = sorted[index]?.token;
+  const links = events.filter(event => event.mint === address);
+  return <>
+    {token ? <>
+      <Text accessibilityRole="header" style={s.display}>{token.name}</Text>
+      <Text style={[s.display, s.mint]}>{compactAmount(token.volumeUsd)}</Text>
+      <Text style={s.text}>{interval} {token.volumeScope === 'sampled pools' ? 'sampled pool' : 'token'} volume for {token.symbol},
+        ranked #{index + 1} of {tokens.length} in the Solana sample.</Text>
+      <View style={s.rank}>{sorted.map(row => <View key={row.token.address} style={[s.rankBar, {
+        height: 54 * row.token.volumeUsd / (sorted[0].token.volumeUsd || 1),
+        backgroundColor: row.token.address === address ? '#5CE3C0' : c.borderSoft,
+      }]} />)}</View>
+      {token.priceUsd != null && <Text style={s.text}>Price {formatFeedUsd(token.priceUsd)}</Text>}
+      {token.priceChangePct != null && <Text style={s.text}>
+        {token.changeScope === 'top pool' ? 'Top-pool' : 'Token'} price change over {interval} {formatHeatmapChange(token.priceChangePct)}
+      </Text>}
+      {token.marketCapUsd != null && <Text style={s.meta}>Market cap {compactAmount(token.marketCapUsd)}</Text>}
+    </> : <Text style={s.text}>Token unavailable in this sample</Text>}
+    {!!links.length && <Text style={s.title}>Pool activity</Text>}
+    {links.map(event => <Pressable key={event.id} accessibilityRole="button" onPress={() => onEvent(event.id)} style={s.link}>
+      <Text style={s.value}>{clean(event.headline)}</Text>
+      <Text style={s.meta}>{activityStamp(event.observedAt)}</Text>
+    </Pressable>)}
+    {!!tokenRoute(address) && <Pressable accessibilityRole="button" onPress={() => open(address)} style={s.link}>
+      <Text style={s.mint}>Token details and chart →</Text>
+    </Pressable>}
+    <Text selectable style={s.meta}>Token mint {address}</Text>
+  </>;
+}
+
 export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
   active: boolean; mint?: string; eventId?: string; onOpenEvent?: (id?: string) => void;
 }){
   const [selected, setSelected] = useState<string | undefined>(eventId);
   const id = onOpenEvent ? eventId : selected;
   const choose = onOpenEvent ?? setSelected;
+  const [history, setHistory] = useState<ReaderPage[]>([]);
+  const push = (page: ReaderPage) => setHistory(previous => {
+    if (page.kind === 'event' && page.id === id) return [];
+    const index = previous.findIndex(entry => entry.kind === page.kind &&
+      (entry.kind === 'volume' || page.kind !== 'volume' && entry.id === page.id));
+    return index < 0 ? [...previous, page] : previous.slice(0, index + 1);
+  });
+  const back = () => setHistory(previous => previous.slice(0, -1));
+  const [samples, setSamples] = useState<{overview?: ActivityPage; page?: ActivityPage}>({});
+  const receive = useCallback((overview?: ActivityPage, page?: ActivityPage) => setSamples({overview, page}), []);
+  const observations = useMemo(() => Array.from(new Map([
+    ...(samples.page?.items ?? []), ...(samples.overview?.items ?? []),
+  ].map(e => [e.id, e])).values()), [samples]);
+  const opening = samples.overview?.items.find(e => openedPool(e));
+  const path = opening && eventLiquidityPath(opening);
+  const movements = usePages<Liquidity>(path ?? '', active && !!path, path && path + samples.overview?.asOf);
+  const sampleForPool = useMemo((): Liquidity | undefined => {
+    const first = movements.pages[0];
+    if (!first) return;
+    const items = new Map(movements.pages.flatMap(page => page.items.map(m => [m.id, m] as const)));
+    return { ...first, items: [...items.values()], nextCursor: movements.last?.nextCursor ?? null,
+      coverage: movements.pages.some(page => page.coverage === 'partial') ? 'partial' : first.coverage };
+  }, [movements.pages, movements.last]);
   const [interval,select]=useState<HeatmapInterval>('24h');
   const [opened,mark]=useState<string>();
   const router=useRouter();
@@ -297,18 +407,33 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
   }, []));
   const {data,load,error,loading}=useTokenHeatmap(interval,active,undefined,focus);
   const sample=visibleSample(data,interval,error,Date.now());
-  const tokens=sample?.tokens ?? [];
-  function open(address:string){
+  const tokens=sample?.tokens ?? noTokens;
+  const open = useCallback((address:string) => {
     const route=tokenRoute(address);
     if(route) router.push(route);
-  }
+  }, [router]);
   useEffect(()=>{
     if(active && !eventId && mint && mint!==opened && tokens.some(t=>t.address===mint)){
       mark(mint);
       open(mint);
     }
-  },[active,eventId,mint,opened,tokens]);
-  const header = <View style={s.page}>
+  },[active,eventId,mint,opened,tokens,open]);
+  const tokenDate = when(data?.fetchedAt);
+  const source = data?.source === 'jupiter' ? 'Jupiter' : data?.attribution;
+  const status = sample?.stale ? 'Saved sample' : data?.partial ? 'Partial sample' : 'Sample';
+  const tiles = layoutVolumeTreemap(tokens.slice().sort((a,b) => b.volumeUsd - a.volumeUsd).slice(0,5), 46, 38);
+  const volume = <Pressable accessibilityRole="button" style={s.volume} onPress={() => push({kind: 'volume'})}>
+    {!!tiles.length && <View style={s.mini}>{tiles.map(tile =>
+      <View key={tile.token.address} style={{ position: 'absolute', top: tile.y, left: tile.x, height: Math.max(0, tile.height - 2),
+        width: Math.max(0, tile.width - 2), borderRadius: 3, backgroundColor: tile.x ? '#47A4BA' : '#5CE3C0' }} />)}</View>}
+    <View style={s.grow}>
+      <Text style={s.value}>Token volume</Text>
+      <Text style={s.meta}>{tokens.length ? status + ' at ' + tokenDate : loading ? 'Loading…' : 'Sample unavailable'}</Text>
+      {!!tokens.length && <MarketCredit sources={source} style={s.meta} />}
+    </View>
+    <Text style={s.mint}>{tokens.length ? 'All ' + tokens.length : 'View'} ›</Text>
+  </Pressable>;
+  const heatmap = <View style={s.page}>
     <View style={s.row}>
     <Text style={[s.title, { fontSize: 16, flexShrink: 1 }]}>Solana heatmap</Text>
     <View style={{ flexDirection: 'row' }}>{HEATMAP_INTERVALS.map(i =>
@@ -319,11 +444,8 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
     </View>
     {tokens.length?<><ActivityHeatmap key={interval} tokens={tokens} interval={interval} stale={!!sample?.stale} open={open}/>
       {tokens.some(t=>t.volumeScope==='sampled pools')?<Text style={s.meta}>Sampled pool volume used where token totals are missing</Text>:null}
-      <MarketCredit style={s.meta} sources={data?.source === 'jupiter' ? 'Jupiter' : data?.attribution}
-        detail={(data?.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString(undefined, {hour:'numeric',minute:'2-digit'}) : '') + (data?.partial && !sample?.stale ? ' · Partial sample' : '')} />
     </>:loading?<View accessible accessibilityState={{busy:true}} accessibilityLabel="Loading heatmap" style={{height:260,borderRadius:8,backgroundColor:c.card}}/>:<Text style={s.meta}>{sample && data?.status==='ready'?'No volume in this interval':'Sample unavailable'}</Text>}
     {error||(!tokens.length&&!loading)||sample?.stale||data?.partial?<Chip label="Refresh sample" onPress={()=>void load()}/>:null}
-    <ActivityMacro active={active} />
   </View>;
   const attention = (open = false) => <Section title="Search interest vs turnover" open={open}>
     <Text style={s.meta}>Search rank is a snapshot. Turnover counts trades over the last 24 hours.</Text>
@@ -346,14 +468,62 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
     liquidity: <Section title="Explore pool liquidity">{pools}</Section>,
     sectors: <Section title="Browse sectors">{sectors}</Section>,
   };
+  const pages: ReaderPage[] = id ? [{kind: 'event', id}, ...history] : history;
+  const close = () => history.length ? back() : choose(undefined);
+  const eventSheet = (event: string, visible: boolean, nested: boolean) =>
+    <ActivityEventSheet inline nested={nested} id={event} active={visible} expectedMint={event === eventId ? mint : undefined}
+      onWithdrawn={event === eventId ? close : undefined} tokens={tokens} observations={observations}
+      onExploreToken={address => push({kind: 'token', id: address})}
+      sectorGraphic={(latest, prior) => <SectorChart latest={latest} prior={prior} />}
+      movements={event === opening?.id ? sampleForPool : undefined}
+      explore={observation => <EventExploration key={observation.id} event={observation}
+        movements={opening && sameMovementSample(opening, observation) ? <MovementList {...movements} /> : undefined} />}
+      close={close} open={open} />;
   return <Active.Provider value={active}><View style={{ flex: 1 }}>
-    <ActivityTimeline active={active} header={header} legacy={legacy} reports={reports} onOpenEvent={choose} />
-    {id && <ActivityEventSheet key={id} id={id} active={active} expectedMint={id === eventId ? mint : undefined}
-      onWithdrawn={id === eventId ? choose : undefined}
-      explore={event => <EventExploration key={event.id} event={event} />} close={() => choose(undefined)} open={open} />}
+    <ActivityTimeline active={active} header={<ActivityMacro active={active}/>} legacy={legacy} reports={reports}
+      inDetail={!!id || !!history.length} volume={volume} onSamples={receive} onOpenEvent={choose}
+      featured={opening ? {event: opening, sample: sampleForPool} : undefined} />
+    {!!pages.length && <FeedSheet ownsScroll visible={active} onClose={close}>
+      <View style={s.stack}>{pages.map((entry, index) => {
+        const visible = active && index === pages.length - 1;
+        const key = entry.kind + (entry.kind === 'volume' ? '' : entry.id);
+        return <ScrollView key={key} style={[s.pageLayer, !visible && s.covered]} contentContainerStyle={s.inset}
+          pointerEvents={visible ? 'auto' : 'none'} accessibilityElementsHidden={!visible}
+          importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'} showsVerticalScrollIndicator={false}>
+        {entry.kind === 'event' ? eventSheet(entry.id, visible, index > 0) : <View style={s.reader}>
+          <Pressable accessibilityRole="button" style={s.link} onPress={back}><Text style={s.mint}>← Back</Text></Pressable>
+          {!!tokenDate && <Text style={s.meta}>{status} at {tokenDate}</Text>}
+          {entry.kind === 'volume' ? <>
+            <Text accessibilityRole="header" style={s.display}>Token volume</Text>
+            <Section title="Solana heatmap and interval" open={!tokens.length}>{heatmap}</Section>
+            {!!tokens.length && <TokenVolume tokens={tokens} interval={interval} open={address => push({kind: 'token', id: address})} />}
+          </> : <TokenReading tokens={tokens} interval={interval} address={entry.id} events={observations}
+            open={open} onEvent={event => push({kind: 'event', id: event})} />}
+          <MarketCredit style={s.meta} sources={source} />
+        </View>}
+        </ScrollView>;
+      })}</View>
+    </FeedSheet>}
   </View></Active.Provider>;
 }
 const s=StyleSheet.create({
+  stack: { flex:1 },
+  pageLayer: { position:'absolute', top:0, bottom:0, left:0, right:0 },
+  covered: { opacity:0 },
+  inset: { paddingHorizontal:16, paddingBottom:24 },
+  mint: { color:'#5CE3C0', fontSize:15, fontWeight:'600' },
+  removal: { color:'#FF92A7', fontSize:15, fontWeight:'600' },
+  movement: { flexBasis:135, flexGrow:1, gap:3 },
+  reader: { gap:14, paddingBottom:24 },
+  display: { fontWeight:'800', color:c.text, fontSize:28, letterSpacing:-0.8 },
+  mini: { width:46, height:38 },
+  volume: { minHeight:56, flexDirection:'row', gap:10, alignItems:'center' },
+  token: { minHeight:44, justifyContent:'center', gap:4, padding:8 },
+  volumeBar: { position:'absolute', left:0, top:0, bottom:0, backgroundColor:c.cardActive, borderRadius:8 },
+  link: { minHeight:44, justifyContent:'center', gap:5 },
+  rank: { height:54, flexDirection:'row', alignItems:'flex-end', gap:3 },
+  rankBar: { flex:1, borderTopLeftRadius:3, borderTopRightRadius:3 },
+  grow: { flex:1 },
   period:{ minWidth: 38, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
   page:{gap:8},wrap:{flexDirection:'row',gap:8,flexWrap:'wrap'},
   title:{color:c.text,fontSize:18,fontWeight:'600'},panel:{backgroundColor:c.card,borderRadius:18,padding:16,gap:12},

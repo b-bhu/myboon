@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import type { ActivityKind, ActivityEvent, ActivityPage } from '@myboon/shared/activity-engine';
+import { acceptTimeline, type TimelineState } from './activity-data';
 
 export const filters = ['all', 'trades', 'wallets', 'liquidity', 'discovery', 'sectors', 'macro'] as const;
 export type Filter = ActivityKind | 'all';
@@ -16,6 +17,7 @@ function validEvent(e: ActivityEvent): boolean {
     || !['usd','rank','score','percent'].includes(e.metric.unit)
     || (e.metric.signed != null && typeof e.metric.signed !== 'boolean')
     || (e.symbol != null && !nonempty(e.symbol))
+    || [e.dex, e.pool, e.mint, e.quoteMint].some(value => value != null && !nonempty(value))
     || !Array.isArray(e.facts) || !e.facts.every(f => f && nonempty(f.label) && nonempty(f.value))) return false;
   if (e.sectors != null && (e.kind !== 'sectors' || !Array.isArray(e.sectors)
     || !e.sectors.every(row => row && nonempty(row.name)
@@ -40,19 +42,12 @@ export async function readEvent(id: string, signal: AbortSignal): Promise<Activi
   return event;
 }
 
-type State = {
-  page?: ActivityPage;
-  pending?: ActivityPage;
-  loading?: 'initial' | 'refresh' | 'more';
-  error?: 'legacy' | 'retry' | 'more' | 'expired';
-};
-
-export function useActivityTimeline(active: boolean, reading: { current: boolean }) {
+export function useActivityTimeline(active: boolean, reading: { current: boolean }, inDetail: { current: boolean }) {
   const [kind, setKind] = useState<Filter>('all');
-  const [state, set] = useState<State>({});
+  const [state, set] = useState<TimelineState>({});
   const current = useRef<AbortController | null>(null);
 
-  const load = useCallback(async (cursor?: string, background = false) => {
+  const load = useCallback(async (cursor?: string, background = false, reload = false) => {
     if (!active || (current.current && (cursor || background))) return;
     current.current?.abort();
     const controller = new AbortController();
@@ -78,26 +73,14 @@ export function useActivityTimeline(active: boolean, reading: { current: boolean
         || (page.nextCursor !== null && (!nonempty(page.nextCursor) || cursor === page.nextCursor))) {
         throw Error('Invalid activity page');
       }
-      const defer = background && reading.current;
-      set(old => {
-        const prior = cursor ? old.page : undefined;
-        const rows = new Map(prior?.items.map(item => [item.id, item]));
-        for (const event of page.items) rows.set(event.id, event);
-        const items = Array.from(rows.values()).sort((a,b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
-        if (defer && old.page) {
-          const changed = page.partial !== old.page.partial || (!page.nextCursor && items.length !== old.page.items.length)
-            || items.some((item, i) => item.id !== old.page?.items[i]?.id);
-          return { ...old, loading: undefined, pending: changed ? { ...page, items } : undefined };
-        }
-        return { pending: cursor ? old.pending : undefined,
-          page: { ...page, items, partial: page.partial || !!prior?.partial } };
-      });
+      const defer = inDetail.current || (reading.current && !reload);
+      set(old => acceptTimeline(old, page, kind === 'all', defer, cursor));
     } catch {
       if (!signal.aborted) set(old => ({ ...old, loading: undefined, error: cursor ? 'more' : 'retry' }));
     } finally {
       if (current.current === controller) current.current = null;
     }
-  }, [active, kind, reading]);
+  }, [active, kind, reading, inDetail]);
 
   useEffect(() => {
     if (active) void load(undefined, true);
@@ -110,12 +93,12 @@ export function useActivityTimeline(active: boolean, reading: { current: boolean
 
   return { ...state, kind, load,
     showPending() {
-      set(old => old.pending ? { page: old.pending } : old);
+      set(old => old.pending ? { page: old.pending, first: old.pending, overview: kind === 'all' ? old.pending : old.overview } : old);
     },
     select(next: Filter) {
       if (next === kind) return;
       current.current?.abort();
-      set({});
+      set(old => ({ overview: old.overview }));
       setKind(next);
     },
   };
