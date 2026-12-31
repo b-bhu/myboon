@@ -42,6 +42,16 @@ export const WALLET_SUMMARY_FRESH_MS = 15_000;
  */
 export const WALLET_SUMMARY_REFRESH_AGAIN_MS = 16_000;
 
+export type Outcome = 'success' | 'failure' | 'timeout' | 'cancelled';
+
+// A waiter belongs to one loading snapshot, even if another fetch starts
+// synchronously from a subscriber when this one publishes its result.
+const completions = new WeakMap<WalletSummaryRecord, Promise<Outcome>>();
+
+export function summaryCompletion(record: WalletSummaryRecord): Promise<Outcome> {
+  return completions.get(record) ?? Promise.resolve(record.error ? 'failure' : record.summary ? 'success' : 'cancelled');
+}
+
 /** The fields every surface of one address pair reads. */
 export interface WalletSummaryRecord {
   readonly summary: WalletSummary | null;
@@ -145,6 +155,7 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
     deps.subscribeWalletDataChanged ?? subscribeWalletDataChanged;
 
   const activeReads = new Map<string, AbortController>();
+  const finishReads = new Map<string, (outcome: Outcome) => void>();
   const records = new Map<string, SummaryEntry>();
   const listeners = new Map<string, Set<() => void>>();
   /** The one pending wallet-changed second refetch per pair. */
@@ -164,9 +175,23 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
   }
 
   /** Replace the pair's record (new object — subscribers never read a mutation). */
-  function setEntry(entry: SummaryEntry): void {
+  function setEntry(entry: SummaryEntry, outcome?: Outcome): void {
     const pairKey = walletSummaryPairKey(entry.solana, entry.evm);
+    const controller = activeReads.get(pairKey);
+    if (entry.inFlight && controller) {
+      completions.set(entry, new Promise<Outcome>((resolve) => {
+        const cancel = () => finish('cancelled');
+        const finish = (result: Outcome) => {
+          controller.signal.removeEventListener('abort', cancel);
+          if (finishReads.get(pairKey) === finish) finishReads.delete(pairKey);
+          resolve(result);
+        };
+        finishReads.set(pairKey, finish);
+        controller.signal.addEventListener('abort', cancel, { once: true });
+      }));
+    }
     records.set(pairKey, entry);
+    if (!entry.inFlight) finishReads.get(pairKey)?.(outcome ?? (entry.error ? 'failure' : 'success'));
     notify(pairKey);
   }
 
@@ -240,6 +265,10 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         activeReads.delete(pairKey);
+        const name = (err as { name?: string } | null)?.name;
+        if (name === 'TimeoutError' || name === 'AbortError') {
+          finishReads.get(pairKey)?.(name === 'TimeoutError' ? 'timeout' : 'cancelled');
+        }
         // The previously held summary is deliberately NOT cleared: a failed
         // refresh never blanks a value the screens are showing (#767).
         setEntry({
