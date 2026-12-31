@@ -165,13 +165,19 @@ test('a visible comparison shares reads with pinned venues and never triggers hi
     await ui.go(50);
     assert.deepEqual(ui.kinds(), ['pools', 'earn', 'earn']);
     assert.deepEqual(ui.of('earn').map(call => call.args[0]), ['/orca/pools', '/raydium/pools']);
-    await ui.reply('pools', { rows: [pool], defaults: [pool.id],
+    let lookups = 0;
+    await ui.reply('pools', { rows: [], defaults: [], completeSaved: async () => {
+      lookups++;
+      return { rows: [pool], defaults: [pool.id] };
+    },
       comparison: { venue: 'meteora', liquidity: 25, volume: 12, address: poolAddress, asOf: ui.time.now() } });
     assert.match(ui.text(compare()), /\$25/);
     await ui.press(ui.button('Volume / $1', compare()));
     assert.match(ui.text(compare()), /\$0\.48/);
     assert.deepEqual(ui.kinds(), ['pools', 'earn', 'earn']);
+    assert.equal(lookups, 0);
     await ui.go(500);
+    assert.equal(lookups, 1);
     assert.equal(ui.of('pools').length, 1);
     assert.equal(ui.of('depth').length, 1);
     assert.equal(ui.of('earn').length, 2);
@@ -315,6 +321,27 @@ test('Immediate return and editor changes isolate late answers and retire disabl
   } finally { await ui.close(); }
   const disposed = ui.kinds(); await ui.reply('markets', [sol], ui.of('markets').length - 1);
   await ui.time.tick(360000); assert.deepEqual(ui.kinds(), disposed); assert.equal(ui.time.size(), 0);
+});
+
+test('a compact Swap row keeps its measured height after leaving the viewport', async () => {
+  const ui = await mount();
+  try {
+    await ui.restore({ pins: { meteora: [], polymarket: [], phoenix: [] } });
+    await ui.viewport();
+    const card = () => ui.card('Open swap');
+    await ui.layout(card(), 610, 104);
+    await ui.go(680);
+    const request = ui.of('quote')[0].args[0];
+    await ui.reply('quote', { ...request, kind: 'quote', taker: null, transaction: null,
+      inAmountAtomic: request.amountAtomic, outAmountAtomic: '55440000', expiresAt: null });
+    await ui.layout(card(), 610, 58);
+    for (let i = 0; i < 3; i++) {
+      const height = Object.assign({}, ...card().props.style).height;
+      assert.equal(height, 58);
+      await ui.layout(card(), 610, height);
+      assert.equal(ui.of('quote').length, 1);
+    }
+  } finally { await ui.close(); }
 });
 
 test('Venue retry leaves unsigned estimates independent and blur cancels an outstanding quote', async () => {

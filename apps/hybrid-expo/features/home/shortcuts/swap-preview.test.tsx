@@ -78,11 +78,11 @@ environment.IS_REACT_ACT_ENVIRONMENT = true;
 async function mount(t: TestContext, hidden = false) {
   const time = clock();
   const storage = deferred();
-  const reads: Array<ReturnType<typeof deferred> & { input: unknown; signal: AbortSignal; at: number }> = [];
+  const reads: (ReturnType<typeof deferred> & { input: unknown; signal: AbortSignal; at: number })[] = [];
   const forbidden: string[] = [];
   const routes: string[] = [];
   const commits: string[] = [];
-  const states: Array<{ error: unknown; loading: boolean; retry: boolean }> = [];
+  const states: { error: unknown; loading: boolean; retry: boolean }[] = [];
   const listeners = new Set<(state: string) => void>();
   const appState = { currentState: 'active', addEventListener(event: string, fn: (s: string) => void) {
     assert.equal(event, 'change'); listeners.add(fn);

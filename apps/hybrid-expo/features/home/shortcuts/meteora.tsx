@@ -15,7 +15,8 @@ import type { ShortcutSection } from './types';
 const colors = tokens.colors;
 let sdk: MeteoraSdkClient | undefined;
 
-export function useMeteoraShortcuts(requested: boolean, savedIds: readonly string[] = [], decorate = requested): ShortcutSection {
+export function useMeteoraShortcuts(requested: boolean, savedIds: readonly string[] = [],
+  decorate = requested, showPins = requested): ShortcutSection {
   const active = requested && decorate;
   const pending = useRef(false);
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof loadPools>>>();
@@ -26,15 +27,26 @@ export function useMeteoraShortcuts(requested: boolean, savedIds: readonly strin
     const controller = new AbortController();
     pending.current = true;
     setCatalog(previous => previous?.rows.length ? previous : undefined);
-    loadPools(meteoraClient, saved.split(','), controller.signal).then(result => {
+    loadPools(meteoraClient, saved.split(','), controller.signal, true).then(result => {
       if (!controller.signal.aborted) setCatalog(result);
     }).catch(() => {
-      if (!controller.signal.aborted) setCatalog({ rows: [], defaults: [], comparison: undefined, error: 'Pools unavailable' });
+      if (!controller.signal.aborted) setCatalog({ rows: [], defaults: [], comparison: undefined, completeSaved: undefined, error: 'Pools unavailable' });
     }).finally(() => {
       if (!controller.signal.aborted) pending.current = false;
     });
     return () => { controller.abort(); pending.current = false; };
   }, [requested, saved, attempt]);
+
+  useEffect(() => {
+    if (!requested || !showPins || !catalog?.completeSaved) return;
+    const controller = new AbortController();
+    void catalog.completeSaved(controller.signal).then(result => {
+      if (!controller.signal.aborted) {
+        setCatalog(current => current === catalog ? { ...result, completeSaved: undefined } : current);
+      }
+    });
+    return () => controller.abort();
+  }, [requested, showPins, catalog]);
 
   const rows = catalog?.rows ?? [];
   const match = rows.find(row => row.pool.address === catalog?.comparison?.address);
@@ -47,7 +59,7 @@ export function useMeteoraShortcuts(requested: boolean, savedIds: readonly strin
         ? label + '  ' + pool.address.slice(0, 5) + '…' : label,
     })),
     defaults: catalog?.defaults ?? [],
-    loading: requested && !catalog,
+    loading: requested && (!catalog || (showPins && !!catalog.completeSaved)),
     error: catalog?.error,
     retry: () => { if (!pending.current) setAttempt(n => n + 1); },
     render: ids => (

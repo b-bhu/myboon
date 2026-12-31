@@ -126,7 +126,8 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
   const showMeteora = comparing || visibleCard('meteora');
   const sections: Record<AppId, ShortcutSection> = {
     phoenix: usePhoenixShortcuts(showPhoenix, showPhoenix),
-    meteora: useMeteoraShortcuts(showMeteora || editing, pins.meteora?.map(item => item.id), visibleCard('meteora')),
+    meteora: useMeteoraShortcuts(showMeteora || editing, pins.meteora?.map(item => item.id), visibleCard('meteora'),
+      visibleCard('meteora') || editing),
     polymarket: usePolymarketShortcuts(visibleCard('polymarket') || editing, pins.polymarket?.map(item => item.id)),
     swap: useReference('swap', visibleCard('swap'), () => open('swap')),
     spot: useReference('spot', visibleCard('spot'), () => open('spot')),
@@ -203,9 +204,13 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
         const section = sections[id];
         const { ids, visible, unavailable } = selection(prefs, id, section);
         const live = visibleCard(id);
-        return <View key={`${revision}:${id}`} style={[styles.card, id === 'phoenix' && styles.perps]}
+        // Replacing a scrolled-away compact row with a taller placeholder would
+        // put the card back into view and trigger another read at the same offset.
+        const height = frames[id]?.height;
+        const reserve = !live && height ? { height, overflow: 'hidden' as const } : undefined;
+        return <View key={`${revision}:${id}`} style={[styles.card, id === 'phoenix' && styles.perps, reserve]}
           testID={'shortcut-' + id} onLayout={measure(id)}>
-          {(id === 'phoenix' || id === 'meteora' || id === 'polymarket' || !visible.length || !live || section.loading || !!section.error) &&
+          {(id === 'phoenix' || id === 'meteora' || id === 'polymarket' || (live && (!visible.length || !!section.error))) &&
           <Pressable accessibilityRole="button" onPress={() => open(id)} style={state => [styles.head, pressed(state)]}>
             <LauncherMark id={id} size={22} />
             <Text style={[styles.name, styles.grow]}>{byId[id].name}{id === 'phoenix' ? ' perps' : ''}</Text>

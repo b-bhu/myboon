@@ -67,6 +67,18 @@ test('ranks exact mint pairs by liquidity and opens the exact tier with the real
   assert.deepEqual([rows[0].liquidity, rows[0].volume, rows[0].fee], ['$1.3M', '$0', '0.04%']);
 });
 
+test('a saved tier outside the list waits until the individual pin is visible', async () => {
+  const { urls, client } = fixture(url => url.pathname === '/pools/' + saved.address ? saved : [main]);
+  const result = await loadPools(client, ['meteora:' + saved.address], undefined, true);
+  assert.equal(result.comparison?.address, main.address);
+  assert.equal(urls.length, 3);
+  assert.ok(result.completeSaved);
+  const completed = await result.completeSaved();
+  assert.equal(urls.length, 4);
+  assert.equal(completed.rows[1].pool.address, saved.address);
+  assert.deepEqual(completed.comparison, result.comparison);
+});
+
 test('recovers the saved pool by address once and keeps usable data through partial failures', async () => {
   const { urls, client } = fixture(url => {
     if (url.pathname === '/pools/' + saved.address) return { ...saved, volume: null, pool_config: null };
