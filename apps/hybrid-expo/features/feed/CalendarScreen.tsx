@@ -199,10 +199,10 @@ function CalendarMonth({ monthDate, selectedDay: initialDay, active, focused, sh
   onScrollY: (y: number) => void;
 }) {
   const { from, to } = monthRange(monthDate);
-  const [foreground, setForeground] = useState(() => AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
+  const [foreground, setForeground] = useState(() => AppState?.currentState !== 'background' && AppState?.currentState !== 'inactive');
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', state => setForeground(state === 'active'));
-    return () => subscription.remove();
+    const subscription = AppState?.addEventListener?.('change', state => setForeground(state === 'active'));
+    return () => subscription?.remove();
   }, []);
   const fetchMonth = useCallback((signal: AbortSignal) => fetchCalendar(from, to, signal), [from, to]);
   const section = useFeedSection(fetchMonth, active, { calendar: {

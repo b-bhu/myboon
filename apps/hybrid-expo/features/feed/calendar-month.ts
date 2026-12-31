@@ -141,7 +141,7 @@ export function useCalendarMonth(
       setData(next);
       setError(null);
       setLoading(false);
-      if (verified(next)) latest.current?.reconcile(next);
+      if (verified(next)) latest.current?.reconcile?.(next);
     };
     const edge = async (day: string, side: 'left' | 'right') => {
       try {
@@ -216,6 +216,8 @@ export function useCalendarMonth(
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       filters: {},
       occurrenceKey: calendarOccurrenceKey(sheetEvent),
+      occurrenceId: sheetEvent.id,
+      sourceEventId: sheetEvent.id,
       scheduledAt: calendarScheduledAt(sheetEvent),
       scrollY,
     });
