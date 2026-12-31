@@ -3,7 +3,7 @@ import { ReadableStream, type ReadableStreamDefaultController } from 'node:strea
 import test, { type TestContext } from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createPublicClient, type CryptoPriceEvent, type SecureClient } from '@polymarket/client';
+import { createPublicClient, type CryptoPriceEvent, type CryptoTwapPriceEvent, type SecureClient } from '@polymarket/client';
 import { client } from './catalog/client';
 import { readFixture } from './catalog/matchBrowser';
 import { binarySelection } from './catalog/selection';
@@ -321,7 +321,8 @@ test('price precision, underlying source and fixed reference survive gaps withou
   assert.equal(tick({ source: 'binance' }), null);
   assert.equal(tick({ isCarriedForward: true }), null);
   assert.equal(tick({ symbol: 'ethusd' }), null);
-  assert.equal(tick({ timestamp: now - 11 }), null);
+  assert.equal(tick({ timestamp: now - 15_001 }), null);
+  assert.equal(tick({ timestamp: now - 2_000 })!.value, 80000.22);
   assert.equal(tick({}, 'subscribe'), null);
   const unavailable = await fixture(true, {}, { eventMetadata: {} });
   input.contract = feeds.alertContract(fast, unavailable, unavailable, now);
@@ -368,7 +369,7 @@ test('one secure stream ignores carried-forward, swapped and out-of-order prices
           const tick = { symbol: 'btcusd', source: 'chainlink', value: '75', timestamp: now + 30 };
           for (const patch of [{}, { value: '120', timestamp: now + 15 }, { value: '110', source: 'binance' },
             { value: '105', isCarriedForward: true }]) {
-            yield { type: 'update', payload: { ...tick, ...patch } };
+            yield { type: 'update', topic: 'prices.crypto', payload: { ...tick, ...patch } };
           }
         },
       };
@@ -570,6 +571,223 @@ test('a mounted Watchlist reviews replacements, handles Back, and keeps alerts a
   assert.match(content(), /Save an outcome to track/);
   await render(null);
   assert.ok(!find('Watchlist alerts'));
+});
+
+test('a live book older than subscribe still yields a probability reading, while a stale book does not', async t => {
+  time(t);
+  const event = await fixture();
+  const contract = feeds.alertContract(side, event, event, now);
+  t.mock.method(client, 'fetchOrderBooks', async () => []);
+  let socket!: ReadableStreamDefaultController<unknown>;
+  t.mock.method(client, 'subscribe', async () => {
+    const source = new ReadableStream({ start: controller => { socket = controller; } });
+    return { [Symbol.asyncIterator]: () => source.values(), close: async () => {} };
+  });
+  const received: (alerts.Reading | null)[] = [];
+  const stop = feeds.watchAlertQuotes([{ subject: side, kind: 'probability', contract }], null,
+    (_, sample) => { received.push(sample); });
+  t.after(stop);
+  await flush();
+  const book = (timestamp: number) => ({
+    type: 'book', payload: { assetId: '101', conditionId: condition, timestamp,
+      sequence: { epoch: 'a', value: timestamp }, bids: [{ price: '0.34', size: '4' }],
+      asks: [{ price: '0.36', size: '8' }] },
+  });
+  socket.enqueue(book(now - 15_001));
+  await flush();
+  t.mock.timers.tick(120);
+  await flush();
+  assert.equal(received.at(-1)?.value ?? null, null, 'a book older than the freshness window cannot qualify');
+  socket.enqueue(book(now - 2_000));
+  await flush();
+  t.mock.timers.tick(120);
+  await flush();
+  const reading = received.at(-1);
+  assert.equal(reading?.value, 35, 'a live book from 2s before subscribe is still a fresh reading');
+  const store = storage();
+  await alerts.saveAlert(store, 'wallet', '70', reading!, { above: true });
+  assert.equal((await alerts.loadAlerts(store, 'wallet')).alerts[0].level, 70);
+});
+
+test('a TWAP named feed allows Price to save from a live update and still rejects snapshots and the wrong source', async t => {
+  time(t);
+  const twap = await fixture(true, { resolutionSource: 'https://data.chain.link/streams/btc-usd-twap-60s-streams' });
+  const contract = feeds.alertContract(fast, twap, twap, now);
+  assert.equal(contract.round?.source, 'chainlink');
+  const input: feeds.Input = { subject: fast, kind: 'price', contract };
+  const received: number[] = [];
+  const topics: string[] = [];
+  const secure = {
+    async subscribe(rows: { topic: string; symbols: string[]; onSubscribed: () => void }[]) {
+      topics.push(rows[0].topic);
+      assert.deepEqual(rows[0].symbols, ['btcusd']);
+      rows[0].onSubscribed();
+      return {
+        close: async () => {},
+        async *[Symbol.asyncIterator]() {
+          t.mock.timers.tick(30);
+          yield { type: 'subscribe', topic: 'prices.crypto.twap', payload: {
+            symbol: 'btcusd', source: 'chainlink', windowSeconds: 60,
+            data: [{ timestamp: now, value: '79999.00' }],
+          } };
+          yield { type: 'update', topic: 'prices.crypto.twap', payload: {
+            symbol: 'btcusd', source: 'binance', value: '80010.00', timestamp: now + 10, windowSeconds: 60,
+          } };
+          yield { type: 'update', topic: 'prices.crypto.twap', payload: {
+            symbol: 'btcusd', source: 'chainlink', value: '80000.22', timestamp: now - 2_000, windowSeconds: 60,
+          } };
+          yield { type: 'update', topic: 'prices.crypto', payload: {
+            symbol: 'btcusd', source: 'chainlink', value: '80111.00', timestamp: now + 25,
+          } };
+        },
+      };
+    },
+  } as unknown as SecureClient;
+  const stop = feeds.watchAlertQuotes([input], secure, (_, price) => { if (price) received.push(price.value); });
+  await flush();
+  stop();
+  assert.deepEqual(topics, ['prices.crypto.twap']);
+  assert.deepEqual(received, [80000.22]);
+  const store = storage();
+  const reading = feeds.chainlinkPrice(input, {
+    type: 'update', topic: 'prices.crypto.twap', payload: {
+      symbol: 'btcusd', source: 'chainlink', value: '80000.22', timestamp: now - 2_000, windowSeconds: 60,
+    },
+  } as CryptoTwapPriceEvent, now, now)!;
+  await alerts.saveAlert(store, 'wallet', '80001.25', reading, { above: true });
+  assert.equal((await alerts.loadAlerts(store, 'wallet')).alerts[0].kind, 'price');
+  assert.equal(feeds.chainlinkPrice(input, {
+    type: 'update', topic: 'prices.crypto.twap', payload: {
+      symbol: 'btcusd', source: 'chainlink', value: '80000.22', timestamp: now - 15_001, windowSeconds: 60,
+    },
+  } as CryptoTwapPriceEvent, now, now), null);
+  const wrong = await fixture(true, { resolutionSource: 'https://data.chain.link/streams/eth-usd-twap-60s-streams' });
+  assert.equal(feeds.alertContract(fast, wrong, wrong, now).round?.source, null);
+  const rolled = feeds.alertContract(fast, twap, twap, end);
+  assert.equal(rolled.status, 'closed');
+  assert.equal(feeds.chainlinkPrice({ ...input, contract: rolled }, {
+    type: 'update', topic: 'prices.crypto.twap', payload: {
+      symbol: 'btcusd', source: 'chainlink', value: '80000.22', timestamp: end - 1_000, windowSeconds: 60,
+    },
+  } as CryptoTwapPriceEvent, end - 2_000, end), null);
+});
+
+test('reconnect, retry and a closed round recover or keep Save blocked without moving the draft subject', async t => {
+  time(t);
+  const event = await fixture();
+  const contract = feeds.alertContract(side, event, event, now);
+  t.mock.method(client, 'fetchOrderBooks', async () => []);
+  let socket!: ReadableStreamDefaultController<unknown>;
+  let connects = 0;
+  t.mock.method(client, 'subscribe', async () => {
+    connects++;
+    const source = new ReadableStream({ start: controller => { socket = controller; } });
+    return { [Symbol.asyncIterator]: () => source.values(), close: async () => {} };
+  });
+  const received: (number | null)[] = [];
+  const stop = feeds.watchAlertQuotes([{ subject: side, kind: 'probability', contract }], null,
+    (_, sample) => { received.push(sample?.value ?? null); });
+  t.after(stop);
+  await flush();
+  const book = (asset: string, timestamp: number, bid: string, ask: string) => ({
+    type: 'book', payload: { assetId: asset, conditionId: condition, timestamp,
+      sequence: { epoch: 'a', value: timestamp }, bids: [{ price: bid, size: '4' }],
+      asks: [{ price: ask, size: '8' }] },
+  });
+  socket.enqueue(book('101', now - 2_000, '0.34', '0.36'));
+  await flush();
+  t.mock.timers.tick(120);
+  await flush();
+  assert.equal(received.at(-1), 35);
+  socket.close();
+  await flush();
+  t.mock.timers.tick(1_000);
+  await flush();
+  assert.equal(connects, 2);
+  assert.equal(received.at(-1) ?? null, null, 'a lost subscription clears the reading until a new live book');
+  socket.enqueue(book('101', Date.now() - 2_000, '0.34', '0.36'));
+  await flush();
+  t.mock.timers.tick(120);
+  await flush();
+  assert.equal(received.at(-1), 35);
+  assert.equal(feeds.probability({ subject: side, kind: 'probability', contract }, {
+    ...stream(now, '102', .65),
+  }, now - 15_000, now), null, 'a late book for the other side cannot qualify');
+  const closed = { ...contract, status: 'closed' as const };
+  assert.equal(feeds.probability({ subject: side, kind: 'probability', contract: closed }, stream(now), now - 15_000, now), null);
+});
+
+test('a mounted editor keeps a typed draft through retry and only enables Save for a fresh reading', async t => {
+  time(t);
+  const f = navigationFixture();
+  const store = storage();
+  await watch.changeWatchlist(store, 'A', save, 'save');
+  const event = await fixture();
+  let publish!: (value: number | null) => void;
+  let activate!: (status: string) => void;
+  const shared = {
+    '@react-native-async-storage/async-storage': store, './watchlistState': watch,
+    '@/components/ui/ActionTray': f.load('../../components/ui/ActionTray/index.tsx'),
+  };
+  const saving = f.load('WatchSave.tsx', {
+    ...shared, '@/features/wallet/components/ConnectionSheet': { ConnectionSheet: () => null },
+    '@/features/wallet/components/useConnectionSheet': { useConnectionSheet: () => ({}) },
+  });
+  const panel = f.load('WatchAlertPanel.tsx', {
+    ...shared, './WatchSave': saving, './watchAlerts': alerts,
+    'react-native': { ActivityIndicator: 'Progress', AppState: {
+      currentState: 'active', addEventListener: (_: string, fn: typeof activate) => {
+        activate = fn; return { remove() {} };
+      },
+    }, Text: 'Text', View: 'View', Pressable: 'Pressable', TextInput: 'TextInput',
+    StyleSheet: { create: (s: object) => s } },
+    '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({ client: null }) },
+    './watchAlertFeeds': {
+      readAlertContract: async (subject: alerts.AlertSubject) => feeds.alertContract(subject, event, event, Date.now()),
+      watchAlertQuotes: ([input]: feeds.Input[], _: null, send: (row: feeds.Input, sample: alerts.Reading | null) => void) => {
+        publish = value => send(input, value == null ? null : {
+          ...sample, ...input.subject, value, kind: input.kind, time: Date.now(), checked: Date.now(),
+        });
+        publish(null);
+        return () => {};
+      },
+    },
+  }, { Date });
+  const { Watchlist } = f.load('Watchlist.tsx', {
+    ...shared, './WatchSave': saving, './WatchAlertPanel': panel, './UniversalSearch': { UniversalSearch: () => null },
+    './catalog/marketRules': {}, './catalog/family': {}, './catalog/crypto': {}, './catalog/rounds': {},
+    './catalog/savedSearches': {}, './polymarket.navigation': {},
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval() {} },
+  }) as typeof import('./Watchlist');
+  let tree!: ReactTestRenderer;
+  const back = { current: null as (() => boolean) | null };
+  await act(async () => {
+    tree = create(React.createElement(Watchlist, { walletKey: 'A', dismissPanel: back, onBack() {}, onDiscover() {} }));
+  });
+  t.after(async () => { await act(async () => tree.unmount()); });
+  const find = (label: string) => tree.root.findAll(n =>
+    typeof n.type === 'string' && n.props.accessibilityLabel === label).at(-1);
+  const press = (label: string) => act(async () => {
+    const button = find(label);
+    assert.ok(button?.props.onPress && !button.props.disabled, label);
+    button.props.onPress();
+  });
+  const content = () => JSON.stringify(tree.toJSON());
+  await press('Manage No for Question');
+  await press('Set alert');
+  await act(async () => find('Probability')!.props.onChangeText('70'));
+  assert.match(content(), /Waiting for a fresh market price/);
+  assert.ok(find('Save alert')!.props.disabled);
+  await press('Retry reading');
+  assert.equal(find('Probability')!.props.value, '70');
+  await act(async () => publish(35));
+  assert.ok(!find('Save alert')!.props.disabled);
+  await act(async () => activate('background'));
+  assert.ok(find('Save alert')!.props.disabled);
+  await act(async () => activate('active'));
+  await act(async () => publish(35));
+  await press('Save alert');
+  assert.equal((await alerts.loadAlerts(store, 'A')).alerts[0].level, 70);
 });
 
 test('the application listener stays inert behind the preview gate and tears down on background and owner change', async t => {
