@@ -6,11 +6,12 @@ import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { Control, Questions, s, type FeedProps } from './CivicFeed';
 import { FollowStatus, ManageFollowing, personalNames, useLeagues, type Follows } from './Following';
 import { PersonalActivity } from './PersonalActivity';
+import { UpdatesButton, type UpdatesEntry } from './UpdatesInbox';
 import { BrowseRows } from './PolymarketBrowseShell';
 import { feedSources, followedEvents, followKey, inPersonalView, readPage,
   type FeedSource, type Follow, type PersonalScope, type SourceRead } from './catalog/following';
 
-type Props = Pick<FeedProps, 'session' | 'bottom' | 'remember'> & { model: Follows; scope: PersonalScope };
+type Props = Pick<FeedProps, 'session' | 'bottom' | 'remember'> & { model: Follows; scope: PersonalScope; updates?: UpdatesEntry };
 
 function Markets({ list, remember }: Pick<Props, 'remember'> & { list: Follow[] }) {
   const leagues = list.filter(item => item.type === 'league');
@@ -99,7 +100,7 @@ function Markets({ list, remember }: Pick<Props, 'remember'> & { list: Follow[] 
   </>;
 }
 
-export function PersonalFeed({ session, model, remember, bottom, scope }: Props) {
+export function PersonalFeed({ session, model, remember, bottom, scope, updates }: Props) {
   const { items, wallet } = model;
   const only = session.state.personal?.only;
   const list = useMemo(() => (items ?? []).filter(item => inPersonalView(item, scope) &&
@@ -126,6 +127,7 @@ export function PersonalFeed({ session, model, remember, bottom, scope }: Props)
         </> : <Control label={'Back to ' + scope} press={session.back} />}
       </View>
     </View> },
+    { id: 'updates', content: updates && <UpdatesButton {...updates} /> },
     { id: 'activity', content: wallet && <PersonalActivity key={wallet} {...{ wallet, scope, remember }} /> },
     { id: 'markets', content: !!list.length && <Markets key={JSON.stringify(list.map(followKey))}
       list={list} remember={remember} /> },
