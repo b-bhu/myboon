@@ -27,7 +27,7 @@ export function UpdatesListSkeleton() {
 
 type LatestListProps = {
   updateId?: string; storageKey: string; active: boolean; onScroll?: ScrollViewProps['onScroll']; bottomPadding: number;
-  readerOnly?: boolean;
+  readerOnly?: boolean; onOpenStories?: () => void;
 };
 
 export function LatestList(props: LatestListProps) {
@@ -41,7 +41,7 @@ export function LatestList(props: LatestListProps) {
 
 type Article = { items: TimelineUpdate[]; initialId: string; endMs: number };
 
-function ReaderList({ updateId, active, onScroll, bottomPadding, feed, readerOnly }: LatestListProps & {
+function ReaderList({ updateId, active, onScroll, bottomPadding, feed, readerOnly, onOpenStories }: LatestListProps & {
   feed: ReturnType<typeof useTimeline>;
 }) {
   const { page, error, load, busy, hold, release } = feed;
@@ -52,6 +52,7 @@ function ReaderList({ updateId, active, onScroll, bottomPadding, feed, readerOnl
   const [selections, setSelections] = useState(new Map<string, string>());
   const [article, setArticle] = useState<Article | null>(null);
   const [unavailable, setUnavailable] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
   const handled = useRef(false);
   const opened = useRef(false);
@@ -88,12 +89,13 @@ function ReaderList({ updateId, active, onScroll, bottomPadding, feed, readerOnl
     if (!active || !updateId || handled.current) return;
     const controller = new AbortController();
     setUnavailable(false);
+    setFailed(false);
     void timeline(controller.signal, null, [updateId]).then(result => {
       if (controller.signal.aborted || handled.current) return;
       const post = result.updates.find(row => row.id === updateId);
       if (!post) { setUnavailable(true); return; }
       open({ initialId: post.id, items: [post], endMs: Math.floor(Date.now() / 3_600_000) * 3_600_000 });
-    }, () => { if (!controller.signal.aborted && !handled.current) setUnavailable(true); });
+    }, () => { if (!controller.signal.aborted && !handled.current) setFailed(true); });
     return () => controller.abort();
   }, [updateId, active, attempt, open]);
 
@@ -112,8 +114,18 @@ function ReaderList({ updateId, active, onScroll, bottomPadding, feed, readerOnl
 
   return <>
     {updateId && !handled.current ? unavailable
-      ? <FeedSectionState title="This update is unavailable" onRetry={() => retry(n => n + 1)} />
-      : <FeedSectionState loading title="Loading update" /> : null}
+      ? readerOnly
+        ? <>
+          <FeedSectionState title="This update is unavailable" />
+          {onOpenStories ? <Pressable accessibilityRole="button" accessibilityLabel="Open Stories" onPress={onOpenStories}>
+            <Text style={styles.openStories}>Open Stories</Text>
+          </Pressable> : null}
+        </>
+        : <FeedSectionState title="This update is unavailable" onRetry={() => retry(n => n + 1)} />
+      : failed
+        ? <FeedSectionState title={readerOnly ? 'Could not open this update' : 'This update is unavailable'}
+          onRetry={() => retry(n => n + 1)} />
+        : <FeedSectionState loading title="Loading update" /> : null}
     {!readerOnly && <FlatList data={groups} keyExtractor={group => group.key}
       contentContainerStyle={{ paddingHorizontal: narrow ? 12 : 16, paddingBottom: bottomPadding }}
       maintainVisibleContentPosition={maintainPosition}
@@ -198,4 +210,5 @@ const styles = StyleSheet.create({
   day: { color: '#a4c4d1', fontSize: 11 },
   title: { flex: 1, color: colors.text, fontSize: 16, lineHeight: 21, fontWeight: '600', letterSpacing: -0.19 },
   near: { color: '#b7d0da', fontWeight: '500' },
+  openStories: { color: colors.accent, fontSize: 13, fontWeight: '700', paddingHorizontal: 14, paddingVertical: 12 },
 });

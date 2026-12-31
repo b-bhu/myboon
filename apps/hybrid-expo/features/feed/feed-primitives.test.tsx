@@ -1883,13 +1883,15 @@ test('Feed handles fresh and warm widget links and honours manual tabs', async (
   const Tabs = componentOf(loadFeedComponent('./FeedScreen.tsx', { mocks: {
     '@react-native-async-storage/async-storage': { getItem: async () => null, setItem: async () => {} },
     'react-native': { ...makeReactNativeMocks(), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
-    'expo-router': { useLocalSearchParams: () => params },
+    'expo-router': { useLocalSearchParams: () => params, useRouter: () => ({ push: () => {}, replace: () => {} }) },
     '@react-navigation/native': {}, 'react-native-safe-area-context': {},
     './feed.constants': { FEED_COLORS: TOKEN_COLORS },
     './use-timeline': { useReadingKey: () => 'test' },
     './components/FeedHeader': {},
     './components/ui/SegmentedTabs': { SegmentedTabs: host('Tabs') },
     './components/latest-list': { LatestList: host('Latest') },
+    './components/feed-section-state': { FeedSectionState: host('State') },
+    './stories.api': { fetchLatestDestination: async () => { throw Error('V4 must not resolve Latest IDs'); } },
     './ActivityScreen': { __esModule: true, default: host('Activity') }, './AllStoriesScreen': {},
     './CalendarScreen': { __esModule: true, default: host('Calendar') },
   } }), 'FeedTabs');
@@ -1959,14 +1961,20 @@ test('Feed handles fresh and warm widget links and honours manual tabs', async (
   await checkInitial({ tab: 'Latest', status: 'offline', updateId }, { updateId: undefined });
 });
 
-async function storiesTabs(params: Record<string, string> = {}, readTab?: (key: string) => Promise<string | null>) {
+type LatestLookup = { status: 'mapped'; storySlug: string; itemId: string } | { status: 'legacy-only' } | { status: 'unavailable' };
+
+async function storiesTabs(params: Record<string, string> = {}, readTab?: (key: string) => Promise<string | null>,
+  resolve?: (latestId: string, signal: AbortSignal) => Promise<LatestLookup>, feedV5 = true,
+  startOwner = 'feed.visit.v1:live:wallet:reader') {
   const stored = new Map<string, string>();
-  let owner = 'feed.visit.v1:live:wallet:reader';
+  let owner = startOwner;
   const links: string[] = [];
+  const routes: unknown[] = [];
+  const resolved: string[] = [];
   const requests: { ranked: boolean; signal: AbortSignal; finish: (id: string) => void }[] = [];
-  const read: typeof import('./stories.api').fetchStoriesPage = options => new Promise(resolve => {
+  const read: typeof import('./stories.api').fetchStoriesPage = options => new Promise(resolvePage => {
     requests.push({ ranked: !!options?.ranked, signal: options!.signal!, finish: id =>
-      resolve({ stories: [{ entityId: id } as StorySummary], nextCursor: null }) });
+      resolvePage({ stories: [{ entityId: id } as StorySummary], nextCursor: null }) });
   });
   const Tabs = componentOf(loadFeedComponent('./FeedScreen.tsx', { mocks: {
     '@react-native-async-storage/async-storage': {
@@ -1974,12 +1982,22 @@ async function storiesTabs(params: Record<string, string> = {}, readTab?: (key: 
       setItem: async (key: string, value: string) => { stored.set(key, value); },
     },
     'react-native': { ...makeReactNativeMocks(), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
-    'expo-router': { useLocalSearchParams: () => params },
+    'expo-router': { useLocalSearchParams: () => params, useRouter: () => ({
+      push: (route: unknown) => routes.push(route),
+      replace: (route: unknown) => routes.push(route),
+      canGoBack: () => true,
+      back: () => routes.push('back'),
+    }) },
     '@react-navigation/native': {}, 'react-native-safe-area-context': {},
     './feed.constants': { FEED_COLORS: TOKEN_COLORS },
     './use-timeline': { useReadingKey: () => owner },
     './components/FeedHeader': {},
     './components/ui/SegmentedTabs': { SegmentedTabs: host('Tabs') },
+    './components/feed-section-state': { FeedSectionState: host('State') },
+    './stories.api': { fetchLatestDestination: async (latestId: string, signal: AbortSignal) => {
+      resolved.push(latestId);
+      return resolve ? resolve(latestId, signal) : { status: 'legacy-only' };
+    } },
     './components/latest-list': { LatestList: latestHarness(async (_, __, ids) => {
       if (ids) links.push(...ids);
       return { updates: ids?.map(id => listReport(id, 0)) ?? [], nextCursor: null };
@@ -1991,16 +2009,20 @@ async function storiesTabs(params: Record<string, string> = {}, readTab?: (key: 
       return React.createElement('Stories', { active, ranked, rows });
     } },
   } }), 'FeedTabs');
-  const props = { active: true, bottomPadding: 0, feedV5: true };
+  const props = { active: true, bottomPadding: 0, feedV5 };
   const view = await mount(Tabs, props);
+  const flush = () => act(async () => {});
+  await flush();
+  await flush();
   const screen = (name: string) => view.root.findByType(name as never);
   return {
-    screen, stored, links, requests, view, owner, tabs: () => screen('Tabs').props,
+    screen, stored, links, requests, view, owner, routes, resolved, tabs: () => screen('Tabs').props,
     choose: (tab: string) => act(() => screen('Tabs').props.onChange(tab)),
-    change: (next: { account?: string; route?: Record<string, string>; feedV5?: boolean }) => act(async () => {
+    change: (next: { account?: string; route?: Record<string, string>; feedV5?: boolean; active?: boolean }) => act(async () => {
       owner = next.account ?? owner;
       params = next.route ?? params;
       props.feedV5 = next.feedV5 ?? props.feedV5;
+      props.active = next.active ?? props.active;
       view.update(React.createElement(Tabs, props));
     }),
     close: () => act(() => view.unmount()),
@@ -2081,6 +2103,189 @@ test('cold and warm old links open only the exact reader above Stories and disap
   await f.change({ route: { widget: '1', tab: 'Latest', status: 'offline', updateId: second } });
   assert.equal(f.tabs().value, 'Stories');
   assert.deepEqual(f.links, [first, first, second]);
+  await f.close();
+});
+
+test('cold and warm mapped Latest IDs push the same Story item once', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  const href = '/story/solana?itemId=' + itemId;
+  const mapped = async () => ({ status: 'mapped' as const, storySlug: 'solana', itemId });
+  const cold = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined, mapped);
+  assert.equal(cold.tabs().value, 'Stories');
+  assert.deepEqual(cold.routes, [href]);
+  assert.equal(cold.view.root.findAllByType('Reader' as never).length, 0);
+  await cold.change({ route: { tab: 'Latest', updateId: latestId } });
+  assert.deepEqual(cold.routes, [href]);
+  await cold.close();
+
+  const warm = await storiesTabs({}, undefined, mapped);
+  await warm.change({ route: { tab: 'Latest', updateId: latestId } });
+  assert.deepEqual(warm.routes, [href]);
+  await warm.change({ route: { tab: 'Activity' } });
+  await warm.change({ route: { tab: 'Latest', updateId: latestId } });
+  assert.deepEqual(warm.routes, [href, href]);
+  await warm.close();
+});
+
+test('unmapped or unavailable Latest IDs never open a story', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const missing = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined, async () => ({ status: 'unavailable' }));
+  assert.equal(missing.screen('State').props.title, 'This update is unavailable');
+  assert.deepEqual(missing.routes, []);
+  assert.equal(missing.view.root.findAllByType('Reader' as never).length, 0);
+  await pressNode(missing.view.root.findByProps({ accessibilityLabel: 'Open Stories' }), 'Open Stories');
+  assert.deepEqual(JSON.parse(JSON.stringify(missing.routes)), [{ pathname: '/feed', params: { tab: 'Stories' } }]);
+  await missing.close();
+});
+
+test('legacy-only Latest IDs still open the exact reader when the tab is hidden', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const f = await storiesTabs({ tab: 'Latest', updateId: latestId });
+  assert.equal(f.tabs().value, 'Stories');
+  assert.deepEqual(Array.from(f.tabs().options, (o: any) => o.label), ['Stories', 'Calendar', 'Activity']);
+  assert.equal(f.screen('Reader').props.initialId, latestId);
+  assert.deepEqual(f.resolved, [latestId]);
+  assert.deepEqual(f.routes, []);
+  await f.close();
+});
+
+test('flag off still opens LatestList with updateId and does not call the resolver', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const f = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined, undefined, false);
+  assert.equal(f.tabs().value, 'Latest');
+  assert.equal(f.screen('Reader').props.initialId, latestId);
+  assert.deepEqual(f.resolved, []);
+  await f.close();
+});
+
+test('transient Latest resolution shows Retry and does not double-navigate', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  let attempts = 0;
+  const f = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined, async () => {
+    if (!attempts++) throw Object.assign(new Error('offline'), { status: 503 });
+    return { status: 'mapped', storySlug: 'solana', itemId };
+  });
+  assert.equal(f.screen('State').props.title, 'Could not open this update');
+  assert.doesNotMatch(textNodes(f.view).join(' '), /This update is unavailable/);
+  assert.deepEqual(f.routes, []);
+  await act(async () => f.screen('State').props.onRetry());
+  assert.deepEqual(f.routes, ['/story/solana?itemId=' + itemId]);
+  assert.equal(f.view.root.findAllByType('State' as never).length, 0);
+  assert.equal(f.routes.length, 1);
+  await f.close();
+});
+
+test('account switch cannot resume another user pending Latest destination', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  let finish!: (value: LatestLookup) => void;
+  const f = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    () => new Promise(resolve => { finish = resolve; }));
+  assert.equal(f.screen('State').props.title, 'Loading update');
+  await f.change({ account: 'feed.visit.v1:live:other:other' });
+  await act(async () => finish({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(f.routes, []);
+  assert.equal(f.view.root.findAllByType('Reader' as never).length, 0);
+  await f.close();
+});
+
+test('signed-out and resumed authentication open the mapped Story once', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  const href = '/story/solana?itemId=' + itemId;
+  const guest = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    async () => ({ status: 'mapped', storySlug: 'solana', itemId }), true, 'feed.visit.v1:live::guest');
+  assert.deepEqual(guest.routes, [href]);
+  await guest.close();
+
+  let finish!: (value: LatestLookup) => void;
+  const resumed = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    () => new Promise(resolve => { finish = resolve; }), true, 'feed.visit.v1:live::guest');
+  assert.equal(resumed.screen('State').props.title, 'Loading update');
+  await resumed.change({ account: 'feed.visit.v1:live:wallet:reader' });
+  await act(async () => finish({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(resumed.routes, [href]);
+  await resumed.close();
+});
+
+test('access denial stays unavailable and does not open a story', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const f = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined, async () => {
+    throw Object.assign(new Error('denied'), { status: 403 });
+  });
+  assert.equal(f.screen('State').props.title, 'This update is unavailable');
+  assert.deepEqual(f.routes, []);
+  await f.close();
+});
+
+test('a notification and a deep link for the same Latest ID open one Story across two Feed screens', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  const href = '/story/solana?itemId=' + itemId;
+  let finish!: (value: LatestLookup) => void;
+  const link = await storiesTabs({ updateId: latestId }, undefined,
+    () => new Promise(resolve => { finish = resolve; }));
+  const notice = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    async () => ({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(notice.routes, ['back']);
+  assert.deepEqual(notice.resolved, []);
+  await act(async () => finish({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(link.routes, [href]);
+  assert.equal(link.resolved.length, 1);
+  await link.change({ active: false });
+  await link.change({ active: true });
+  const again = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    async () => ({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(again.routes, [href]);
+  await again.close();
+  await notice.close();
+  await link.close();
+});
+
+test('switching tabs cancels a pending Latest lookup', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  let finish!: (value: LatestLookup) => void;
+  const f = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    () => new Promise(resolve => { finish = resolve; }));
+  assert.equal(f.screen('State').props.title, 'Loading update');
+  await f.choose('Calendar');
+  await act(async () => finish({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(f.routes, []);
+  assert.equal(f.tabs().value, 'Calendar');
+  await f.choose('Stories');
+  assert.equal(f.view.root.findAllByType('Reader' as never).length, 0);
+  assert.equal(f.tabs().value, 'Stories');
+  await f.close();
+});
+
+test('wallet-then-reader hydration keeps a pending Latest destination', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  const href = '/story/solana?itemId=' + itemId;
+  let finish!: (value: LatestLookup) => void;
+  const f = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    () => new Promise(resolve => { finish = resolve; }), true, 'feed.visit.v1:live:wallet:guest');
+  assert.equal(f.screen('State').props.title, 'Loading update');
+  await f.change({ account: 'feed.visit.v1:live:wallet:reader' });
+  await act(async () => finish({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(f.routes, [href]);
+  await f.close();
+});
+
+test('simultaneous identical Latest destinations navigate once', async () => {
+  const latestId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  let finish!: (value: LatestLookup) => void;
+  const f = await storiesTabs({ tab: 'Latest', updateId: latestId }, undefined,
+    () => new Promise(resolve => { finish = resolve; }));
+  await f.change({ route: { tab: 'Latest', updateId: latestId } });
+  await f.change({ route: { updateId: latestId } });
+  await act(async () => finish({ status: 'mapped', storySlug: 'solana', itemId }));
+  assert.deepEqual(f.routes, ['/story/solana?itemId=' + itemId]);
+  assert.equal(f.resolved.length, 1);
   await f.close();
 });
 

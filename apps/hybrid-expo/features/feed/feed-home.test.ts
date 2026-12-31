@@ -13,6 +13,10 @@ test('a cold route can outlive wallet hydration without crossing users, wallets 
   assert.equal(isFeedHydration(signedIn, guest), false);
   assert.equal(isFeedHydration(signedIn, 'feed.visit.v1:live:wallet:did:privy:b'), false);
   assert.equal(isFeedHydration(ready, 'feed.visit.v1:live:other:did:privy:a'), false);
+  assert.equal(isFeedHydration('feed.visit.v1:live:wallet:guest', ready), true);
+  assert.equal(isFeedHydration('feed.visit.v1:live:wallet:guest', 'feed.visit.v1:live:other:did:privy:a'), false);
+  assert.equal(isFeedHydration(ready, 'feed.visit.v1:live:wallet:did:privy:b'), false);
+  assert.equal(isFeedHydration(ready, 'feed.visit.v1:live:wallet:guest'), false);
 });
 
 test('Feed V5 requires an explicit opt-in and preserves the account preference on rollback', async () => {

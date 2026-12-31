@@ -15,9 +15,12 @@ export function feedTabKey(readingKey: string, feedV5: boolean) {
  * renders. Keep a cold route through hydration, never across a wallet swap. */
 export function isFeedHydration(previous: string, next: string) {
   const [version, mode, wallet, ...reader] = previous.split(':');
-  if (version !== 'feed.visit.v1' || wallet !== '' || !next.startsWith(`${version}:${mode}:`)) return false;
+  if (version !== 'feed.visit.v1' || !next.startsWith(`${version}:${mode}:`)) return false;
   const before = reader.join(':');
-  return before === 'guest' || before === next.split(':').slice(3).join(':');
+  const [, , nextWallet, ...nextReader] = next.split(':');
+  const after = nextReader.join(':');
+  if (wallet === '') return before === 'guest' || before === after;
+  return before === 'guest' && after !== '' && after !== 'guest' && wallet === nextWallet;
 }
 
 /** Look through to the old preference only until the first V5 selection.

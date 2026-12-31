@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fetchMarkers, fetchStoriesPage, fetchStoryDetail, fetchStoryItem, fetchStoryMarketCandles, parseStorySummary } from './stories.api';
+import { fetchLatestDestination, fetchMarkers, fetchStoriesPage, fetchStoryDetail, fetchStoryItem, fetchStoryMarketCandles, parseStorySummary, StoryRequestError } from './stories.api';
 import type { StorySummary } from './feed.types';
 
 const rawStory = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -332,6 +332,45 @@ test('a non-OK candles response throws', async () => {
   globalThis.fetch = async () => new Response('nope', { status: 400 });
   try {
     await assert.rejects(fetchStoryMarketCandles('BTC'), /400/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('legacy Latest destination fetch is public, parses the resolver and keeps 503 retryable', async () => {
+  const latestId = 'B62A4DD9-7934-42D6-BD2C-1FF614A54100';
+  const itemId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  const requests: { url: string; headers: unknown }[] = [];
+  const signal = new AbortController().signal;
+  globalThis.fetch = async (input, init) => {
+    requests.push({ url: String(input), headers: init?.headers });
+    return Response.json({ status: 'mapped', storySlug: 'solana', itemId });
+  };
+  try {
+    assert.deepEqual(await fetchLatestDestination(latestId, signal),
+      { status: 'mapped', storySlug: 'solana', itemId });
+    assert.match(requests[0]!.url, /\/stories\/legacy\/b62a4dd9-7934-42d6-bd2c-1ff614a54100$/);
+    assert.equal(requests[0]!.headers, undefined);
+    globalThis.fetch = async () => Response.json({ status: 'legacy-only' });
+    assert.deepEqual(await fetchLatestDestination(latestId, signal), { status: 'legacy-only' });
+    globalThis.fetch = async () => Response.json({ status: 'unavailable', storySlug: 'solana' });
+    assert.deepEqual(await fetchLatestDestination(latestId, signal), { status: 'unavailable' });
+    globalThis.fetch = async () => Response.json({ status: 'mapped', storySlug: '../wallet', itemId });
+    assert.deepEqual(await fetchLatestDestination(latestId, signal), { status: 'unavailable' });
+    globalThis.fetch = async () => new Response('nope', { status: 400 });
+    await assert.rejects(fetchLatestDestination(latestId, signal), (error: unknown) =>
+      error instanceof StoryRequestError && error.status === 400);
+    globalThis.fetch = async () => new Response('nope', { status: 404 });
+    await assert.rejects(fetchLatestDestination(latestId, signal), (error: unknown) =>
+      error instanceof StoryRequestError && error.status === 404);
+    globalThis.fetch = async () => new Response('nope', { status: 403 });
+    await assert.rejects(fetchLatestDestination(latestId, signal), (error: unknown) =>
+      error instanceof StoryRequestError && error.status === 403);
+    globalThis.fetch = async () => new Response('nope', { status: 503 });
+    await assert.rejects(fetchLatestDestination(latestId, signal), (error: unknown) =>
+      error instanceof StoryRequestError && error.status === 503);
+    await assert.rejects(fetchLatestDestination('not-a-uuid', signal), (error: unknown) =>
+      error instanceof StoryRequestError && error.status === 400);
   } finally {
     globalThis.fetch = originalFetch;
   }

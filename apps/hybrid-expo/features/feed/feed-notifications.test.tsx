@@ -526,3 +526,22 @@ test('notification taps open only public story, activity or latest targets and i
     '/feed', '/feed',
   ]);
 });
+
+test('latest notification taps still deliver the Latest updateId route when signed out or repeated', async () => {
+  const f = await calendarFixture();
+  f.state.ready = true;
+  await f.listen();
+  const updateId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  const tap = (date: number, deliveryId?: string) => f.state.warm({
+    notification: { date, request: { identifier: 'latest-' + date, content: { data: {
+      kind: 'latest', updateId, ...(deliveryId ? { deliveryId } : {}),
+    } } } },
+  });
+  tap(1, 'delivery-a');
+  tap(2, 'delivery-b');
+  tap(2, 'delivery-b');
+  assert.deepEqual(f.routes, [
+    { pathname: '/feed', params: { tab: 'Latest', updateId } },
+    { pathname: '/feed', params: { tab: 'Latest', updateId } },
+  ]);
+});
