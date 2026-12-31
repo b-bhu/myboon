@@ -1,3 +1,4 @@
+import * as traceModule from './feed-trace';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -43,6 +44,7 @@ async function mount(initial = true) {
     static now() { return now; }
   }
   const modules: Record<string, unknown> = {
+    './feed-trace': traceModule,
     react: React, './activity-data': activity, './token-heatmap.types': types,
     '@/lib/api': {
       resolveApiBaseUrl: () => 'https://fixture.invalid',

@@ -1,3 +1,4 @@
+import * as traceModule from './feed-trace';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -75,7 +76,7 @@ function rig(ranked = true, width = 390) {
     fetchStoryItem: async (s: string) => { reads.push('item ' + s); return {}; } };
   const gesture = () => ({ maxDistance() { return this; }, onBegin() { return this; }, onFinalize() { return this; }, onEnd(fn: Function) { return { end: fn }; } });
   const design = { FEED_TOKENS, monoFontFamily: () => 'monospace' };
-  const common = { react: React, 'react-native': native, 'expo-router': { useRouter: () => ({ push: (s: string) => pushes.push(s) }) },
+  const common = { react: React, './feed-trace': traceModule, '../feed-trace': traceModule, 'react-native': native, 'expo-router': { useRouter: () => ({ push: (s: string) => pushes.push(s) }) },
     '@/components/MarketCredit': { MarketCreditScope: ({ children }: any) => children, MarketCreditSummary: () => null, MarketCredit: () => null } };
   const topic = load('./components/TopicMosaic.tsx', { ...common, '../stories.api': api, '../story-chart-cache': cache,
     '../story-markers': markers, '../feed-design': design, '../feed-stories': stories, '../feed-mosaic': mosaic,
