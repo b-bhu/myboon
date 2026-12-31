@@ -59,6 +59,7 @@ type Props = {
   summaryLoading: boolean;
   holdings: { data?: WalletHoldings; loading: boolean; error?: string; retry: () => void };
   refreshKey: number;
+  holdingsRefreshManaged?: boolean;
   onPreviewChange?: (node: React.ReactNode) => void;
   contracted?: boolean;
   clearPin?: () => void;
@@ -80,6 +81,7 @@ export function PortfolioOverview({
   summaryLoading,
   holdings,
   refreshKey,
+  holdingsRefreshManaged = false,
   onCompactValue,
   clearPin,
   onPreviewChange,
@@ -140,10 +142,10 @@ export function PortfolioOverview({
   retryHoldings.current = holdings.retry;
   useEffect(() => {
     if (refreshKey) {
-      retryHoldings.current();
+      if (!holdingsRefreshManaged) retryHoldings.current();
       bump((n) => n + 1);
     }
-  }, [refreshKey]);
+  }, [refreshKey, holdingsRefreshManaged]);
   const market = useSolPrice(active, period, refresh);
   const retryable = useRef<Quote | null>(null);
   useLayoutEffect(() => {

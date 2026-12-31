@@ -29,7 +29,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
-import { walletSummaryPairKey, walletSummaryStore } from './wallet-summary.store';
+import { summaryCompletion, walletSummaryPairKey, walletSummaryStore, type Outcome } from './wallet-summary.store';
 
 export interface UseWalletSummaryResult {
   /** Last successful server response; kept (not blanked) on a failed refresh. */
@@ -42,6 +42,8 @@ export interface UseWalletSummaryResult {
   errorStatus: number | null;
   /** Refetch the summary; the held summary stays visible while this runs. */
   retry: () => void;
+  /** Optional for existing projections that expose only the retry action. */
+  refresh?: () => Promise<Outcome>;
 }
 
 function subscribeAppState(onChange: () => void) {
@@ -57,7 +59,7 @@ export function useWalletSummary(
   solana: string | null,
   evm: string | null,
   visible = false,
-): UseWalletSummaryResult {
+): UseWalletSummaryResult & { refresh: () => Promise<Outcome> } {
   // One record per address pair, shared at module level (#1137): every screen
   // with the same pair sees the same summary, loading, error and errorStatus.
   const pairKey = walletSummaryPairKey(solana, evm);
@@ -97,5 +99,10 @@ export function useWalletSummary(
     walletSummaryStore.retry(pairKey, solana, evm);
   }, [pairKey, solana, evm]);
 
-  return { summary: record.summary, loading: record.loading, error: record.error, errorStatus: record.errorStatus, retry };
+  const refresh = useCallback(() => {
+    retry();
+    return summaryCompletion(walletSummaryStore.get(pairKey));
+  }, [pairKey, retry]);
+
+  return { summary: record.summary, loading: record.loading, error: record.error, errorStatus: record.errorStatus, retry, refresh };
 }

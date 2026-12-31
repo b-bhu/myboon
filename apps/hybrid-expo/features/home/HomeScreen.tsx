@@ -139,8 +139,10 @@ function HomeContent() {
       ? polymarket.tradingAddress
       : null,
   );
-  const { balanceUsd: evmBalanceUsd, refresh: refreshEvm } =
-    useEvmBalance(evm.address, polymarket.client, summaryEvm);
+  const {
+    balanceUsd: evmBalanceUsd, refreshManual: refreshCollateral,
+    error: collateralError, loading: collateralLoading, retry: retryCollateral,
+  } = useEvmBalance(evm.address, polymarket.client, summaryEvm);
   // #1013: the one `useWalletSummary` call for Home and the Portfolio — the
   // result feeds the sources mapping below and travels down through
   // HomeWalletOverview to PortfolioSection, so pull-to-refresh and any Retry
@@ -157,7 +159,6 @@ function HomeContent() {
   const {sources:walletSources,totals:walletTotals}=projection;
   useEffect(()=>{setWalletScrolled(false);compactProgress.value=0},[identity,compactProgress]);
   const saveCompact = useCallback((value: PortfolioBalance) => setCompactPortfolioValue({ identity, value }), [identity]);
-  const [walletRefreshing, setWalletRefreshing] = useState(false);
 
   const backgroundColor = scrollY.interpolate({
     inputRange: [0, HEADER_SCROLL_DISTANCE],
@@ -166,18 +167,6 @@ function HomeContent() {
     outputRange: [tokens.colors.walletCore, tokens.colors.walletCore],
     extrapolate: 'clamp',
   });
-
-  const handleWalletRefresh = useCallback(() => {
-    setWalletRefreshing(true);
-    // The summary is one server call for every app: pull-to-refresh and a
-    // per-app retry are the same refetch (#912).
-    retryWalletSummary();
-    // The chain row reads collateral directly through the mobile client.
-    refreshEvm();
-    // Purely visual — this just gives the pull a brief acknowledgement rather
-    // than tracking the summary fetch's settle.
-    setTimeout(() => setWalletRefreshing(false), 700);
-  }, [retryWalletSummary, refreshEvm]);
 
   const handleMarketAppPress = useCallback((route: CatalogEntry['route']) => {
     if (route === 'swap') {
@@ -402,8 +391,10 @@ function HomeContent() {
           onDisconnectChain={handleDisconnectChain}
           walletTotals={walletTotals}
           walletSources={walletSources}
-          walletRefreshing={walletRefreshing}
-          onWalletRefresh={handleWalletRefresh}
+          refreshCollateral={!hidden && displayChains.includes('evm') ? refreshCollateral : undefined}
+          collateralError={collateralError}
+          collateralLoading={collateralLoading}
+          retryCollateral={!hidden && displayChains.includes('evm') ? retryCollateral : undefined}
           hidden={hidden}
           onToggleHidden={togglePrivacy}
           compactProgress={compactProgress} onWalletScroll={setWalletScrolled} onCoverChange={setWalletCovered}

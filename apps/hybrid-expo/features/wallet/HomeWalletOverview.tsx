@@ -121,7 +121,11 @@ export function HomeWalletOverview({
   walletSources,
   solanaConnected,
   onDisconnectChain,
-  walletRefreshing,
+  refreshCollateral,
+  collateralError = false,
+  collateralLoading = false,
+  retryCollateral,
+  walletRefreshing: externalRefreshing = false,
   onWalletRefresh,
   onConnect,
   dormantNotices,
@@ -159,8 +163,12 @@ export function HomeWalletOverview({
   onDisconnectChain: (chain: Chain) => void;
   walletTotals: WalletTotals;
   walletSources: WalletSourcesState;
-  walletRefreshing: boolean;
-  onWalletRefresh: () => void;
+  refreshCollateral?: UseWalletSummaryResult["refresh"];
+  collateralError?: boolean;
+  collateralLoading?: boolean;
+  retryCollateral?: () => void;
+  walletRefreshing?: boolean;
+  onWalletRefresh?: () => void;
   onRetrySource: (id: WalletProtocolId) => void;
   onConnect: () => void;
   dormantNotices?: React.ReactNode;
@@ -201,10 +209,23 @@ export function HomeWalletOverview({
   const sliderRowRef = useRef<View>(null);
   const amountFieldRef = useRef<TextInput>(null);
   const solanaAddress = chainAddress("solana");
+  const [detailEpoch, refreshDetails] = useState(0);
+  const [chartRefresh, refreshChart] = useState(0);
   const holdingsRead = useWalletRead<WalletHoldings>(
     `${solanaAddress ?? ""}|${summaryEvm ?? ""}`,
     active && solanaAddress ? "/wallet/holdings?" + new URLSearchParams({ solana: solanaAddress }) : null,
+    {
+      identity: JSON.stringify([solanaAddress, chainAddress("evm"), summaryEvm, walletSessionKey]),
+      active,
+      summary: solanaAddress || summaryEvm ? walletSummary.refresh : undefined,
+      collateral: !hidden && chains.includes("evm") ? refreshCollateral : undefined,
+      chart: () => {
+        refreshDetails((n) => n + 1);
+        refreshChart((n) => n + 1);
+      },
+    },
   );
+  const walletRefreshing = holdingsRead.manual?.refreshing ?? externalRefreshing;
   const coverage = balanceCoverage(walletTotals.totalUsd, walletSources, holdingsRead.data, {
     summary: portfolioSummary,
     detailError: holdingsRead.error,
@@ -294,7 +315,6 @@ export function HomeWalletOverview({
       compactProgress,
     ],
   );
-  const [detailEpoch, refreshDetails] = useState(0);
   const retryWalletData = useCallback(() => {
     refreshDetails((n) => n + 1);
     walletSummary.retry();
@@ -518,8 +538,8 @@ export function HomeWalletOverview({
                 if (!controller.currentFrame()) return;
                 if (!covered) releaseVenue();
                 profile.abandonOpening();
-                refreshDetails((n) => n + 1);
-                onWalletRefresh();
+                if (holdingsRead.manual) holdingsRead.manual.pull();
+                else onWalletRefresh?.();
               }}
               tintColor={color.gold}
             />
@@ -540,7 +560,8 @@ export function HomeWalletOverview({
             walletSources={walletSources}
             summaryLoading={walletSummary.loading}
             holdings={holdingsRead}
-            refreshKey={walletRefreshing ? 1 : 0}
+            refreshKey={chartRefresh}
+            holdingsRefreshManaged={!!holdingsRead.manual}
             clearPin={holdingsPanel.clearPin}
             onPreviewChange={savePreview}
             onCompactValue={onCompactValue}
@@ -590,6 +611,23 @@ export function HomeWalletOverview({
             chainBalance={hidden ? () => null : chainBalance}
             onDisconnectChain={onDisconnectChain}
           />
+          {!hidden && chains.includes("evm") && collateralError && retryCollateral && (
+            <View style={styles.disconnected}>
+              <Text style={styles.description} accessibilityLiveRegion="polite">
+                {chainBalance("evm") === null ? "Polymarket balance unavailable" : "Polymarket balance stale"}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Retry Polymarket balance"
+                accessibilityState={{ disabled: collateralLoading, busy: collateralLoading }}
+                disabled={collateralLoading}
+                onPress={retryCollateral}
+                style={styles.connect}
+              >
+                <Text style={styles.connectLabel}>{collateralLoading ? "Refreshing…" : "Retry"}</Text>
+              </Pressable>
+            </View>
+          )}
         </Animated.ScrollView>
       </View>
       <View
