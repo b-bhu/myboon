@@ -49,23 +49,52 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
+function validObservation(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
+  if (!match || !Number.isFinite(Date.parse(value))) return false;
+  const day = new Date(`${match[1]}T00:00:00Z`);
+  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === match[1];
+}
+
 async function snapshots(mints: readonly string[], signal?: AbortSignal) {
   const keys = Array.from(new Set(mints)).slice(0, 50);
   if (!keys.length) return new Map<string, MarketSnapshot>();
   const result = await request<{ items: MarketSnapshot[] }>('/market/snapshots?assets=' + encodeURIComponent(keys.join(',')), { signal });
-  return new Map(result.items.filter(row => keys.includes(row.assetKey) && !row.stale && Number.isFinite(Date.parse(row.asOf))
-    && row.priceUsd != null && Number.isFinite(row.priceUsd) && row.priceUsd > 0)
-    .map(row => [row.assetKey, row]));
+  const prices = new Map<string, MarketSnapshot>();
+  for (const row of result.items) {
+    if (!row || !keys.includes(row.assetKey) || row.stale !== false || !validObservation(row.asOf)
+      || row.priceUsd == null || !Number.isFinite(row.priceUsd) || row.priceUsd <= 0) continue;
+    const previous = prices.get(row.assetKey);
+    if (!previous || Date.parse(row.asOf) > Date.parse(previous.asOf)) prices.set(row.assetKey, row);
+  }
+  return prices;
 }
 
-async function enrich<T extends SpotTokenListResponse | SpotTokenSearchResponse>(result: T, signal?: AbortSignal): Promise<T> {
-  const prices = await snapshots(result.items.flatMap(item => item.identity.mint ? [item.identity.mint] : []), signal)
+type TokenReadOptions<T> = { signal?: AbortSignal; onBase?: (result: T) => void };
+
+async function enrich<T extends SpotTokenListResponse | SpotTokenSearchResponse>(result: T, options?: TokenReadOptions<T>): Promise<T> {
+  const signal = options?.signal;
+  if (signal?.aborted) throw new SpotApiError('ABORTED', 'Spot request cancelled.', false);
+  if (!Array.isArray(result?.items) || result.items.some(item => !item?.identity || typeof item.identity !== 'object'
+    || (item.identity.mint != null && typeof item.identity.mint !== 'string')
+    || (!item.identity.mint && !item.identity.key))) {
+    throw new SpotApiError('INVALID_RESPONSE', 'Spot data is unavailable.', true);
+  }
+  const base = { ...result, items: result.items.map(item => {
+    const usdPrice = item.usdPrice != null && Number.isFinite(item.usdPrice) && item.usdPrice >= 0 ? item.usdPrice : null;
+    const time = validObservation(item.updatedAt) ? item.updatedAt : null;
+    return { ...item, usdPrice, ...jupiter(usdPrice, time) };
+  }) };
+  options?.onBase?.(base);
+  if (!base.items.length || signal?.aborted) return base;
+  const prices = await snapshots(base.items.flatMap(item => item.identity.mint ? [item.identity.mint] : []), signal)
     .catch(() => new Map<string, MarketSnapshot>());
-  return { ...result, items: result.items.map(item => {
+  if (!prices.size || signal?.aborted) return base;
+  return { ...base, items: base.items.map(item => {
     const quote = item.identity.mint && prices.get(item.identity.mint);
-    return quote
-      ? { ...item, usdPrice: quote.priceUsd, priceSource: 'coingecko', priceAsOf: quote.asOf }
-      : { ...item, ...jupiter(item.usdPrice, item.updatedAt) };
+    if (!quote || (item.priceAsOf && Date.parse(quote.asOf) < Date.parse(item.priceAsOf))) return item;
+    return { ...item, usdPrice: quote.priceUsd, priceSource: 'coingecko' as const, priceAsOf: quote.asOf };
   }) };
 }
 
@@ -73,12 +102,12 @@ function jupiter(price: number | null, asOf: string | null): PriceOrigin {
   return price == null ? { priceSource: null, priceAsOf: null } : { priceSource: 'jupiter', priceAsOf: asOf };
 }
 
-export async function fetchSpotTokens(limit = 30, options?: { signal?: AbortSignal }): Promise<SpotTokenListResponse> {
-  return enrich(await request<SpotTokenListResponse>(`/swap/tokens?limit=${Math.min(50, Math.max(1, Math.floor(limit)))}`, options), options?.signal);
+export async function fetchSpotTokens(limit = 30, options?: TokenReadOptions<SpotTokenListResponse>): Promise<SpotTokenListResponse> {
+  return enrich(await request<SpotTokenListResponse>(`/swap/tokens?limit=${Math.min(50, Math.max(1, Math.floor(limit)))}`, { signal: options?.signal }), options);
 }
 
-export async function searchSpotTokens(query: string, options?: { signal?: AbortSignal }): Promise<SpotTokenSearchResponse> {
-  return enrich(await request<SpotTokenSearchResponse>(`/swap/tokens/search?query=${encodeURIComponent(query.trim())}`, options), options?.signal);
+export async function searchSpotTokens(query: string, options?: TokenReadOptions<SpotTokenSearchResponse>): Promise<SpotTokenSearchResponse> {
+  return enrich(await request<SpotTokenSearchResponse>(`/swap/tokens/search?query=${encodeURIComponent(query.trim())}`, { signal: options?.signal }), options);
 }
 
 export async function fetchSpotPrices(mints: readonly string[]): Promise<SpotPriceResponse> {

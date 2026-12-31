@@ -170,6 +170,16 @@ function Profile({ walletAddress }: { walletAddress: string | null }) {
             /> : tokensHeld.map((token) => { const row = rows.find((item) => item.token.mint === token.mint)!; return <Pressable accessibilityRole="button" onPress={() => { const route = tokenRoute(token.mint); if (route) router.push(route); }} style={styles.holdingRow} key={token.mint}><TokenIcon identity={token.mint === SOL_MINT ? SOL_ICON_IDENTITY : null} venueIconUrl={token.iconUrl} letter={token.symbol ?? shortMint(token.mint)} size={34} /><View style={styles.tokenName}><Text style={styles.symbol}>{token.symbol ?? shortMint(token.mint)}</Text><Text style={styles.name}>{formatAtomicDisplay(token.amount, token.decimals)} {token.symbol ?? ''}</Text></View><View style={styles.holdingValue}><Text style={styles.statValue}>{formatUsd(row.usd)}</Text><Text style={styles.meta}>{row.usd == null ? 'Unpriced' : (mixed && prices[token.mint]?.priceSource === 'jupiter' ? '† ' : '') + priceTime(prices[token.mint]?.priceAsOf ?? null)}</Text></View></Pressable>; })}<Text style={styles.sectionTitle}>Valuation coverage</Text><View style={styles.stats}>{[['Tokens', String(tokensHeld.length)], ['Priced', String(pricedCount)], ['Unpriced', String(tokensHeld.length - pricedCount)]].map(([label, value]) => <View style={styles.stat} key={label}><Text style={styles.meta}>{label}</Text><Text style={styles.statValue}>{value}</Text></View>)}</View></ScrollView>;
 }
 
+function retainLatestPrices(rows: SpotTokenSummary[], previous: SpotTokenSummary[]) {
+  const known = new Map(previous.flatMap(row => row.identity.mint ? [[row.identity.mint, row] as const] : []));
+  return rows.map(row => {
+    const prior = row.identity.mint && known.get(row.identity.mint);
+    if (!prior || prior.usdPrice == null || !prior.priceSource) return row;
+    if (row.usdPrice != null && (!prior.priceAsOf || (row.priceAsOf && Date.parse(row.priceAsOf) > Date.parse(prior.priceAsOf)))) return row;
+    return { ...row, usdPrice: prior.usdPrice, priceSource: prior.priceSource, priceAsOf: prior.priceAsOf };
+  });
+}
+
 export function SpotScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -188,29 +198,60 @@ export function SpotScreen() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [balanceOwner, setBalanceOwner] = useState<string | null>(null);
   const [spotBalances, setSpotBalances] = useState<Record<string, SpotTokenBalance>>({});
-  const requestRef = useRef(0);
+  const requestRef = useRef<AbortController | null>(null);
+  const linkedRef = useRef<AbortController | null>(null);
   const listRef = useRef<FlatList<SpotTokenSummary>>(null);
   const itemsRef = useRef<SpotTokenSummary[]>([]);
+  const baseItemsRef = useRef<SpotTokenSummary[] | null>(null);
+  const linkedMintRef = useRef(params.token);
+  useEffect(() => { linkedMintRef.current = params.token; }, [params.token]);
+  const [baseVersion, setBaseVersion] = useState(0);
+  const publish = useCallback((rows: SpotTokenSummary[]) => {
+    itemsRef.current = rows;
+    setItems(rows);
+  }, []);
+  const applyQuotes = useCallback((rows: SpotTokenSummary[]) => {
+    const quotes = rows.filter(row => row.priceSource === 'coingecko');
+    if (!quotes.length) return;
+    publish(retainLatestPrices(itemsRef.current, quotes));
+  }, [publish]);
   const load = useCallback(async (refresh = false) => {
-    const id = ++requestRef.current; setLoading(!refresh); setRefreshing(refresh); setError(null);
-    try {
-      const result = query.trim() ? await searchSpotTokens(query.trim()) : await fetchSpotTokens();
-      if (id !== requestRef.current) return;
-      itemsRef.current = result.items;
-      setItems(result.items);
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const { signal } = controller;
+    setLoading(!refresh); setRefreshing(refresh); setError(null);
+    let published = false;
+    const onBase = (result: { items: SpotTokenSummary[]; partial: boolean }) => {
+      if (signal.aborted) return;
+      published = true;
+      linkedRef.current?.abort();
+      baseItemsRef.current = result.items;
+      const rows = retainLatestPrices(result.items, itemsRef.current);
+      const mint = linkedMintRef.current;
+      const linked = !query && mint && MINT_RE.test(mint) && !rows.some(row => row.identity.mint === mint)
+        ? itemsRef.current.find(row => row.identity.mint === mint) : undefined;
+      publish(linked ? [linked, ...rows] : rows);
       setPartial(result.partial);
       setStale(false);
       setSearchError(null);
+      setLoading(false);
+      setRefreshing(false);
+      setBaseVersion(version => version + 1);
+    };
+    try {
+      const result = query.trim() ? await searchSpotTokens(query.trim(), { signal, onBase }) : await fetchSpotTokens(undefined, { signal, onBase });
+      if (!signal.aborted) applyQuotes(result.items);
     } catch (cause) {
-      if (id !== requestRef.current) return;
-      setStale(itemsRef.current.length > 0);
+      if (signal.aborted || published) return;
+      setStale(baseItemsRef.current !== null);
       const message = cause instanceof Error ? cause.message : 'Spot unavailable';
       if (query.trim()) setSearchError(message);
       setError(message);
-    } finally {
-      if (id === requestRef.current) { setLoading(false); setRefreshing(false); }
+      setLoading(false);
+      setRefreshing(false);
     }
-  }, [query]);
+  }, [query, publish, applyQuotes]);
   useFocusEffect(useCallback(() => {
     let current = true;
     setBalanceOwner(null);
@@ -218,45 +259,65 @@ export function SpotScreen() {
     if (!owner) return;
     spotClient.clearCache();
     void spotClient.getWalletBalances(owner).then(result => {
-      if (!current) return;
+      if (!current || result.data.owner !== owner) return;
       setSpotBalances(Object.fromEntries(result.data.tokens.map(token => [token.mint, token])));
       setBalanceOwner(owner);
     }).catch(() => {});
     return () => { current = false; };
   }, [wallet.address]));
-  useEffect(() => { if (typeof params.token === 'string' && params.token !== expanded) setExpanded(params.token); }, [params.token, expanded]);
+  useEffect(() => { if (typeof params.token === 'string') setExpanded(params.token); }, [params.token]);
+  const expandedIndex = expanded ? items.findIndex(item => item.identity.mint === expanded) : -1;
   useEffect(() => {
-    if (!expanded) return;
-    const index = items.findIndex((item) => item.identity.mint === expanded);
-    if (index < 0) return;
-    const frame = requestAnimationFrame(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.15 }));
+    if (expandedIndex < 0) return;
+    const frame = requestAnimationFrame(() => listRef.current?.scrollToIndex({ index: expandedIndex, animated: true, viewPosition: 0.15 }));
     return () => cancelAnimationFrame(frame);
-  }, [expanded, items]);
-  useEffect(() => {
-    const mint = typeof params.token === 'string' && MINT_RE.test(params.token) ? params.token : null;
-    if (!mint || loading || refreshing || query || items.some(item => item.identity.mint === mint)) return;
-    let current = true;
-    void searchSpotTokens(mint).then(result => {
-      if (!current) return;
-      const exact = result.items.find(item => item.identity.mint === mint);
-      if (exact) setItems(previous => [exact, ...previous.filter(item => item.identity.mint !== mint)]);
-      else setSearchError('Linked token is unavailable.');
-    }).catch(() => { if (current) setSearchError('Linked token could not be resolved.'); });
-    return () => { current = false; };
-  }, [items, params.token, query, loading, refreshing]);
+  }, [expanded, expandedIndex]);
   useEffect(() => {
     setSearchError(null);
     setError(null);
-    setItems([]);
-    itemsRef.current = [];
+    setPartial(false);
+    setStale(false);
+    publish([]);
+    baseItemsRef.current = null;
+    setBaseVersion(0);
     setLoading(true);
-    const timer = setTimeout(() => void load(), query.trim() ? 350 : 0);
-    return () => { clearTimeout(timer); requestRef.current++; };
-  }, [query, load]);
+    setRefreshing(false);
+  }, [query, publish]);
+  useFocusEffect(useCallback(() => {
+    const timer = setTimeout(() => void load(baseItemsRef.current !== null), query.trim() ? 350 : 0);
+    return () => {
+      clearTimeout(timer);
+      requestRef.current?.abort();
+      linkedRef.current?.abort();
+    };
+  }, [query, load, wallet.address]));
+  useFocusEffect(useCallback(() => {
+    const mint = typeof params.token === 'string' && MINT_RE.test(params.token) ? params.token : null;
+    if (!mint || !baseVersion || query || !baseItemsRef.current
+      || baseItemsRef.current.some(item => item.identity.mint === mint)) return;
+    const controller = new AbortController();
+    linkedRef.current = controller;
+    const { signal } = controller;
+    void searchSpotTokens(mint, { signal, onBase: result => {
+      if (signal.aborted) return;
+      const exact = result.items.find(item => item.identity.mint === mint);
+      if (exact) {
+        const linked = retainLatestPrices([exact], itemsRef.current);
+        publish([...linked, ...itemsRef.current.filter(item => item.identity.mint !== mint)]);
+      }
+      else {
+        publish(itemsRef.current.filter(item => item.identity.mint !== mint));
+        setSearchError('Linked token is unavailable.');
+      }
+    } }).then(result => {
+      if (!signal.aborted) applyQuotes(result.items.filter(item => item.identity.mint === mint));
+    }).catch(() => { if (!signal.aborted) setSearchError('Linked token could not be resolved.'); });
+    return () => controller.abort();
+  }, [baseVersion, params.token, query, wallet.address, publish, applyQuotes]));
   const onRow = useCallback((token: SpotTokenSummary) => { const next = expanded === token.identity.mint ? null : token.identity.mint; setExpanded(next); if (next) router.setParams({ token: next }); else router.setParams({ token: undefined }); }, [expanded, router]);
   const onBack = useCallback(() => { if (expanded) { setExpanded(null); router.setParams({ token: undefined }); return; } router.back(); }, [expanded, router]);
   const onTrade = useCallback((mode: 'buy' | 'sell' | 'swap', token: SpotTokenSummary) => { if (!token.identity.mint) return; if (mode === 'swap') { const route = spotSwapRoute(token.identity.mint); if (route) router.navigate(route); return; } router.push({ pathname: '/swap', params: { mode, token: token.identity.mint, caller: 'spot' } }); }, [router]);
-  const listEmpty = loading || refreshing ? (
+  const listEmpty = (loading || refreshing) && !baseVersion ? (
     <View style={{ width: '100%' }} accessible accessibilityState={{ busy: true }}
       accessibilityLabel={query.trim() ? 'Searching tokens' : 'Loading spot markets'}>
       {[1, 2, 3, 4, 5].map(row => <View key={row} style={styles.placeholderRow}>
@@ -268,7 +329,7 @@ export function SpotScreen() {
         <View style={[styles.placeholderLine, { width: 54 }]} />
       </View>)}
     </View>
-  ) : error && items.length === 0 ? <DiscoveryStateCard
+  ) : error && !baseVersion ? <DiscoveryStateCard
               title="Spot terminal unavailable"
               message={error}
               icon={{ name: 'cloud-off', size: 23, color: semantic.text.accentDim }}
