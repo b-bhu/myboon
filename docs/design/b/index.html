@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Interaction lab · MyBoon</title>
 <link rel="stylesheet" href="../shared/tokens.css">
-<link rel="stylesheet" href="lab.css?v=iris">
+<link rel="stylesheet" href="lab.css?v=mosaic">
 </head>
 <body>
 <header>
@@ -42,23 +42,11 @@
     <h3>What the clock means</h3>
     <p>Six Zcash reports and one related Anthropic report come from the 22 December 2026 replay. Their timestamps mark coverage. The chart uses 25 hourly Hyperliquid ZEC perpetual closes. Neither gives us the exact publication time.</p>
     <p>MyBoon’s take is written for this study. Rewinding reconstructs a reading of the reports available by that minute. It doesn’t retrieve an archived opinion.</p>
-    <button type="button" data-study="BMosaic">See the story in BMosaic</button>
-    <a href="../../../.codex/agents/iris.toml" target="_blank" rel="noopener">Read Iris’s profile (TOML)</a>
-  </details>
-  <details id="mosaic-brief">
-    <summary>What we asked Iris</summary>
-    <p>What could a person learn or do with this data that the current grid makes hard? Choose your own answer.</p>
-    <p>Make one interactive mobile mosaic. Keep all 30 stories in rank order and each report with its story. Keep MyBoon’s colors. Leave out extra headers, toolbars, dot separators and repeating strips. Make it easy to open a report and come back.</p>
-    <h3>Try it without a walkthrough</h3>
-    <p>Find Bitcoin’s latest report, return to its 14:55 headline and compare it with any other report. Can you get back to the one you picked?</p>
-    <button type="button" data-study="BStory">Open the Zcash detail study</button>
-    <h3>Where the data comes from</h3>
-    <p>We shortened the tile headlines by hand for this replay of 116 reports from 22 December 2026. Tap to read the original headline. If the lead is already the newest, the shortcut opens the report just before it.</p>
-    <p>The app’s first request gives us a lead and a total count. The second headline needs another report’s ID, time and text. Sliding and searching need the day’s reports for that subject. Reports can cover different events.</p>
+    <button type="button" data-study="BMosaic">Explore BMosaic</button>
     <a href="../../../.codex/agents/iris.toml" target="_blank" rel="noopener">Read Iris’s profile (TOML)</a>
   </details>
 </dialog>
-<script src="lab.js?v=act"></script>
+<script src="lab.js?v=mosaic"></script>
 <script src="../unslop/edition.js"></script>
 <script src="story-source.js"></script>
 <script src="iris-zcash.js"></script>
@@ -72,7 +60,8 @@
 <script src="iris-prices.js"></script>
 <script src="iris-story.js?v=scroll"></script>
 <script src="story.js"></script>
-<script src="mosaic.js"></script>
+<script src="mosaic-stories.js"></script>
+<script src="mosaic.js?v=reading"></script>
 <script src="chart-demo.js"></script>
 <script src="stretch.js?v=ticket"></script>
 <script src="fold.js"></script>

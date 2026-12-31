@@ -47,41 +47,27 @@ body:has(dialog[open]){overflow:hidden}
 .story-study{--story-height:592px}
 .story-study .stage{padding:8px}
 #focus .story-study{--story-height:clamp(364px,100dvh - 150px,758px)}
-#focus .story-study :is(.hint,h2),dialog:has(.story-study) #note{display:none}
-dialog:has(.story-study) .controls{height:46px;gap:1px;padding:0 6px}
-dialog:has(.story-study) #position{font-size:0;letter-spacing:0}
-dialog:has(.story-study) #position::before{content:attr(data-study-name);color:var(--bone);text-transform:none;font:650 15px var(--sans)}
-#focus .story-study .caption{margin:0;position:absolute;right:54px;top:3px}
+#focus :is(.story-study,.mosaic-study) :is(.hint,h2),dialog:has(.story-study,.mosaic-study) #note{display:none}
+dialog:has(.story-study,.mosaic-study) .controls{height:46px;gap:1px;padding:0 6px}
+dialog:has(.story-study,.mosaic-study) #position{font-size:0;letter-spacing:0}
+dialog:has(.story-study,.mosaic-study) #position::before{content:attr(data-study-name);color:var(--bone);text-transform:none;font:650 15px var(--sans)}
+#focus :is(.story-study,.mosaic-study) .caption{margin:0;position:absolute;right:54px;top:3px}
 @media(max-width:490px) {
-  dialog:has(.story-study){width:100%;max-width:100%;border-radius:16px}
+  dialog:has(.story-study,.mosaic-study){width:100%;max-width:100%;border-radius:16px}
   #focus .story-study .stage{padding:0}
   #focus .story-study{--story-height:clamp(364px,100dvh - 138px,790px)}
 }
 .mosaic-study{--mosaic-height:516px}
-.mosaic-study .stage{padding-inline:10px}
-#focus .mosaic-study{--mosaic-height:clamp(508px,100dvh - 216px,620px)}
-#focus .mosaic-study .stage{min-height:0;padding-block:6px 10px}
-#focus .mosaic-study .hint{display:none}
-@media (max-height:760px) {
-  /* Use the lab caption's empty middle on shorter phones. */
-  #focus .mosaic-study{display:grid;grid-template-columns:auto 1fr auto;align-items:center}
-  #focus .mosaic-study .caption{display:contents}
-  #focus .mosaic-study h2{grid-area:1/1;margin:2px 0 0 16px}
-  #focus .mosaic-study .tools{grid-area:1/3;margin:2px 10px 0 0}
-  #focus .mosaic-study .hint{display:block;grid-area:1/2;margin:0 4px;line-height:1.2;text-wrap:balance}
-  #focus .mosaic-study .stage{grid-column:1/-1}
-  dialog:has(.mosaic-study) #note{display:none}
-}
-dialog:has(.mosaic-study) .controls{height:48px}
-dialog:has(.mosaic-study) .caption{margin-top:2px}
-dialog:has(.mosaic-study) #note{padding:6px 16px 0;border:0;font-size:13px}
-:is(#mosaic-brief,#story-brief){display:none;padding:0 16px 6px;font-size:14px}
-dialog:has(.mosaic-study) #mosaic-brief,dialog:has(.story-study:not(.iris-study)) #story-brief{display:block}
+.mosaic-study .stage{padding:10px}
+#focus .mosaic-study{--mosaic-height:clamp(230px,100dvh - 114px,800px)}
+#focus .mosaic-study .stage{min-height:0}
+#story-brief{display:none;padding:0 16px 6px;font-size:14px}
+dialog:has(.story-study:not(.iris-study)) #story-brief{display:block}
 #focus .iris-study{--story-height:clamp(364px,100dvh - 94px,820px)}
-:is(#mosaic-brief,#story-brief) summary{cursor:pointer;color:var(--gold);font-weight:600;line-height:44px}
-:is(#mosaic-brief,#story-brief) h3{font-size:14px;margin:18px 0 0}
-:is(#mosaic-brief,#story-brief) p{margin:6px 0 12px}
-:is(#mosaic-brief,#story-brief) a{display:inline-flex;align-items:center;min-height:44px;color:var(--gold)}
+#story-brief summary{cursor:pointer;color:var(--gold);font-weight:600;line-height:44px}
+#story-brief h3{font-size:14px;margin:18px 0 0}
+#story-brief p{margin:6px 0 12px}
+#story-brief a{display:inline-flex;align-items:center;min-height:44px;color:var(--gold)}
 button[data-study]{color:var(--gold)}
 /* Opening one editor should leave its neighbors' controls in place. */
 #grid .ticket-study .stage{align-items:start}
