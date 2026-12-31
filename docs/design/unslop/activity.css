@@ -1,0 +1,52 @@
+.ac-main .ac-head{margin:6px 0}
+.ac-head .link{gap:6px;padding:0 6px}
+.ac-map{display:flex;flex-direction:column;gap:4px;height:clamp(185px,25cqh,232px);margin-top:12px}
+.ac-map>div{display:flex;gap:4px}
+.ac-map button{
+  display:flex;justify-content:center;align-items:center;flex-direction:column;gap:2px;
+  background:color-mix(in srgb,var(--tone) 36%,var(--walletCore));border-radius:12px
+}
+.ac-map button:hover,.ac-map button:active:not(:disabled){background:color-mix(in srgb,var(--tone) 44%,var(--walletCore))}
+.ac-map strong{font-size:16px;letter-spacing:-.015em}
+.ac-map>div:first-child strong{font-size:19px}
+.ac-map .mono{font-weight:600}
+.ac-map small{font-size:13px}
+.ac-note{margin:9px 0 4px}
+.ac-table{margin-top:12px}
+.ac-cols{display:grid;grid-template-columns:1fr 1fr 1fr;text-align:right;gap:4px}
+.ac-cols>span:first-child{text-align:left;gap:7px}
+.ac-cols.line{min-height:50px}
+.ac-sentiment{gap:8px;font-size:14px;min-height:62px;margin:4px 0 18px;border-block:1px solid var(--rule)}
+.ac-sentiment b{font:600 16px var(--mono)}
+.ac-main>h2{margin:24px 0 10px}
+.ac-main [data-do=ac-filter]{font-size:13px}
+.ac-flow{padding-block:15px}
+.ac-flow .ac-meta{display:flex;font-size:13px}
+.ac-flow strong{display:block;font-size:16px;letter-spacing:-.015em;margin-top:3px}
+.ac-source{margin-top:12px}
+.ac-detail h1{margin:16px 0 12px;line-height:1.2}
+.ac-detail .mono{margin:0}
+.ac-detail .spark{margin-top:18px}
+.ac-summary{display:grid;gap:12px;border-radius:16px;padding:16px;margin:18px 0 12px;background:var(--ground)}
+.ac-summary dd{font-weight:600}
+.ac-detail>p:not(.small){margin-bottom:22px;line-height:1.55}
+.ac-pressure{margin-top:8px;background:var(--vermillion);height:9px;border-radius:10px;overflow:hidden}
+.ac-pressure i{display:block;height:100%;background:var(--viridian)}
+.ac-reading svg{width:102px;height:68px}
+.ac-pending{display:grid;gap:12px;margin-top:14px}
+.ac-pending .panel{height:54px}
+.ac-pending .panel:first-child{height:208px}
+@container(max-width:394px){
+  .ac-main .seg:has([data-do=ac-filter]){background:transparent;padding:0}
+  .ac-main .seg:has([data-do=ac-filter]):before{display:none}
+  .ac-main [data-do=ac-filter]{flex:auto;padding-inline:3px}
+  .ac-main [data-do=ac-filter][aria-pressed=true]{background:var(--lift)}
+}
+@container(max-width:359px){
+  .ac-main [data-do=ac-filter]{font-size:12px}
+  .ac-sentiment{gap:5px;font-size:13px}
+  .ac-sentiment svg:first-child{width:38px}
+  .ac-map .mono{font-size:14px}
+  .ac-note{font-size:12px}
+  .ac-detail h1{font-size:24px}
+}

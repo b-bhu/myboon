@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Interaction lab · MyBoon</title>
 <link rel="stylesheet" href="../shared/tokens.css">
-<link rel="stylesheet" href="lab.css?v=studies">
+<link rel="stylesheet" href="lab.css?v=iris">
 </head>
 <body>
 <header>
@@ -19,7 +19,7 @@
   <div class="intro">
     <svg id="wave" viewBox="0 0 520 150" aria-hidden="true"></svg>
     <h1>Interaction lab<span>.</span></h1>
-    <p>Try a gesture, save a favorite, or shuffle the wall. All data is simulated.</p>
+    <p>Try a gesture, save a favorite, or shuffle the wall. Studies use sample data and saved replays.</p>
   </div>
   <nav aria-label="Wall views"></nav>
   <section id="grid" aria-label="Interactive components"></section>
@@ -33,9 +33,46 @@
   <button id="next" aria-label="Next component"></button><button id="close" aria-label="Close preview" autofocus></button></div>
   <div id="focus"></div>
   <p id="note"></p>
+  <details id="story-brief">
+    <summary>Inside Iris’s study</summary>
+    <h3>What we asked</h3>
+    <p>Why did ZEC move? What did Anthropic actually publish? Was the price moving already? Show the whole story first, then let the reader rewind it with the chart.</p>
+    <h3>How the design changed</h3>
+    <p>In the first draft MyBoon spoke first. We moved the original quote above our take so you can judge it for yourself. Then we spotted a problem with dragging. On a phone, 20:00 and 20:01 are less than a pixel apart on this chart. Now one tap crosses that minute. The story changes while the price stays put.</p>
+    <h3>What the clock means</h3>
+    <p>Six Zcash reports and one related Anthropic report come from the 22 December 2026 replay. Their timestamps mark coverage. The chart uses 25 hourly Hyperliquid ZEC perpetual closes. Neither gives us the exact publication time.</p>
+    <p>MyBoon’s take is written for this study. Rewinding reconstructs a reading of the reports available by that minute. It doesn’t retrieve an archived opinion.</p>
+    <button type="button" data-study="BMosaic">See the story in BMosaic</button>
+    <a href="../../../.codex/agents/iris.toml" target="_blank" rel="noopener">Read Iris’s profile (TOML)</a>
+  </details>
+  <details id="mosaic-brief">
+    <summary>What we asked Iris</summary>
+    <p>What could a person learn or do with this data that the current grid makes hard? Choose your own answer.</p>
+    <p>Make one interactive mobile mosaic. Keep all 30 stories in rank order and each report with its story. Keep MyBoon’s colors. Leave out extra headers, toolbars, dot separators and repeating strips. Make it easy to open a report and come back.</p>
+    <h3>Try it without a walkthrough</h3>
+    <p>Find Bitcoin’s latest report, return to its 14:55 headline and compare it with any other report. Can you get back to the one you picked?</p>
+    <button type="button" data-study="BStory">Open the Zcash detail study</button>
+    <h3>Where the data comes from</h3>
+    <p>We shortened the tile headlines by hand for this replay of 116 reports from 22 December 2026. Tap to read the original headline. If the lead is already the newest, the shortcut opens the report just before it.</p>
+    <p>The app’s first request gives us a lead and a total count. The second headline needs another report’s ID, time and text. Sliding and searching need the day’s reports for that subject. Reports can cover different events.</p>
+    <a href="../../../.codex/agents/iris.toml" target="_blank" rel="noopener">Read Iris’s profile (TOML)</a>
+  </details>
 </dialog>
-<script src="lab.js?v=markets"></script>
-<script src="chart.js"></script>
+<script src="lab.js?v=act"></script>
+<script src="../unslop/edition.js"></script>
+<script src="story-source.js"></script>
+<script src="iris-zcash.js"></script>
+<script src="chart.js?v=act"></script>
+<!-- BStory2 product notes. The opening through the chart is roughly 40% of
+     the story. Keep the entity, date, concise headline and summary together.
+     “Understand the market and act in the same app.” Act opens relevant
+     destinations for the selected asset, with context before any commitment.
+     Group the short, read-only editor notes by day under the chart.
+     Keep the market selector and Act available as the reader scrolls. -->
+<script src="iris-prices.js"></script>
+<script src="iris-story.js?v=scroll"></script>
+<script src="story.js"></script>
+<script src="mosaic.js"></script>
 <script src="chart-demo.js"></script>
 <script src="stretch.js?v=ticket"></script>
 <script src="fold.js"></script>

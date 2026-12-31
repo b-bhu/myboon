@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#031F2C">
+<title>MyBoon — Mobile preview</title>
+<link rel="icon" href="../../../apps/hybrid-expo/assets/branding/myboon-icon.svg">
+<link rel="stylesheet" href="../shared/tokens.css">
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="feed.css">
+<link rel="stylesheet" href="activity.css">
+<link rel="stylesheet" href="calendar.css">
+<link rel="stylesheet" href="markets.css">
+<link rel="stylesheet" href="wallet.css">
+</head>
+<body>
+<div id="studio">
+  <header class="workbar">
+    <h1>Mobile preview</h1><button id="notes" title="Design decisions" aria-label="Design decisions"></button>
+    <span>Sample data</span>
+    <div class="views" aria-label="Preview layout"></div>
+    <label class="cases">
+      <span>Try a flow</span>
+      <select aria-label="Try a flow">
+        <option value="">Try a flow</option>
+        <optgroup label="Feed">
+          <option value="post">Compare reports</option>
+          <option value="story">Open Zcash</option>
+          <option value="calendar">Set a reminder</option>
+          <option value="activity">Explore Solana</option>
+        </optgroup>
+        <optgroup label="Apps">
+          <option value="Spot">Buy a token</option>
+          <option value="Phoenix">Size a perp</option>
+          <option value="Meteora">Choose a price range</option>
+          <option value="discover">Discover prediction markets</option>
+          <option value="Polymarket">Compare outcomes</option>
+        </optgroup>
+        <optgroup label="Wallet">
+          <option value="swap">Swap tokens</option>
+          <option value="move">Move between apps</option>
+          <option value="send">Send USDC</option>
+          <option value="receive">Receive tokens</option>
+          <option value="history">Review activity</option>
+        </optgroup>
+        <optgroup label="States">
+          <option value="signedout">Signed out</option>
+          <option value="loading">Loading stories</option>
+          <option value="empty">Empty feed</option>
+          <option value="error">Feed offline</option>
+          <option value="missing">Price unavailable</option>
+          <option value="stale">Stale quote</option>
+          <option value="pending">Unconfirmed swap</option>
+        </optgroup>
+      </select>
+    </label>
+    <button id="reset" title="Reset preview" aria-label="Reset preview"></button>
+  </header>
+  <main id="devices"></main>
+</div>
+<dialog id="decisions" aria-labelledby="note-title">
+  <div class="between"><h2 id="note-title">What earns space on a phone?</h2><form method="dialog"><button class="ico" aria-label="Close notes"></button></form></div>
+  <p>Each preview is interactive. They share a sample wallet. Reset clears drafts, bookmarks, reminders and simulated transactions.</p>
+  <h3>Which story changed?</h3>
+  <p>The <a href="https://github.com/b-bhu/myboon/issues/1673">Feed V5</a> mosaic opens directly below the tabs. Numbers show editorial rank and percentages show the 24-hour change in each perpetual contract. Open Ethereum and tap “Latest 20:28” to move from the lead to the most recent report.</p>
+  <h3>What do I hold?</h3>
+  <p>Open Jupiter and tap Your JUP to see your available balance. Hiding balances also hides the link from the story.</p>
+  <h3>What did the market do?</h3>
+  <p>Tap the compact quote to expand the chart. A gold tick marks the report time. A gold dot marks the next hourly close. Open Compare reports and tap “2 this hour” to choose between two Zcash reports. Dates separate the 22 Dec archive from 23 Dec demo quotes.</p>
+  <h3>What deserves my attention next?</h3>
+  <p>Calendar opens on a week so upcoming events and previous readings fit together. Open the Bitcoin ETF release to set a reminder or read its last report. In Activity, switch from map to list to compare volumes precisely.</p>
+  <h3>Which market do I want?</h3>
+  <p>Open SOL markets under the Solana story to compare dated quotes before leaving the report. In Apps, pin a market to skip its directory, or search by name or symbol. In Polymarket, each side opens its own chart and order book. Partner tickets end at review. Orca, Raydium and Kamino are for browsing.</p>
+  <h3>What can I spend?</h3>
+  <p>Wallet keeps the public SOL quote compact. Choose By asset and open USDC to see what is spendable, committed to a pool or held as collateral. Swap shows the fee and minimum received before the hold. Tap confirmation is also available.</p>
+  <h3>Why did my balance change?</h3>
+  <p>Tap the wallet total to see a proposed 24h comparison. The preview uses a sample opening balance and accounts for sends. The app would need complete historical balances and transfer records before showing this figure. Hide balances to hide the change too.</p>
+  <h3>References</h3>
+  <p><a href="../index.html">Earlier screens</a> &nbsp; <a href="../b/index.html">Interaction lab</a> &nbsp; <a href="../wallet.mock.html">Wallet study</a></p>
+  <p><a href="https://developer.apple.com/design/human-interface-guidelines/charts">Chart design</a> &nbsp; <a href="https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements">Alternatives to dragging</a> &nbsp; <a href="https://help.phantom.com/articles/understand-what-affects-your-swap-27085326202515">Swap quotes</a></p>
+</dialog>
+<noscript>Enable JavaScript to try the mobile preview.</noscript>
+<script src="../b/confirm.js"></script>
+<script src="../b/chart.js"></script>
+<script src="shared.js"></script>
+<script src="edition.js"></script>
+<script src="feed.js"></script>
+<script src="home.js"></script>
+<script src="markets.js"></script>
+<script src="wallet.js"></script>
+<script src="reports-crypto.js"></script>
+<script src="reports-markets.js"></script>
+<script src="reports-companies.js"></script>
+<script src="story.js"></script>
+<script src="activity.js"></script>
+<script src="calendar.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
