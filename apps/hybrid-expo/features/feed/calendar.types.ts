@@ -1,8 +1,12 @@
+import type { CalendarStoryTarget } from '@myboon/shared/calendar';
+
 export type CalendarStatus = 'ready' | 'partial' | 'stale' | 'unavailable';
+export type { CalendarStoryTarget };
 interface EventBase {
   seriesId?: string | null; entitySlug?: string | null;
   id: string; title: string; date: string; startsAt: string | null;
   timePrecision: 'date' | 'time'; source: 'backpack'; sourceUrl: string;
+  storyTarget?: CalendarStoryTarget;
 }
 export type CalendarEvent = EventBase & ({
   type: 'earnings'; symbol: string; epsEstimated: number | null; epsActual: number | null;

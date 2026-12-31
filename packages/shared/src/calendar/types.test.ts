@@ -4,6 +4,7 @@ import type {
   CalendarHistoryMove,
   CalendarHistoryRelease,
   CalendarHistoryResponse,
+  CalendarStoryTarget,
 } from './index.js'
 
 // Compile-time checks run under `pnpm --filter @myboon/shared typecheck`;
@@ -68,6 +69,13 @@ const response: CalendarHistoryResponse = {
 const missingEntity: CalendarHistoryResponse = { markets: [], releases: [] }
 void [response, missingEntity]
 
+const storyTarget: CalendarStoryTarget = {
+  entityId: '0f10c100-0000-7000-8000-0000000000c1',
+  storySlug: 'us-cpi',
+}
+const storyTargetItem: CalendarStoryTarget = { ...storyTarget, itemId: '0f10c100-0000-7000-8000-0000000000aa' }
+void [storyTarget, storyTargetItem]
+
 function testDocumentedFieldsOnly(): void {
   assert.deepEqual(Object.keys(market).sort(), ['displayName', 'displaySymbol', 'rank', 'symbol'])
   assert.deepEqual(Object.keys(movePriced).sort(), ['changePct', 'symbol'])
@@ -75,6 +83,8 @@ function testDocumentedFieldsOnly(): void {
     'actual', 'date', 'estimate', 'moves', 'period', 'previous', 'startsAt', 'title', 'unit',
   ])
   assert.deepEqual(Object.keys(response).sort(), ['entity', 'markets', 'releases'])
+  assert.deepEqual(Object.keys(storyTarget).sort(), ['entityId', 'storySlug'])
+  assert.deepEqual(Object.keys(storyTargetItem).sort(), ['entityId', 'itemId', 'storySlug'])
   assert.equal(moveNull.changePct, null)
   assert.equal(dateOnlyRelease.startsAt, null)
   assert.deepEqual(response.entity, { slug: 'us-cpi', name: 'US CPI' })

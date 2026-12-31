@@ -2,10 +2,14 @@ import { reconcileReminders } from './components/feed-notifications';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { fetchCalendar } from './calendar.api';
-import { refreshedOccurrence } from './calendar-occurrence';
+import {
+  calendarOccurrenceKey, calendarScheduledAt, peekCalendarReturn, refreshedOccurrence,
+  restoreCalendarOccurrence, restoredCalendarDay, saveCalendarReturn, takeCalendarReturn,
+} from './calendar-occurrence';
 import type { CalendarEvent, CalendarResult } from './calendar.types';
 import { eventCardMeta, eventCardSummary, eventImpactPips, eventLocalDate, eventLocalTime, eventWhen, eventsByDay, isHighImpact, localDateKey, monthGrid, monthRange, shiftDate, shiftMonth } from './feed-calendar';
 import { FEED_TOKENS, monoFontFamily } from './feed-design';
@@ -41,14 +45,20 @@ function ImpactPips({ filled }: { filled: number }) {
 export default function CalendarScreen({ embedded = false, active = true, day, eventId }: { day?: string; eventId?: string; embedded?: boolean; active?: boolean } = {}) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const [selectedDay, setSelectedDay] = useState(() =>
-    day && /^\d{4}-\d\d-\d\d$/.test(day) && shiftDate(day, 0) === day ? day : localDateKey(new Date())
-  );
+  const focused = useIsFocused();
+  const [selectedDay, setSelectedDay] = useState(() => restoredCalendarDay(
+    peekCalendarReturn(),
+    day && /^\d{4}-\d\d-\d\d$/.test(day) && shiftDate(day, 0) === day ? day : localDateKey(new Date()),
+  ));
   const monthDate = monthRange(selectedDay).from;
   const [sheetEvent, setSheetEvent] = useState<CalendarEvent | null>(null);
   const [withdrawn, setWithdrawn] = useState(false);
   const [pendingEventId, setPendingEventId] = useState(eventId);
   const scroll = useRef<ScrollView>(null);
+  const scrollY = useRef(0);
+  const sheetEventRef = useRef<CalendarEvent | null>(null);
+  const awaitingReturn = useRef(!!peekCalendarReturn());
+  sheetEventRef.current = sheetEvent;
 
   // A manual choice supersedes a reminder even if its request is still pending.
   const selectDay = useCallback((date: string) => {
@@ -70,6 +80,40 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
       setWithdrawn(true);
     }
   }, [openEvent, sheetEvent]);
+  const captureStoryReturn = useCallback(() => {
+    const current = sheetEventRef.current;
+    if (!current) return;
+    saveCalendarReturn({
+      selectedDay,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      filters: {},
+      occurrenceKey: calendarOccurrenceKey(current),
+      occurrenceId: current.id,
+      sourceEventId: current.id,
+      scheduledAt: calendarScheduledAt(current),
+      scrollY: scrollY.current,
+    });
+    awaitingReturn.current = true;
+  }, [selectedDay]);
+  const restoreStoryReturn = useCallback((events: CalendarEvent[]) => {
+    if (!awaitingReturn.current) return;
+    const saved = peekCalendarReturn();
+    if (!saved) {
+      awaitingReturn.current = false;
+      return;
+    }
+    awaitingReturn.current = false;
+    takeCalendarReturn();
+    setSelectedDay(saved.selectedDay);
+    const match = restoreCalendarOccurrence(events, saved);
+    if (match) {
+      setWithdrawn(false);
+      setPendingEventId(undefined);
+      setSheetEvent(match);
+    }
+    scroll.current?.scrollTo({ y: saved.scrollY, animated: false });
+    scrollY.current = saved.scrollY;
+  }, []);
   const goToDay = (date: string) => {
     selectDay(date);
     scroll.current?.scrollTo({ y: 0, animated: false });
@@ -134,26 +178,34 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
         monthDate={monthDate}
         selectedDay={selectedDay}
         active={active}
+        focused={focused}
+        awaitingReturn={awaitingReturn}
         eventId={pendingEventId}
         scroll={scroll}
         selectDay={selectDay}
         openEvent={openEvent}
         refreshEvent={refreshEvent}
+        restoreStoryReturn={restoreStoryReturn}
+        onScrollY={(y) => { scrollY.current = y; }}
       />
-      <CalendarEventSheet event={sheetEvent} active={active} onClose={() => setSheetEvent(null)} />
+      <CalendarEventSheet event={sheetEvent} active={active} onClose={() => setSheetEvent(null)} onBeforeStoryNavigation={captureStoryReturn} />
     </View>
   );
 }
 
-function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, selectDay, openEvent, refreshEvent }: {
+function CalendarMonth({ monthDate, selectedDay, active, focused, awaitingReturn, eventId, scroll, selectDay, openEvent, refreshEvent, restoreStoryReturn, onScrollY }: {
   monthDate: string;
   selectedDay: string;
   active: boolean;
+  focused: boolean;
+  awaitingReturn: RefObject<boolean>;
   eventId?: string;
   scroll: RefObject<ScrollView | null>;
   selectDay: (date: string) => void;
   openEvent: (event: CalendarEvent) => void;
   refreshEvent: (result: CalendarResult) => void;
+  restoreStoryReturn: (events: CalendarEvent[]) => void;
+  onScrollY: (y: number) => void;
 }) {
   const fetchMonth = useCallback((signal: AbortSignal) => {
     const range = monthRange(monthDate);
@@ -192,6 +244,9 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
   useEffect(() => {
     if (active && data) refreshEvent(data);
   }, [active, data, refreshEvent]);
+  useEffect(() => {
+    if (focused && active && data && awaitingReturn.current) restoreStoryReturn(data.events);
+  }, [focused, active, data, awaitingReturn, restoreStoryReturn]);
   const usable = !!data;
   const missingEdge = data && ((selectedDay === from && data.range.from === from) ||
     (selectedDay === to && data.range.to === to));
@@ -224,6 +279,8 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
         ref={scroll}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
+        scrollEventThrottle={16}
+        onScroll={(event) => onScrollY(event.nativeEvent.contentOffset.y)}
         refreshControl={
           <RefreshControl
             refreshing={!!data && section.loading}

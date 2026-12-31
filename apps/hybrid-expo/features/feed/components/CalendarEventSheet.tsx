@@ -1,15 +1,18 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { ReminderButton } from './feed-notifications';
 import { ReleaseHistory } from './ReleaseHistory';
 import { FeedSectionState } from './feed-section-state';
-import { StyleSheet, Text, View } from 'react-native';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import {
   calendarDateLabel, eventFigures, eventLocalDate, eventLocalTime, eventMetaLabel, eventWhen, releaseSummary,
 } from '../feed-calendar';
-import type { CalendarEvent } from '../calendar.types';
+import type { CalendarEvent, CalendarStoryTarget } from '../calendar.types';
+import { storyHref } from '../feed-stories';
+import { fetchStoryItemResponse, StoryRequestError } from '../stories.api';
 import { useHistoryState } from '../use-calendar-history';
 import { FeedSheet } from './ui/FeedSheet';
 
@@ -60,24 +63,75 @@ function EventFigures({ event }: { event: CalendarEvent }) {
   ));
 }
 
+function itemGone(error: unknown): boolean {
+  return error instanceof StoryRequestError
+    ? error.status === 404 || error.status === 410
+    : typeof error === 'object' && error !== null && 'status' in error
+      && ((error as { status: unknown }).status === 404 || (error as { status: unknown }).status === 410);
+}
+
+function RelatedStory({ target, onBeforeNavigate }: {
+  target: CalendarStoryTarget;
+  onBeforeNavigate?: () => void;
+}) {
+  const router = useRouter();
+  const pending = useRef(false);
+  const opened = useRef(false);
+  const [gone, setGone] = useState(false);
+  const [retry, setRetry] = useState(false);
+
+  const open = async () => {
+    if (pending.current || opened.current) return;
+    pending.current = true;
+    setGone(false);
+    setRetry(false);
+    try {
+      if (target.itemId) {
+        const controller = new AbortController();
+        await fetchStoryItemResponse(target.storySlug, target.entityId, target.itemId, controller.signal);
+      }
+      opened.current = true;
+      onBeforeNavigate?.();
+      router.push(storyHref(target.storySlug, null, target.itemId));
+    } catch (error) {
+      if (target.itemId && itemGone(error)) setGone(true);
+      else setRetry(true);
+    } finally {
+      pending.current = false;
+    }
+  };
+
+  return (
+    <View style={styles.related}>
+      <Pressable accessibilityRole="link" onPress={() => open()} style={styles.relatedLink}>
+        <Text style={styles.relatedLabel}>Related story</Text>
+      </Pressable>
+      {gone ? <Text accessibilityLiveRegion="polite" style={styles.relatedNote}>This update is unavailable</Text> : null}
+      {retry ? <FeedSectionState title="Related story unavailable" onRetry={() => open()} /> : null}
+    </View>
+  );
+}
+
 interface CalendarEventSheetProps {
   event: CalendarEvent | null;
   active?: boolean;
   onClose: () => void;
+  onBeforeStoryNavigation?: () => void;
 }
 
-export function CalendarEventSheet({ event, active = true, onClose }: CalendarEventSheetProps) {
+export function CalendarEventSheet({ event, active = true, onClose, onBeforeStoryNavigation }: CalendarEventSheetProps) {
   if (!event) return null;
   const key = JSON.stringify([event.id, event.entitySlug, event.date, event.seriesId]);
-  return <CalendarEventSession key={key} event={event} active={active} onClose={onClose} />;
+  return <CalendarEventSession key={key} event={event} active={active} onClose={onClose} onBeforeStoryNavigation={onBeforeStoryNavigation} />;
 }
 
 // Android drops the modal children on blur. Keep history and window choices
 // above it until the user dismisses the sheet or selects another event.
-function CalendarEventSession({ event, active, onClose }: {
+function CalendarEventSession({ event, active, onClose, onBeforeStoryNavigation }: {
   event: CalendarEvent;
   active: boolean;
   onClose: () => void;
+  onBeforeStoryNavigation?: () => void;
 }) {
   const focused = useIsFocused();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -115,6 +169,7 @@ function CalendarEventSession({ event, active, onClose }: {
               : <FeedSectionState loading title="Previous releases" />}
           </View>
         ))}
+        {event.storyTarget ? <RelatedStory target={event.storyTarget} onBeforeNavigate={onBeforeStoryNavigation} /> : null}
       </View>
     </FeedSheet>
   );
@@ -149,6 +204,10 @@ const styles = StyleSheet.create({
     gap: FEED_TOKENS.space.sm,
   },
   status: { marginTop: FEED_TOKENS.space.lg },
+  related: { marginTop: FEED_TOKENS.space.lg, gap: FEED_TOKENS.space.sm },
+  relatedLink: { minHeight: 44, justifyContent: 'center' },
+  relatedLabel: { color: FEED_TOKENS.colors.accent, fontSize: FEED_TOKENS.type.secondary, fontWeight: '600' },
+  relatedNote: { color: FEED_TOKENS.colors.textDim, fontSize: FEED_TOKENS.type.caption, lineHeight: 17 },
   cell: { flexBasis: '29%', flexGrow: 1, minWidth: 80, gap: FEED_TOKENS.space.xs },
   comparison: { color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.secondary },
   figureBox: {

@@ -210,3 +210,37 @@ test('/calendar/history serves the configured reader end to end without guessing
     }],
   } satisfies CalendarHistoryResponse)
 })
+
+test('GET /calendar omits story targets when the atlas reader fails and still returns the schedule', async () => {
+  const event: EconomicEvent = {
+    id: 'backpack:economic:5b5484444fc1a4ffb6901f23', type: 'economic', title: 'Inflation Rate YoY (Oct)',
+    date: '2026-10-13', startsAt: '2026-10-13T13:30:00.000Z', timePrecision: 'time', source: 'backpack',
+    sourceUrl: 'https://backpack.exchange/stocks/calendar', entitySlug: 'us-cpi', country: 'US', currency: 'USD',
+    impact: 'High', unit: '%', previous: 2.9, estimate: 3, actual: 3.1, change: null, changePercentage: null,
+  }
+  const ready: CalendarResult = {
+    range: { from: '2026-10-11', to: '2026-10-15', timeZone: 'UTC' },
+    events: [event], sources: [], status: 'ready', partial: false, stale: false,
+    generatedAt: '2026-10-13T12:00:00.000Z', nextRefreshAt: null,
+  }
+  const routes = app({
+    service: { getCalendar: async () => ready },
+    storyTargetRead: async () => { throw new Error('atlas down') },
+  })
+  const response = await routes.request('/calendar?from=2026-10-11&to=2026-10-15')
+  assert.equal(response.status, 200)
+  const body = await response.json() as CalendarResult
+  assert.equal(body.status, 'ready')
+  assert.equal(body.events[0]?.id, event.id)
+  assert.equal(body.events[0]?.storyTarget, undefined)
+})
+
+test('GET /calendar omits story targets when Supabase is not configured', async () => {
+  const routes = app({ fetchImpl: async () => Response.json([
+    { date: '2026-10-13 13:30:00', event: 'Inflation Rate YoY (Oct)', country: 'US', unit: '%', previous: 2.9, estimate: 3.0, actual: 3.1 },
+  ]) })
+  const response = await routes.request('/calendar?from=2026-10-11&to=2026-10-15')
+  assert.equal(response.status, 200)
+  const body = await response.json() as CalendarResult
+  assert.equal(body.events[0]?.storyTarget, undefined)
+})

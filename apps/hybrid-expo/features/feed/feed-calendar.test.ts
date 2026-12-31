@@ -37,6 +37,13 @@ import {
   shiftMonth,
   weekCount,
 } from './feed-calendar';
+import {
+  calendarOccurrenceKey,
+  calendarScheduledAt,
+  restoreCalendarOccurrence,
+  restoredCalendarDay,
+} from './calendar-occurrence';
+import { occurrenceKey } from './event-reminders';
 import { useCalendarHistory } from './use-calendar-history';
 import type { CalendarEvent } from './calendar.types';
 import type { CalendarHistoryMarket, CalendarHistoryRelease, CalendarHistoryResponse } from '@myboon/shared/calendar';
@@ -865,4 +872,45 @@ test('weekCount rolls its window when now passes local midnight', { skip: IST_SK
     economic('2026-11-07', null), // Seven days ahead: out.
   ];
   assert.equal(weekCount(events, justPastMidnight), 2);
+});
+
+test('calendar occurrence key stays stable across a reschedule and ignores reminder identity', () => {
+  const before = economic('2026-10-13', '2026-10-13T23:30:00Z', { id: 'before', country: 'US', entitySlug: 'us-cpi', title: 'CPI' });
+  const after = economic('2026-10-14', '2026-10-14T00:30:00Z', { id: 'after', country: 'US', entitySlug: 'us-cpi', title: 'CPI revised' });
+  assert.equal(calendarOccurrenceKey(before), JSON.stringify(['economic', 'US', 'us-cpi']));
+  assert.equal(calendarOccurrenceKey(before), calendarOccurrenceKey(after));
+  assert.notEqual(occurrenceKey(before), occurrenceKey(after));
+  assert.equal(calendarScheduledAt(before), '2026-10-13T23:30:00Z');
+  assert.equal(calendarScheduledAt(economic('2026-10-13', null, { timePrecision: 'date' })), '2026-10-13');
+});
+
+test('returning from a Story reopens the same recurrence by key and timestamp, never by date alone', () => {
+  const october = economic('2026-10-13', '2026-10-13T13:30:00Z', { id: 'oct', country: 'US', entitySlug: 'us-cpi' });
+  const november = economic('2026-11-12', '2026-11-12T13:30:00Z', { id: 'nov', country: 'US', entitySlug: 'us-cpi' });
+  const context = {
+    selectedDay: '2026-10-13', timeZone: 'Asia/Kolkata', filters: {},
+    occurrenceKey: calendarOccurrenceKey(october), occurrenceId: october.id, sourceEventId: october.id,
+    scheduledAt: calendarScheduledAt(october), scrollY: 240,
+  };
+  assert.equal(restoreCalendarOccurrence([october, november], context)?.id, 'oct');
+  const shifted = { ...october, id: 'oct-shifted', date: '2026-10-14', startsAt: '2026-10-14T00:30:00Z' };
+  assert.equal(restoreCalendarOccurrence([shifted], context)?.id, 'oct-shifted');
+  const sameDayOther = economic('2026-10-13', '2026-10-13T15:00:00Z', { id: 'other', country: 'US', entitySlug: 'us-cpi' });
+  assert.equal(restoreCalendarOccurrence([sameDayOther, november], context), null);
+});
+
+test('captured selectedDay stays the local date even if the zone later changes', () => {
+  const saved = {
+    selectedDay: '2026-10-13', timeZone: 'America/Los_Angeles', filters: {},
+    occurrenceKey: '[]', occurrenceId: 'oct', sourceEventId: 'oct', scheduledAt: '2026-10-13', scrollY: 80,
+  };
+  const zone = process.env.TZ;
+  try {
+    process.env.TZ = 'Pacific/Auckland';
+    assert.equal(restoredCalendarDay(saved, '2026-10-14'), '2026-10-13');
+    assert.equal(restoredCalendarDay(null, '2026-10-14'), '2026-10-14');
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

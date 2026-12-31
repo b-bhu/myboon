@@ -5,6 +5,9 @@ import {
   createCalendarHistory, type CalendarHistoryPrices, type CalendarHistoryReader,
 } from './history.js'
 import { CalendarService, type CalendarServiceOptions } from './service.js'
+import {
+  attachCalendarStoryTargets, createCalendarStoryTargetReader, type CalendarStoryTargetReader,
+} from './story-targets.js'
 
 export function createCalendarRoutes(options: CalendarServiceOptions & {
   service?: Pick<CalendarService, 'getCalendar'>
@@ -14,6 +17,7 @@ export function createCalendarRoutes(options: CalendarServiceOptions & {
   prices?: CalendarHistoryPrices
   coingecko?: import('../coingecko/client.js').CoingeckoClient
   history?: CalendarHistoryReader
+  storyTargetRead?: CalendarStoryTargetReader
 } = {}): Hono {
   const routes = new Hono()
   const service = options.service ?? new CalendarService(options)
@@ -28,12 +32,21 @@ export function createCalendarRoutes(options: CalendarServiceOptions & {
       now: options.now,
     })
     : null)
+  const storyTargetRead: CalendarStoryTargetReader | null = options.storyTargetRead
+    ?? (options.supabaseUrl && options.serviceRoleKey
+      ? createCalendarStoryTargetReader({
+        supabaseUrl: options.supabaseUrl,
+        serviceRoleKey: options.serviceRoleKey,
+        fetch: options.fetchImpl,
+      })
+      : null)
   routes.get('/', async (c) => {
     c.header('Cache-Control', 'no-store')
     try {
       const range = parseCalendarRange(c.req.query('from'), c.req.query('to'))
       const result = await service.getCalendar(range.from, range.to)
-      return c.json(result, result.status === 'unavailable' ? 503 : 200)
+      const body = await attachCalendarStoryTargets(result, storyTargetRead)
+      return c.json(body, body.status === 'unavailable' ? 503 : 200)
     } catch (error) {
       if (error instanceof CalendarRangeError) {
         return c.json({ error: 'Bad request', detail: error.message }, 400)
