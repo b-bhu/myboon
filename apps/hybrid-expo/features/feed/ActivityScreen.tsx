@@ -1,9 +1,8 @@
 import { MarketCredit } from '@/components/MarketCredit';
 import { ActivityMacro } from './components/activity-macro';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { AppState, Pressable, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
 import type { ActivityEvent } from '@myboon/shared/activity-engine';
 import { validMint, tokenRoute } from '../token-detail/state';
 import { FEED_COLORS as c } from './feed.constants';
@@ -278,8 +277,20 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
   const [interval,select]=useState<HeatmapInterval>('24h');
   const [opened,mark]=useState<string>();
   const router=useRouter();
-  const {data,load,error,loading}=useTokenHeatmap(interval,active);
-  useFocusedAppStateInterval(()=>{void load();},300000,{enabled:active});
+  const [focus, setFocus] = useState({ foreground: false, revision: 0 });
+  useFocusEffect(useCallback(() => {
+    const update = (status: AppStateStatus) => {
+      const foreground = status === 'active';
+      setFocus(previous => ({ foreground, revision: previous.revision + (foreground ? 1 : 0) }));
+    };
+    const subscription = AppState.addEventListener('change', update);
+    update(AppState.currentState);
+    return () => {
+      subscription.remove();
+      setFocus(previous => ({ ...previous, foreground: false }));
+    };
+  }, []));
+  const {data,load,error,loading}=useTokenHeatmap(interval,active,undefined,focus);
   const sample=visibleSample(data,interval,error,Date.now());
   const tokens=sample?.tokens ?? [];
   function open(address:string){
