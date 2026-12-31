@@ -39,7 +39,7 @@ export interface CalendarView {
   captureStoryReturn: (scrollY: number) => void;
 }
 
-function verified(result: CalendarResult) {
+export function verified(result: CalendarResult) {
   return result.status === 'ready' &&
     (result.stale === undefined || result.stale === false) &&
     (result.partial === undefined || result.partial === false) &&
@@ -47,7 +47,7 @@ function verified(result: CalendarResult) {
       source?.type === type && source.status === 'ready' && source.invalidEvents === 0));
 }
 
-function verifiedBoundary(result: CalendarResult, day: string) {
+export function verifiedBoundary(result: CalendarResult, day: string) {
   return result.stale === false && result.partial === false && verified(result) &&
     result.range.from === day && result.range.to === day && result.range.timeZone === 'UTC' &&
     validBoundaryEvents(result, day);

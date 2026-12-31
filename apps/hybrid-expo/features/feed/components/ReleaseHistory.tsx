@@ -75,13 +75,99 @@ function Occurrence({ row, markets, now, open, onToggle }: {
   );
 }
 
-export function ReleaseHistory({ history, now, expanded, onExpandedChange }: {
+type HistoryProps = {
   history: CalendarHistoryResponse;
   now: number;
   expanded: Readonly<Record<string, boolean>>;
   onExpandedChange: (id: string, open: boolean) => void;
-}) {
+  agenda?: boolean;
+};
+
+// Equal prints can tell different stories. Only compare complete forecasts
+// from this series, never substitute a prior print for the estimate.
+function cpiComparison(rows: CalendarHistoryRelease[]) {
+  const comparable = rows.filter(r => r.unit?.trim() === '%' && Number.isFinite(r.actual) && Number.isFinite(r.estimate));
+  const match = comparable.find(r => r.actual === r.estimate);
+  if (!match) return null;
+  const surprise = comparable.find(r => r.date !== match.date && r.actual === match.actual && r.actual !== r.estimate);
+  if (!surprise) return null;
+  const month = (row: CalendarHistoryRelease) => calendarDateLabel(releaseLocalDate(row), { month: 'long' });
+  if (month(surprise) === month(match)) return null;
+  const direction = surprise.actual! > surprise.estimate! ? 'above' : 'below';
+  return `At ${releaseSummary(match).figures[0].value}, ${month(surprise)} was ${direction} forecast and ${month(match)} matched it.`;
+}
+
+function AgendaHistory({ history, now, expanded, onExpandedChange }: HistoryProps) {
+  const rows = history.releases.slice(0, 3);
+  if (!rows.length) return null;
+  const comparison = history.entity.slug === 'us-cpi' && cpiComparison(rows);
+  const readings = rows.map(row => {
+    const window = reactionWindow(row, history.markets, now);
+    const spot = window?.moves.find(move => move.kind === 'spot');
+    const [actual, forecast, previous] = releaseSummary(row).figures;
+    const id = JSON.stringify([row.date, row.startsAt, row.title, row.period]);
+    return { row, window, spot, actual, forecast, previous, id, open: expanded[id] ?? false };
+  });
+  // reactionWindow emits the verified Bitcoin spot source before any perpetual
+  // sources. Expanded rows already credit every visible instrument below.
+  const spotSources = readings.flatMap(r => r.spot && r.window && !r.open ? r.window.credits.slice(0, 1) : []);
+  return <View style={s.history}>
+    <Text accessibilityRole="header" style={s.heading}>Previous releases</Text>
+    {!!comparison && <Text style={s.comparison}>{comparison}</Text>}
+    <View style={s.cells}>
+      <Text style={[s.caption, s.first]}>Release</Text>
+      <Text style={[s.caption, s.column]}>Forecast</Text>
+      <Text style={[s.caption, s.column]}>Actual</Text>
+      <Text style={[s.caption, s.column]}>BTC 24h</Text>
+      <View style={s.indicator} />
+    </View>
+    <MarketCreditGroup style={s.caption}>
+      {readings.map(({ row, window, spot, actual, forecast, previous, id, open }) => {
+        const date = releaseLocalDate(row);
+        const day = calendarDateLabel(date, { day: 'numeric', month: 'short' });
+        const stamp = row.startsAt && Number.isFinite(Date.parse(row.startsAt))
+          ? new Date(row.startsAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : 'Time unconfirmed';
+        const reported = Number.isFinite(row.actual) ? actual.value : '—';
+        const details = [calendarDateLabel(date, { day: 'numeric', month: 'short', year: 'numeric' }), stamp,
+          previous.value === '—' ? null : 'Previous ' + previous.value];
+        return <View key={id}>
+          <Pressable testID={'release-' + row.date} accessibilityRole="button"
+            accessibilityLabel={[day, 'Forecast ' + forecast.value, 'Actual ' + reported, 'BTC spot 24 hours ' + (spot?.text ?? 'unavailable')].join(', ')}
+            accessibilityState={{ expanded: open }} onPress={() => onExpandedChange(id, !open)} style={[s.cells, s.toggle]}>
+            <Text style={[s.number, s.first]}>{day}</Text>
+            <Text testID={'forecast-' + row.date} style={[s.forecast, s.column]}>{forecast.value}</Text>
+            <Text testID={'actual-' + row.date} style={[s.number, s.column]}>{reported}</Text>
+            <Text testID={'spot-' + row.date} style={[s.number, s.column, spot?.dir === 'up' && s.positive, spot?.dir === 'down' && s.negative]}>
+              {spot?.text ?? '—'}
+            </Text>
+            <Text style={[s.caption, s.indicator]}>{open ? '−' : '+'}</Text>
+          </Pressable>
+          {open && <View testID={'release-detail-' + row.date} style={s.context}>
+            {!!row.title?.trim() && <Text style={s.number}>{row.title}</Text>}
+            {!!row.period?.trim() && !row.title.includes(row.period) && <Text style={s.caption}>{row.period} report</Text>}
+            <Text style={s.caption}>{details.filter(Boolean).join('    ')}</Text>
+            {window && <>
+              <Text style={s.caption}>{endpoint(window.from)} – {endpoint(window.to)} UTC</Text>
+              {window.moves.filter(move => move.dir !== 'none').map(move => (
+                <View key={move.name + move.kind} accessible style={s.line}>
+                  <Text style={s.instrument}>{move.name} {move.kind}</Text>
+                  <Text style={[s.number, move.dir === 'up' && s.positive, move.dir === 'down' && s.negative]}>{move.text}</Text>
+                </View>
+              ))}
+              <MarketCredit style={s.caption} sources={window.credits} />
+            </>}
+          </View>}
+        </View>;
+      })}
+      {readings.some(r => r.spot) && <Text style={s.caption}>BTC spot change over the 24-hour window around each release.</Text>}
+      {!!spotSources.length && <MarketCredit style={s.caption} sources={spotSources} />}
+    </MarketCreditGroup>
+  </View>;
+}
+
+export function ReleaseHistory({ history, now, expanded, onExpandedChange, agenda }: HistoryProps) {
   const router = useRouter();
+  if (agenda) return <AgendaHistory history={history} now={now} expanded={expanded} onExpandedChange={onExpandedChange} />;
   const { entity, releases, markets } = history;
   const hasStory = releases.some(row => row.storySlug === entity.slug);
   return (
@@ -111,6 +197,12 @@ export function ReleaseHistory({ history, now, expanded, onExpandedChange }: {
 
 const { colors, type, space, radius } = FEED_TOKENS;
 const s = StyleSheet.create({
+  cells: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  first: { flex: 1.1 },
+  column: { flex: 1, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  indicator: { width: 14, textAlign: 'center' },
+  forecast: { color: colors.textDim, fontSize: type.body },
+  context: { backgroundColor: colors.screen, borderRadius: radius.sheet, padding: space.md, gap: space.sm },
   history: { marginTop: space.lg, gap: space.sm },
   heading: { color: colors.text, fontSize: type.cardTitle, fontWeight: '700' },
   line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, flexWrap: 'wrap' },
