@@ -1,6 +1,6 @@
 import type { MeteoraSdkClient } from '@myboon/shared/meteora';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Rect } from 'react-native-svg';
 
@@ -15,21 +15,26 @@ import type { ShortcutSection } from './types';
 const colors = tokens.colors;
 let sdk: MeteoraSdkClient | undefined;
 
-export function useMeteoraShortcuts(active: boolean, savedIds: readonly string[] = []): ShortcutSection {
+export function useMeteoraShortcuts(requested: boolean, savedIds: readonly string[] = [], decorate = requested): ShortcutSection {
+  const active = requested && decorate;
+  const pending = useRef(false);
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof loadPools>>>();
   const [attempt, setAttempt] = useState(0);
   const saved = savedIds.filter(id => id.startsWith('meteora:')).join(',');
   useEffect(() => {
-    if (!active) return;
+    if (!requested) return;
     const controller = new AbortController();
+    pending.current = true;
     setCatalog(previous => previous?.rows.length ? previous : undefined);
     loadPools(meteoraClient, saved.split(','), controller.signal).then(result => {
       if (!controller.signal.aborted) setCatalog(result);
     }).catch(() => {
       if (!controller.signal.aborted) setCatalog({ rows: [], defaults: [], error: 'Pools unavailable' });
+    }).finally(() => {
+      if (!controller.signal.aborted) pending.current = false;
     });
-    return () => controller.abort();
-  }, [active, saved, attempt]);
+    return () => { controller.abort(); pending.current = false; };
+  }, [requested, saved, attempt]);
 
   const rows = catalog?.rows ?? [];
   return {
@@ -39,9 +44,9 @@ export function useMeteoraShortcuts(active: boolean, savedIds: readonly string[]
         ? label + ' · ' + pool.address.slice(0, 5) + '…' : label,
     })),
     defaults: catalog?.defaults ?? [],
-    loading: active && !catalog,
+    loading: requested && !catalog,
     error: catalog?.error,
-    retry: () => setAttempt(n => n + 1),
+    retry: () => { if (!pending.current) setAttempt(n => n + 1); },
     render: ids => (
       <View style={styles.list}>
         {rows.filter(row => ids.includes(row.id)).map(row =>

@@ -24,6 +24,8 @@ export function usePolymarketShortcuts(active: boolean, savedIds: readonly strin
     setData(previous => previous?.markets.length ? previous : undefined);
     loadPredictions(savedKey.split(','), signal).then(result => {
       if (!signal.aborted) setData(result);
+    }).catch(() => {
+      if (!signal.aborted) setData({ markets: [], error: 'Markets unavailable' });
     });
     return () => controller.abort();
   }, [active, savedKey, attempt]);

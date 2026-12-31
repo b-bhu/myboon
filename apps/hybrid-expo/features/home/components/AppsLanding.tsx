@@ -28,8 +28,39 @@ type Props = {
   navigate: (route: CatalogEntry['route']) => void;
 };
 
+type CardFrames = Partial<Record<AppId, { y: number; height: number }>>;
+
+function shownSections(prefs: Preferences) {
+  return marketOrder.filter(id => prefs.pins[id] ? !!prefs.pins[id]?.length : ['phoenix','meteora','polymarket','swap'].includes(id));
+}
+
+function layoutKey(prefs: Preferences) {
+  return JSON.stringify([prefs.list, shownSections(prefs).map(id => [id, prefs.pins[id]?.length])]);
+}
+
+function useSectionRefresh(visible: boolean, retry: ShortcutSection['retry']) {
+  const refresh = useRef(retry);
+  useEffect(() => {
+    refresh.current = retry;
+  }, [retry]);
+  useEffect(() => {
+    if (!visible) return;
+    const timer = setInterval(() => refresh.current(), 90_000);
+    return () => clearInterval(timer);
+  }, [visible]);
+}
+
 export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
-  const [prefs, setPrefs] = useState<Preferences>();
+  const [{ restored, frames, revision }, setLayout] = useState<{
+    restored?: Preferences; frames: CardFrames; revision: number;
+  }>({ frames: {}, revision: 0 });
+  const prefs = restored ?? initial;
+  const [viewport, setViewport] = useState({ y: 0, height: 0 });
+  function setPrefs(next: Preferences) {
+    setLayout(previous => layoutKey(previous.restored ?? initial) === layoutKey(next)
+      ? { ...previous, restored: next }
+      : { restored: next, frames: {}, revision: previous.revision + 1 });
+  }
   const [edit, setEdit] = useState(false);
   const [query, setQuery] = useState('');
   const [failed, setFailed] = useState<AppId | null>(null);
@@ -48,7 +79,7 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
     if (!hasOpened) return;
     let mounted = true;
     const sub = AppState.addEventListener('change', state => setForeground(state === 'active'));
-    setForeground(AppState.currentState !== 'background');
+    setForeground(AppState.currentState === 'active');
     AsyncStorage.getItem(storage).then(value => {
       if (mounted) setPrefs(readPreferences(value));
     }).catch(() => {
@@ -58,6 +89,7 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
   }, [hasOpened]);
 
   function save(next: Preferences) {
+    if (!restored) return;
     setPrefs(next);
     writes.current = writes.current.then(() => AsyncStorage.setItem(storage, JSON.stringify(next)))
       .then(() => setStorageError(false)).catch(() => setStorageError(true));
@@ -67,43 +99,36 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
     close();
     setFailed(launchApp(byId[id], navigate));
   }
-  const enabled = active && foreground && !!prefs;
-  const pins = prefs?.pins ?? {};
-  const want = (id: AppId) => enabled && (edit || pins[id]?.length !== 0);
+  const enabled = active && foreground && !!restored && !search;
+  const pins = prefs.pins;
+  const shown = shownSections(prefs);
+  function visibleCard(id: AppId) {
+    const frame = frames[id];
+    return enabled && !edit && shown.includes(id) && viewport.height > 0 && !!frame && frame.height > 0
+      && frame.y < viewport.y + viewport.height && frame.y + frame.height > viewport.y;
+  }
+  const editing = enabled && edit;
+  const showPhoenix = visibleCard('phoenix');
+  const showMeteora = visibleCard('meteora');
   const sections: Record<AppId, ShortcutSection> = {
-    phoenix: usePhoenixShortcuts(want('phoenix')),
-    meteora: useMeteoraShortcuts(want('meteora'), pins.meteora?.map(item => item.id)),
-    polymarket: usePolymarketShortcuts(want('polymarket'), pins.polymarket?.map(item => item.id)),
-    swap: useReference('swap', enabled && pins.swap?.length !== 0, () => open('swap')),
-    spot: useReference('spot', enabled && !!pins.spot?.length, () => open('spot')),
-    orca: useReference('orca', enabled && !!pins.orca?.length, () => open('orca')),
-    raydium: useReference('raydium', enabled && !!pins.raydium?.length, () => open('raydium')),
-    kamino: useReference('kamino', enabled && !!pins.kamino?.length, () => open('kamino')),
+    phoenix: usePhoenixShortcuts(showPhoenix, showPhoenix),
+    meteora: useMeteoraShortcuts(showMeteora || editing, pins.meteora?.map(item => item.id), showMeteora),
+    polymarket: usePolymarketShortcuts(visibleCard('polymarket') || editing, pins.polymarket?.map(item => item.id)),
+    swap: useReference('swap', visibleCard('swap'), () => open('swap')),
+    spot: useReference('spot', visibleCard('spot'), () => open('spot')),
+    orca: useReference('orca', visibleCard('orca'), () => open('orca')),
+    raydium: useReference('raydium', visibleCard('raydium'), () => open('raydium')),
+    kamino: useReference('kamino', visibleCard('kamino'), () => open('kamino')),
   };
-  const refreshPhoenix = sections.phoenix.retry;
-  const refreshMeteora = sections.meteora.retry;
-  const refresh = useRef({ refreshPhoenix, refreshMeteora });
-  const showPhoenix = want('phoenix');
-  const showMeteora = want('meteora');
-  useEffect(() => {
-    refresh.current = { refreshPhoenix, refreshMeteora };
-  }, [refreshPhoenix, refreshMeteora]);
-  useEffect(() => {
-    if (!enabled || edit || search) return;
-    // Refresh visible public snapshots only. Polymarket and Swap manage their own expiry.
-    const timer = setInterval(() => {
-      if (showPhoenix) refresh.current.refreshPhoenix();
-      if (showMeteora) refresh.current.refreshMeteora();
-    }, 90_000);
-    return () => clearInterval(timer);
-  }, [enabled, showPhoenix, showMeteora, edit, search]);
+  // Polymarket and Swap manage their own expiry.
+  useSectionRefresh(showPhoenix, sections.phoenix.retry);
+  useSectionRefresh(showMeteora, sections.meteora.retry);
 
-  if (!prefs) return null;
+  if (!hasOpened && !active) return null;
   const filtered = launcherOrder.filter(id => {
     const app = byId[id];
     return [app.name, app.purpose, app.task].join(' ').toLowerCase().includes(query.trim().toLowerCase());
   });
-  const shown = marketOrder.filter(id => pins[id] ? !!pins[id]?.length : ['phoenix','meteora','polymarket','swap'].includes(id));
   function appRow(id: AppId) {
     const app = byId[id];
     return <Pressable key={id} accessibilityRole="button" onPress={() => open(id)}
@@ -114,7 +139,16 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
     </Pressable>;
   }
   return <>
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}
+      scrollEventThrottle={16}
+      onLayout={({ nativeEvent: { layout: { height } } }) => {
+        setViewport(previous => previous.height === height ? previous : { ...previous, height });
+      }}
+      onScroll={({ nativeEvent: { contentOffset, layoutMeasurement } }) => {
+        const y = contentOffset.y;
+        const height = layoutMeasurement.height;
+        setViewport(previous => previous.y === y && previous.height === height ? previous : { y, height });
+      }}>
       <View style={styles.heading}>
         <Text accessibilityRole="header" style={styles.title}>Apps</Text>
         <View style={styles.toggle}>
@@ -136,7 +170,8 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
       {failed && <Text accessibilityRole="alert" style={styles.dim}>Could not open {byId[failed].name}. Tap it to retry.</Text>}
       <View style={[styles.heading, styles.section]}>
         <Text accessibilityRole="header" style={styles.subtitle}>Market shortcuts</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Edit shortcuts" onPress={() => setEdit(true)}
+        <Pressable accessibilityRole="button" accessibilityLabel="Edit shortcuts" disabled={!restored}
+          accessibilityState={{ disabled: !restored }} onPress={() => setEdit(true)}
           style={state => [styles.edit, pressed(state)]}>
           <MaterialIcons name="edit" color={c.accent} size={16} /><Text style={styles.action}>Edit</Text>
         </Pressable>
@@ -150,14 +185,23 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
       {shown.map(id => {
         const section = sections[id];
         const { ids, visible, unavailable } = selection(prefs, id, section);
-        return <View key={id} style={[styles.card, id === 'phoenix' && styles.perps]}>
+        const live = visibleCard(id);
+        return <View key={`${revision}:${id}`} style={[styles.card, id === 'phoenix' && styles.perps]}
+          onLayout={({ nativeEvent: { layout: { y, height } } }) => {
+            setLayout(previous => {
+              if (previous.revision !== revision) return previous;
+              const frame = previous.frames[id];
+              if (frame?.y === y && frame.height === height) return previous;
+              return { ...previous, frames: { ...previous.frames, [id]: { y, height } } };
+            });
+          }}>
           <Pressable accessibilityRole="button" onPress={() => open(id)} style={state => [styles.head, pressed(state)]}>
             <LauncherMark id={id} size={22} />
             <Text style={[styles.name, styles.grow]}>{byId[id].name}</Text>
             <Text style={styles.link}>{actions[id]}</Text><MaterialIcons name="chevron-right" size={16} color={c.accent} />
           </Pressable>
-          {visible.length > 0 && section.render(visible)}
-          {section.loading ? <MarketPlaceholder id={id} count={Math.max(1, ids.length)} />
+          {live && visible.length > 0 && section.render(visible)}
+          {!live || section.loading ? <MarketPlaceholder id={id} count={Math.max(1, ids.length)} />
             : (section.error || unavailable > 0 || !visible.length) && <Retry section={section} />}
         </View>;
       })}
