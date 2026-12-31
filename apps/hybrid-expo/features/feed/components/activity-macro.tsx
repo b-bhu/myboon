@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { decodeIndicator, type Indicator, type Kind } from '../indicator-data';
+import * as feedTrace from '../feed-trace';
 import { FEED_TOKENS } from '../feed-tokens';
 import { FeedSheet } from './ui/FeedSheet';
 
@@ -22,13 +23,25 @@ function useIndicator(kind: Kind) {
   const [result, set] = useState<Indicator | 'loading' | null>();
   useEffect(() => {
     const controller = new AbortController();
-    void fetchWithTimeout(resolveApiBaseUrl() + '/market/indicators/' + kind, { signal: controller.signal })
+    const feedRead = feedTrace?.startFeedRead?.('indicators', controller.signal);
+    void fetchWithTimeout(resolveApiBaseUrl() + '/market/indicators/' + kind,
+      { signal: controller.signal, feedRead, traceHttpBody: true })
       .then(async response => {
         const raw = await response.json();
+        feedRead?.parsed();
         if (controller.signal.aborted) return;
-        if (response.status === 503 && raw?.retryable === false) set(undefined);
-        else set(response.ok ? decodeIndicator(kind, raw) : null);
-      }).catch(() => { if (!controller.signal.aborted) set(null); });
+        if (response.status === 503 && raw?.retryable === false) {
+          feedRead?.finish('rejected');
+          set(undefined);
+        } else {
+          const decoded = response.ok ? decodeIndicator(kind, raw) : null;
+          feedRead?.finish(!response.ok ? 'rejected' : !decoded ? 'invalid' : decoded.items.length ? 'success' : 'empty');
+          set(decoded);
+        }
+      }).catch(() => {
+        feedRead?.finish(controller.signal.aborted ? 'aborted' : 'invalid');
+        if (!controller.signal.aborted) set(null);
+      });
     return () => controller.abort();
   }, [kind, attempt]);
   return { kind, result, retry: () => { set('loading'); refresh(n => n + 1); } };
@@ -125,6 +138,8 @@ function Retry({ onPress, label }: { onPress: () => void; label: string }) {
 function Tile({ source }: { source: ReturnType<typeof useIndicator> }) {
   const [open, toggle] = useState(false);
   const { result, kind, retry } = source;
+  feedTrace?.useActivityTraceStatus?.(result === undefined ? undefined : result === 'loading' ? 'loading'
+    : result === null ? 'failed' : result.items.length ? 'useful' : 'empty');
   const title = kind === 'sentiment' ? 'Sentiment' : 'US ETF net flows';
   if (!result || result === 'loading') return <View style={s.cell}>
     <Text style={s.meta}>{result === 'loading' ? 'Loading ' + title + '…' : 'Couldn’t load ' + title + '.'}</Text>

@@ -6,6 +6,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { TopicMosaic, TopicMosaicSkeleton } from './components/TopicMosaic';
+import * as feedTrace from './feed-trace';
 import { FeedSectionState } from './components/feed-section-state';
 import { firstVisibleBand, mosaicPages, MOSAIC_PAGE_SIZE, rankedMosaic, restoreMosaicOffset, type MosaicPage, type RankedBand, type RankedTileMeasurement } from './feed-mosaic';
 import { dropStaleMarketPrices } from './feed-section-cache';
@@ -23,7 +24,9 @@ function mosaicHeight(bands: RankedBand[]) {
   return end ? end.offset + end.length : 0;
 }
 
-export function StoryMosaicList({ active, ranked = false }: { active: boolean; ranked?: boolean }) {
+export function StoryMosaicList({ active, ranked = false, traceSelected = active, traceForeground = true }: {
+  active: boolean; ranked?: boolean; traceSelected?: boolean; traceForeground?: boolean;
+}) {
   const reducedData = useStoryDataPreference(ranked && active);
   const [visibleTiles, setVisibleTiles] = useState<Set<number>>(() => new Set());
   const previous = useRef<{ bands: RankedBand[]; revision: number; width: number; fontScale: number } | null>(null);
@@ -180,6 +183,11 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
   }, [pending, rows]);
 
   const unavailable = ranked && failed === 'head';
+  feedTrace?.useFeedTraceVisit?.({
+    route: 'stories', selected: traceSelected, foreground: traceForeground, loading, failed: !!failed,
+    empty: !loading && !failed && !next && !stories.length && revision > 0,
+    tappableTiles: ranked ? (stories.length ? visibleTiles.size : 0) : stories.length,
+  });
   return <MarketCreditScope>
     {unavailable && rows.length > 0 && <FeedSectionState title="Stories unavailable"
       text="Showing the last loaded stories." onRetry={() => void retry()} />}
@@ -296,6 +304,6 @@ export default function AllStoriesScreen() {
     <Pressable accessibilityLabel="Back to Feed" accessibilityRole="button" onPress={() => router.back()} style={{ padding: 16 }}>
       <Text style={{ fontSize: 20, color: FEED_TOKENS.colors.text }}>‹  Developing stories</Text>
     </Pressable>
-    <StoryMosaicList active={focused && foreground} />
+    <StoryMosaicList active={focused && foreground} traceSelected={focused} traceForeground={foreground} />
   </View>;
 }

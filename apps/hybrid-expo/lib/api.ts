@@ -1,3 +1,27 @@
+export type RequestObservation = {
+  response(): void;
+  parsed(): void;
+  finish(outcome: 'success' | 'empty' | 'rejected' | 'invalid' | 'timedOut' | 'aborted'): void;
+};
+
+type RequestObserver = {
+  claim(signal?: AbortSignal | null): RequestObservation | undefined;
+  catalog(): RequestObservation | undefined;
+};
+
+let requestObserver: RequestObserver | undefined;
+
+export function registerRequestObserver(observer: RequestObserver) {
+  requestObserver = observer;
+  return () => {
+    if (requestObserver === observer) requestObserver = undefined;
+  };
+}
+
+export function observeCatalogRead() {
+  return requestObserver?.catalog();
+}
+
 /**
  * Resolve the API base URL.
  *
@@ -20,13 +44,17 @@ const DEFAULT_TIMEOUT_MS = 15_000;
  */
 export function fetchWithTimeout(
   input: RequestInfo | URL,
-  init?: RequestInit & { timeoutMs?: number },
+  init?: RequestInit & { timeoutMs?: number; feedRead?: RequestObservation; traceHttpBody?: boolean },
 ): Promise<Response> {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, ...fetchInit } = init ?? {};
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, feedRead: explicitRead, traceHttpBody, ...fetchInit } = init ?? {};
 
   const controller = new AbortController();
   const externalSignal = fetchInit.signal;
-  const forwardAbort = () => controller.abort();
+  const feedRead = explicitRead ?? (!fetchInit.method || fetchInit.method === 'GET' ? requestObserver?.claim(externalSignal) : undefined);
+  const forwardAbort = () => {
+    feedRead?.finish('aborted');
+    controller.abort();
+  };
   // Respect an existing signal, including one that was aborted before this call.
   if (externalSignal?.aborted) {
     forwardAbort();
@@ -34,10 +62,29 @@ export function fetchWithTimeout(
     externalSignal.addEventListener('abort', forwardAbort, { once: true });
   }
 
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => {
+    feedRead?.finish('timedOut');
+    controller.abort();
+  }, timeoutMs);
 
-  return fetch(input, { ...fetchInit, signal: controller.signal }).finally(() => {
+  const cleanup = () => {
     clearTimeout(timer);
     externalSignal?.removeEventListener('abort', forwardAbort);
-  });
+  };
+  try {
+    const request = fetch(input, { ...fetchInit, signal: controller.signal });
+    if (!feedRead) return request.finally(cleanup);
+    return request.then(response => {
+      feedRead.response();
+      if (!response.ok && !traceHttpBody) feedRead.finish('rejected');
+      return response;
+    }, error => {
+      feedRead.finish('rejected');
+      throw error;
+    }).finally(cleanup);
+  } catch (error) {
+    cleanup();
+    feedRead?.finish('rejected');
+    throw error;
+  }
 }

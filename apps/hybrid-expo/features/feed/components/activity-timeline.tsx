@@ -4,6 +4,7 @@ import { FlatList, Pressable, StyleSheet, Text, View, useWindowDimensions } from
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { ActivityEvent, ActivityPage } from '@myboon/shared/activity-engine';
 import { filters, useActivityTimeline, type Filter } from '../activity-timeline';
+import * as feedTrace from '../feed-trace';
 import { activityDay, activityTime, activityZone, activityStamp, clean, compactAmount, fact, feedCopy, groupedEvents,
   laterRemoval, openedPool, poolName, sectorComparison, venue } from '../activity-presentation';
 import type { Liquidity } from '../activity-data';
@@ -91,6 +92,7 @@ function Overview({page, jump, open, featured, volume}: {
   const comparison = page && sectorComparison(page.items);
   const trending = page?.items.find(e => e.kind === 'discovery' && e.metric.unit === 'usd' &&
     e.window === '24h' && /^#\d+$/.test(fact(e, 'Trending rank') ?? '') && /turnover/i.test(e.metric.label));
+  feedTrace?.useActivityTraceStatus?.(comparison || trending || (featured && openedPool(featured.event)) ? 'useful' : undefined);
   return <View style={s.overview}>
     <View style={s.row}>
       <Text style={s.title}>Solana</Text>
@@ -178,6 +180,8 @@ export function ActivityTimeline({ active, header, legacy, reports, onOpenEvent,
     : error === 'legacy' ? 'Timeline unavailable · Retry'
     : page ? 'Couldn’t refresh · Retry' : 'Couldn’t load activity · Retry';
   const fallback = error === 'legacy';
+  feedTrace?.useActivityTraceStatus?.(!active || inDetail ? undefined
+    : !fallback && groups.length ? 'useful' : loading ? 'loading' : error ? 'failed' : page ? 'empty' : 'loading');
   const report = kind === 'macro' ? header : reports?.[kind];
   const options = expanded ? filters : !page && !overview ? filters.slice(0,4) : [];
   return <MarketCreditScope><FlatList<Row> ref={list} contentContainerStyle={s.page}

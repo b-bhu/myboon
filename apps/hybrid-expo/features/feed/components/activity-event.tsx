@@ -9,6 +9,7 @@ import type { Liquidity } from '../activity-data';
 import { activityDay, activityStamp, activityTime, activityZone, clean as display, compactAmount, sameMovementSample, fact, groupedEvents,
   laterRemoval, openedPool, parseTurnover, sectorComparison, venue } from '../activity-presentation';
 import { readEvent } from '../activity-timeline';
+import * as feedTrace from '../feed-trace';
 import { readingAlert } from '../alerts';
 import { FEED_TOKENS } from '../feed-design';
 import { formatFeedUsd } from '../feed-format';
@@ -196,12 +197,19 @@ function Sentiment({ event, active }: { event: ActivityEvent; active: boolean })
     if (!active) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void fetchWithTimeout(resolveApiBaseUrl() + '/market/indicators/sentiment', { signal })
+    const feedRead = feedTrace?.startFeedRead?.('indicators', signal);
+    void fetchWithTimeout(resolveApiBaseUrl() + '/market/indicators/sentiment', { signal, feedRead })
       .then(async response => {
         if (!response.ok) return;
-        const data = decodeIndicator('sentiment', await response.json());
+        const raw = await response.json();
+        feedRead?.parsed();
+        const data = decodeIndicator('sentiment', raw);
+        feedRead?.finish(!data ? 'invalid' : data.items.length ? 'success' : 'empty');
         if (!signal.aborted && data) set(data);
-      }).catch(() => { /* Keep the dated event when supplementary context is unavailable. */ });
+      }).catch(() => {
+        feedRead?.finish(signal.aborted ? 'aborted' : 'invalid');
+        // Keep the dated event when supplementary context is unavailable.
+      });
     return () => controller.abort();
   }, [active]);
   const match = reading?.kind === 'sentiment' && !reading.stale
@@ -342,6 +350,8 @@ export function ActivityEventSheet({ id, active = true, expectedMint, close, onW
     return () => controller.abort();
   }, [active, id, attempt, expectedMint]);
   const current = event?.id === id && (!expectedMint || event.mint === expectedMint) ? event : undefined;
+  feedTrace?.useActivityTraceStatus?.(!active ? undefined : current ? 'useful'
+    : failed ? 'failed' : event === null ? 'empty' : 'loading');
   const content =
     <View style={s.detail}>
       <Pressable accessibilityRole="button" style={s.back} onPress={close}>

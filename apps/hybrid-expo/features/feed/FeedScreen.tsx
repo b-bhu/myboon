@@ -217,9 +217,12 @@ function FeedSession({ feedV5, storageKey, params, active, bottomPadding, onScro
           : pending.phase === 'cancelled' ? null
           : (tab === 'Latest' || updateId) && <LatestList key={key} updateId={updateId} storageKey={storageKey}
             readerOnly={feedV5} active={visible} bottomPadding={bottomPadding} onScroll={onScroll} />}
-        {tab === 'Stories' && <StoryMosaicList active={visible} ranked={feedV5} />}
-        {tab === 'Calendar' && <CalendarScreen key={key} active={visible} embedded feedV5={feedV5} day={day} eventId={eventId} />}
-        {tab === 'Activity' && <ActivityScreen key={key} active={visible} mint={mint} eventId={eventId} />}
+        {tab === 'Stories' && <StoryMosaicList active={visible} ranked={feedV5}
+          traceSelected={active && tab === selected} traceForeground={foreground} />}
+        {tab === 'Calendar' && <CalendarScreen key={key} active={visible} embedded feedV5={feedV5} day={day} eventId={eventId}
+          traceSelected={active && tab === selected} traceForeground={foreground} />}
+        {tab === 'Activity' && <ActivityScreen key={key} active={visible} mint={mint} eventId={eventId}
+          traceSelected={active && tab === selected} traceForeground={foreground} />}
       </View>;
     })}
   </View>;

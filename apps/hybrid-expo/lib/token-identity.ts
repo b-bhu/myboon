@@ -23,7 +23,7 @@
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
-import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
+import { fetchWithTimeout, observeCatalogRead, resolveApiBaseUrl } from '@/lib/api';
 
 // The interface and the ref builders live in `token-identity.core.ts` — a
 // pure, import-free module — so the venue row mappers can use them under
@@ -114,12 +114,24 @@ async function fetchBatch(refs: readonly string[]): Promise<readonly TokenIdenti
  */
 export async function warmTokenIdentityCatalog(): Promise<number> {
   try {
-    const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/tokens/catalog`);
+    const feedRead = observeCatalogRead?.();
+    const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/tokens/catalog`, feedRead ? { feedRead } : undefined);
     if (!response.ok) return 0;
-    const payload = (await response.json()) as { identities?: TokenIdentity[] };
-    const identities = payload.identities ?? [];
-    if (!Array.isArray(identities)) return 0;
-    identityStore.seed(identities);
+    let identities: TokenIdentity[];
+    try {
+      const payload = (await response.json()) as { identities?: TokenIdentity[] };
+      feedRead?.parsed();
+      identities = payload.identities ?? [];
+      if (!Array.isArray(identities)) {
+        feedRead?.finish('invalid');
+        return 0;
+      }
+      identityStore.seed(identities);
+      feedRead?.finish(identities.length ? 'success' : 'empty');
+    } catch (error) {
+      feedRead?.finish('invalid');
+      throw error;
+    }
     return identities.length;
   } catch {
     return 0;

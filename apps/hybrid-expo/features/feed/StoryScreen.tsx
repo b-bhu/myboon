@@ -25,6 +25,7 @@ import { FEED_TOKENS, monoFontFamily } from './feed-design';
 import { storyAge, storyCountLabel } from './feed-stories';
 import { storyChartTime } from './story-markers';
 import { useStoryDetail } from './use-story-detail';
+import * as feedTrace from './feed-trace';
 import { mergeTimeline, timelinePage, timelinePageSize } from './story-timeline';
 
 export default function StoryScreen() {
@@ -101,6 +102,22 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
   }, [page]);
   const [updateId, openPost] = useState<string | null>(null);
   const [openEvents, setOpenEvents] = useState<Record<string, boolean>>({});
+  const [traceForeground, setTraceForeground] = useState(() =>
+    AppState?.currentState !== 'background' && AppState?.currentState !== 'inactive');
+  useEffect(() => {
+    if (!feedTrace?.feedTraceEnabled?.()) return;
+    const listener = AppState?.addEventListener?.('change', state => setTraceForeground(state === 'active'));
+    return () => listener?.remove();
+  }, []);
+  const readableReports = feedV5
+    ? (reader.selectedEvent?.report?.summary || reader.selectedEvent?.text ? 1 : 0)
+    : items.filter(item => !!item.text).length;
+  feedTrace?.useFeedTraceVisit?.({
+    route: 'detail', selected: focused && !updateId, foreground: traceForeground,
+    loading: loading && !detail, failed: !!error && !detail && !unavailable,
+    empty: !!unavailable || (!loading && !error && (!story || !detail?.events.length) && !readableReports),
+    readableReports: story && !unavailable ? readableReports : 0,
+  });
 
   useEffect(() => {
     if (story?.storySlug) return;

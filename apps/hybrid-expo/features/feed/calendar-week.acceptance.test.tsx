@@ -1,3 +1,4 @@
+import * as traceModule from './feed-trace';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { existsSync, readFileSync } from 'node:fs';
@@ -76,7 +77,7 @@ async function fixture(t:TestContext,initial:Props={},throughFeed=false){
   const router={push:(route:unknown)=>routes.push(route),back(){},replace(){}};
   const notifications={ReminderButton:'Reminder',reconcileReminders:(result:CalendarResult)=>{reconciled.push(result);}};
   const sectionState={FeedSectionState:(p:Props)=>React.createElement('SectionState',p,p.title,p.text)};
-  const imports:Props={react:React,'react-native':native,'expo-router':{useRouter:()=>router,useLocalSearchParams:()=>({tab:'Calendar',day:props.day,eventId:props.eventId})},
+  const imports:Props={react:React,'./feed-trace': traceModule,'react-native':native,'expo-router':{useRouter:()=>router,useLocalSearchParams:()=>({tab:'Calendar',day:props.day,eventId:props.eventId})},
     '@react-navigation/native':{useIsFocused:()=>focused},'react-native-safe-area-context':{useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})},
     '@/hooks/useFocusedAppStateInterval':{useFocusedAppStateInterval:()=>{}},'@/components/MarketCredit':{MarketCredit:'Credit',MarketCreditGroup:'CreditGroup'},
     '@react-native-async-storage/async-storage':{getItem:async()=>null,setItem:async()=>{}},

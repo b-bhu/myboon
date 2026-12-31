@@ -1,6 +1,7 @@
 import { MarketCredit } from '@/components/MarketCredit';
 import { ActivityMacro } from './components/activity-macro';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import * as feedTrace from './feed-trace';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View, type AppStateStatus } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import type { ActivityEvent, ActivityPage } from '@myboon/shared/activity-engine';
@@ -25,6 +26,12 @@ import { FeedSheet } from './components/ui/FeedSheet';
 
 const Active = createContext(false);
 const noTokens: HeatmapToken[] = [];
+type SectionStatus = feedTrace.ActivitySectionStatus;
+const ActivityTrace = feedTrace?.ActivityTraceContext ?? createContext<((status: SectionStatus, delta: number) => void) | null>(null);
+
+function useActivitySection(status: SectionStatus | undefined) {
+  feedTrace?.useActivityTraceStatus?.(status);
+}
 
 // Hosts without navigation focus events use the mounted screen and its active tab gate.
 const useScreenFocusEffect = useFocusEffect ?? function useMountedFocus(effect: () => void | (() => void)) {
@@ -75,6 +82,12 @@ function Remote<T>({ path, children, read }: {
     }});
     return ()=>controller.abort();
   },[active,path,version,read]);
+  const committed = state?.path === path ? state : null;
+  const value = committed?.value;
+  const entries = value && typeof value === 'object'
+    ? ('categories' in value ? value.categories : 'items' in value ? value.items : undefined) : undefined;
+  useActivitySection(!active ? undefined : !committed ? 'loading' : !value ? 'failed'
+    : Array.isArray(entries) ? entries.length ? 'useful' : 'empty' : undefined);
   if(!state || state.path!==path) return <Text style={s.meta}>Loading…</Text>;
   if(!state.value) return <Chip label="Unavailable · Retry" onPress={()=>set(version+1)} />;
   return <>{children(state.value)}
@@ -117,6 +130,8 @@ function usePages<T extends Data | Liquidity>(path: string, enabled?: boolean, s
     return () => controller.abort();
   }, [active, path, request, pages]);
   const last = pages.at(-1);
+  useActivitySection(!active || enabled !== undefined ? undefined
+    : pages.some(page => !!page.items?.length) ? 'useful' : request ? 'loading' : error ? 'failed' : 'empty');
   const cursor = last?.nextCursor ?? undefined;
   const load = (next?: string) => { fail(false); start({ cursor: next }); };
   const controls = <View style={s.wrap}>
@@ -172,8 +187,16 @@ function PoolList({path}:{path:string}) {
   </>;
 }
 
-function EventExploration({event, movements}: {event: ActivityEvent; movements?: ReactNode}) {
+function EventExploration({event, movements, visible, onCommit}: {
+  event: ActivityEvent; movements?: ReactNode; visible: boolean;
+  onCommit: (event: ActivityEvent | undefined) => void;
+}) {
   const [sector, select] = useState<string>();
+  useLayoutEffect(() => {
+    if (!visible || !feedTrace?.feedTraceEnabled?.()) return;
+    onCommit(event);
+    return () => onCommit(undefined);
+  }, [event, visible, onCommit]);
   if (event.kind === 'sectors') {
     const options = event.sectors?.filter(row => row.categoryId);
     if (!options?.length) return null;
@@ -360,9 +383,23 @@ function TokenReading({address, tokens, interval, events, open, onEvent}: {
   </>;
 }
 
-export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
+type ActivityScreenProps = {
   active: boolean; mint?: string; eventId?: string; onOpenEvent?: (id?: string) => void;
-}){
+  traceSelected?: boolean; traceForeground?: boolean;
+};
+
+export default function ActivityScreen(props: ActivityScreenProps) {
+  const [sections, setSections] = useState<Record<SectionStatus, number>>({ useful: 0, empty: 0, failed: 0, loading: 0 });
+  const [recordSection] = useState(() => (status: SectionStatus, delta: number) => {
+    setSections(previous => ({ ...previous, [status]: previous[status] + delta }));
+  });
+  return <ActivityTrace.Provider value={feedTrace?.feedTraceEnabled?.() ? recordSection : null}>
+    <ActivityContent {...props} sections={sections} />
+  </ActivityTrace.Provider>;
+}
+
+function ActivityContent({active, mint, eventId, onOpenEvent, traceSelected = active, traceForeground = true, sections}:
+  ActivityScreenProps & { sections: Record<SectionStatus, number> }) {
   const [selected, setSelected] = useState<string | undefined>(eventId);
   const id = onOpenEvent ? eventId : selected;
   const choose = onOpenEvent ?? setSelected;
@@ -469,6 +506,45 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
     sectors: <Section title="Browse sectors">{sectors}</Section>,
   };
   const pages: ReaderPage[] = id ? [{kind: 'event', id}, ...history] : history;
+  const visiblePage = pages.at(-1);
+  const visibleEvent = visiblePage?.kind === 'event' ? visiblePage.id : undefined;
+  const reportVisit = useMemo(() => ({}), [visibleEvent]);
+  const [committedReport, setCommittedReport] = useState<object | undefined>(undefined);
+  const [reportSections, setReportSections] = useState<{
+    visit: object; counts: Record<SectionStatus, number>;
+  }>();
+  const recordReportSection = useCallback((status: SectionStatus, delta: number) => {
+    setReportSections(previous => {
+      if (previous?.visit !== reportVisit && delta < 0) return previous;
+      const counts = previous?.visit === reportVisit ? previous.counts : { useful: 0, empty: 0, failed: 0, loading: 0 };
+      return { visit: reportVisit, counts: { ...counts, [status]: Math.max(0, counts[status] + delta) } };
+    });
+  }, [reportVisit]);
+  const reportState = reportSections?.visit === reportVisit ? reportSections.counts : undefined;
+  const reportVisible = committedReport === reportVisit || !!reportState?.useful;
+  const reportCommit = useCallback((event: ActivityEvent | undefined) => {
+    if (event && event.id === visibleEvent && event.headline?.trim()) setCommittedReport(reportVisit);
+    else setCommittedReport(previous => previous === reportVisit ? undefined : previous);
+  }, [visibleEvent, reportVisit]);
+  const usefulSections = visiblePage?.kind === 'event' ? Number(reportVisible)
+    : visiblePage?.kind === 'token' ? Number(tokens.some(token => token.address === visiblePage.id)
+      || observations.some(event => event.mint === visiblePage.id && !!event.headline?.trim()))
+    : visiblePage?.kind === 'volume' ? Number(tokens.length > 0)
+    : sections.useful + Number(tokens.length > 0);
+  const waiting = visiblePage?.kind === 'event'
+    ? !reportVisible && !reportState?.failed && !reportState?.empty
+    : loading || (!visiblePage && sections.loading > 0);
+  const failed = visiblePage?.kind === 'event' ? !!reportState?.failed
+    : !!error || (!loading && !!data && !sample) || (!visiblePage && sections.failed > 0);
+  const empty = visiblePage?.kind === 'event' ? !!reportState?.empty
+    : (!visiblePage && sections.empty > 0) || (!!sample && data?.status === 'ready');
+  feedTrace?.useFeedTraceVisit?.({
+    route: 'activity', selected: traceSelected, foreground: traceForeground && focus.foreground,
+    visitKey: visibleEvent ? reportVisit : undefined,
+    loading: waiting, failed: !usefulSections && failed,
+    empty: !usefulSections && !waiting && !failed && empty,
+    usefulSections,
+  });
   const close = () => history.length ? back() : choose(undefined);
   const eventSheet = (event: string, visible: boolean, nested: boolean) =>
     <ActivityEventSheet inline nested={nested} id={event} active={visible} expectedMint={event === eventId ? mint : undefined}
@@ -477,6 +553,7 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
       sectorGraphic={(latest, prior) => <SectorChart latest={latest} prior={prior} />}
       movements={event === opening?.id ? sampleForPool : undefined}
       explore={observation => <EventExploration key={observation.id} event={observation}
+        visible={visible} onCommit={reportCommit}
         movements={opening && sameMovementSample(opening, observation) ? <MovementList {...movements} /> : undefined} />}
       close={close} open={open} />;
   return <Active.Provider value={active}><View style={{ flex: 1 }}>
@@ -490,7 +567,9 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
         return <ScrollView key={key} style={[s.pageLayer, !visible && s.covered]} contentContainerStyle={s.inset}
           pointerEvents={visible ? 'auto' : 'none'} accessibilityElementsHidden={!visible}
           importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'} showsVerticalScrollIndicator={false}>
-        {entry.kind === 'event' ? eventSheet(entry.id, visible, index > 0) : <View style={s.reader}>
+        {entry.kind === 'event' ? <ActivityTrace.Provider value={visible && feedTrace?.feedTraceEnabled?.() ? recordReportSection : null}>
+          {eventSheet(entry.id, visible, index > 0)}
+        </ActivityTrace.Provider> : <View style={s.reader}>
           <Pressable accessibilityRole="button" style={s.link} onPress={back}><Text style={s.mint}>← Back</Text></Pressable>
           {!!tokenDate && <Text style={s.meta}>{status} at {tokenDate}</Text>}
           {entry.kind === 'volume' ? <>

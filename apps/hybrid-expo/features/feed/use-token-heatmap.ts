@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { HEATMAP_FRESH_MS, heatmapDeadline } from './activity-data';
 import { fetchTokenHeatmap } from './token-heatmap.api';
+import * as feedTrace from './feed-trace';
 import type { HeatmapInterval, TokenHeatmapResult } from './token-heatmap.types';
 
 type State = { interval: HeatmapInterval; data: TokenHeatmapResult | null; loading: boolean; error: string | null };
@@ -42,6 +43,7 @@ export function useTokenHeatmap(interval: HeatmapInterval, active = true, fetche
       const now = Date.now();
       if (scheduled && !manual && entry && entry.deadline !== null && entry.deadline > now
         && heatmapDeadline(previous.data, interval, previous.error, now) === entry.deadline) {
+        feedTrace?.feedTraceDecision?.('heatmap', 'cache');
         publish(previous);
         schedule(entry.deadline);
         return;
