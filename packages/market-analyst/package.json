@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "worker": "tsx src/run.ts",
+    "replay": "tsx src/evaluation/cli.ts",
     "test": "vitest run --no-file-parallelism",
     "typecheck": "tsc --noEmit"
   },
