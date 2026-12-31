@@ -99,6 +99,9 @@ export function polymarketView(realPositions = false, realCards = false, preview
     },
     '@/features/polymarket/OrderManager': { OrderManager: 'OrderManager', useOrderLabels: () => undefined },
     '@/features/polymarket/HistoryFeed': { HistoryFeed: 'HistoryFeed' },
+    '@/features/polymarket/ClaimSheet': { ClaimSheet: 'ClaimSheet', PendingClaims: 'PendingClaims' },
+    '@/features/polymarket/OperationConfirm': { useOperations: () => ({ rows: [] }) },
+    '@/features/polymarket/claimRecovery': { collectionOverlap: () => false },
     '@/features/portfolio/polymarket/usePolymarketCashOut': {
       usePolymarketCashOut: () => ({
         cashOutPosition: null, handleCancel: forbidden, handleCashOut: forbidden, collect: forbidden,

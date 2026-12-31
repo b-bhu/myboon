@@ -1,5 +1,14 @@
 import type { PortfolioPosition } from '@/features/polymarket/polymarket.api';
 import type { PolymarketActivityItem } from '@/features/polymarket/polymarketActivityState';
+import type { OperationAttempt } from './operationGuard';
+
+export function claimStatus(row: OperationAttempt) {
+  if (row.state === 'failed') return 'Not collected';
+  if (row.state === 'prepared') return 'Checking submission';
+  if (row.state === 'completed' && row.claim?.creditedAt) return 'Balance credited';
+  if (row.claim?.confirmedAt) return 'Confirmed, checking balance';
+  return row.transactionId || row.transactionHash ? 'Submitted' : 'Submission unverified';
+}
 
 const NO_REDEEMABLE_BALANCE_PATTERNS = [
   'no redeemable position balance',

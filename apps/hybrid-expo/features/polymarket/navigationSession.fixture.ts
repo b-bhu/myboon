@@ -54,6 +54,7 @@ export function navigationFixture(storage: Parameters<typeof oddsFormat.createOd
     './oddsFormat': oddsFormat,
     '@react-native-async-storage/async-storage': storage,
     './SellReviewSheet': { SellReviewSheet: 'SellReviewSheet' },
+    '../ClaimSheet': { ClaimSheet: 'ClaimSheet' },
     './position/OwnedPicks': { OwnedPicks: () => null },
     '@/components/ui/AmountInput': { AmountInput: 'AmountInput' },
     './usePolymarketUserStream': { usePolymarketUserStream() {} },

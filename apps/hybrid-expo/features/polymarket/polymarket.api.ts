@@ -1,4 +1,4 @@
-import { OrderResponseErrorCode, OrderSide, OrderType, PositionStatus, SignatureType, WalletType } from '@polymarket/client';
+import { ActivityType, OrderResponseErrorCode, OrderSide, OrderType, PositionStatus, SignatureType, WalletType } from '@polymarket/client';
 import { fetchBalanceAllowance, fetchTransaction } from '@polymarket/client/actions';
 import type { Activity, Position, SecureClient, TransactionHandle } from '@polymarket/client';
 import { resolveApiBaseUrl, fetchWithTimeout } from '@/lib/api';
@@ -830,6 +830,8 @@ export interface PortfolioData {
   positions: PortfolioPosition[];
   /** Open-only list for Wallet. Legacy positions includes settled outcomes. */
   openOutcomes?: PortfolioPosition[];
+  /** SDK-eligible holdings below the legacy summary display threshold. */
+  settlementPositions?: PortfolioPosition[];
   redeemablePositions: PortfolioPosition[];
   closedPositions: ClosedPortfolioPosition[];
   activity: ActivityItem[];
@@ -1024,9 +1026,11 @@ async function historyPage<T>(client: SecureClient, owner: OperationOwner, signa
   return page;
 }
 
-export function fetchHistoryActivityPage(client: SecureClient, owner: OperationOwner, cursor?: HistoryCursor, signal?: AbortSignal) {
+export function fetchHistoryActivityPage(client: SecureClient, owner: OperationOwner, cursor?: HistoryCursor,
+  signal?: AbortSignal, redemptionCondition?: string) {
   return historyPage<Activity>(client, owner, signal, () => {
-    const listing = client.listActivity({ window: 'full', pageSize: 100 }, { signal });
+    const listing = client.listActivity({ window: 'full', pageSize: 100,
+      ...(redemptionCondition && { conditionId: redemptionCondition, type: [ActivityType.REDEEM] }) }, { signal });
     return (cursor ? listing.from(cursor) : listing).firstPage();
   }, row => row.wallet.toLowerCase() === owner.wallet.toLowerCase());
 }
@@ -1099,13 +1103,15 @@ function verifiedHoldings(wallet: string, open: Position[], redeemable: Position
   const held: PortfolioPosition[] = [];
   const live: PortfolioPosition[] = [];
   const winners: PortfolioPosition[] = [];
+  const settlementPositions: PortfolioPosition[] = [];
   for (const row of byAsset.values()) {
     const position = mapSdkPosition(row);
     held.push(position);
     if (row.status === PositionStatus.Open) live.push(position);
     else if (position.currentValue >= 0.01) winners.push(position);
+    else settlementPositions.push(position);
   }
-  return { held, live, winners };
+  return { held, live, winners, settlementPositions };
 }
 
 export async function fetchPortfolio(client: SecureClient): Promise<PortfolioData> {
@@ -1120,7 +1126,7 @@ export async function fetchPortfolio(client: SecureClient): Promise<PortfolioDat
     fetchRecentAccountTrades(client),
   ]);
   if (client.account.wallet !== wallet) throw new Error('Polymarket account changed');
-  const { held, live, winners } = verifiedHoldings(wallet, openPage.items, redeemablePage.items);
+  const { held, live, winners, settlementPositions } = verifiedHoldings(wallet, openPage.items, redeemablePage.items);
   const positions = held.slice(0, HELD_POSITIONS_CAP);
   const openOutcomes = live.slice(0, HELD_POSITIONS_CAP);
   const redeemablePositions = winners.slice(0, REDEEMABLE_POSITIONS_CAP);
@@ -1141,6 +1147,7 @@ export async function fetchPortfolio(client: SecureClient): Promise<PortfolioDat
     portfolioValue: toNumber(value.value),
     positions,
     openOutcomes,
+    ...(settlementPositions.length > 0 && { settlementPositions: settlementPositions.slice(0, REDEEMABLE_POSITIONS_CAP) }),
     redeemablePositions,
     closedPositions,
     activity,
@@ -1329,7 +1336,8 @@ export async function redeemPosition(
   position: RedeemPositionInput,
 ): Promise<RedeemResult> {
   try {
-    if (!(await legacyAllowed(client, { claim: position.conditionId }))) {
+    if (process.env.EXPO_PUBLIC_POLYMARKET_PREVIEW === '1' ||
+        !(await legacyAllowed(client, { claim: position.conditionId }))) {
       return { ok: false, status: 'failed', code: 'RECOVERY_REQUIRED', error: recoveryRequired };
     }
     const handle = await client.redeemPositions(

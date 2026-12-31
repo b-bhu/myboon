@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, findNodeHandle, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,6 +8,7 @@ import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { semantic, tokens } from '@/theme';
 import { useAccessDraft } from '../AccessDraftSheet';
 import { OrderLink } from '../OrderManager';
+import { ClaimSheet } from '../ClaimSheet';
 import { getPolymarketInspectionHref, type PolymarketInspectionTarget } from '../polymarket.navigation';
 import { useDetailBack } from '../useDetailBack';
 import { isPolymarketTradeEvent, usePolymarketUserStream } from '../usePolymarketUserStream';
@@ -31,8 +32,9 @@ function Link({ label, onPress }: { label: string; onPress: () => void }) {
   </Pressable>;
 }
 
-function Pick({ data, fresh, current, sell }: {
+function Pick({ data, fresh, current, sell, inspect }: {
   data: PositionSnapshot; fresh: boolean; current: () => boolean; sell: (target: PolymarketInspectionTarget) => void;
+  inspect(restore: () => void): void;
 }) {
   const router = useRouter();
   const openDraft = useAccessDraft();
@@ -55,7 +57,6 @@ function Pick({ data, fresh, current, sell }: {
       }),
     });
   };
-  const account = () => router.push({ pathname: '/', params: { openApp: 'polymarket' } });
   const basis = decimal(position?.holding.entryCostUsdc);
   return <>
     <Text style={s.label}>{selected.event.title}</Text>
@@ -91,7 +92,13 @@ function Pick({ data, fresh, current, sell }: {
           <Text style={s.action}>Add to pick</Text>
         </Pressable> : <Text style={s.note}>No verified offer to add shares. Refresh to check again.</Text>}
       </>}
-      {fresh && position.status === 'Ready to collect' && <Link label="Review collection in Profile" onPress={account} />}
+      {fresh && !open && <Pressable ref={trigger} accessibilityRole="button" accessibilityLabel="Review settlement"
+        style={s.link} onPress={() => { if (current()) inspect(() => {
+          const handle = findNodeHandle(trigger.current);
+          if (handle != null) AccessibilityInfo.setAccessibilityFocus(handle);
+        }); }}>
+        <Text style={s.action}>Review settlement</Text>
+      </Pressable>}
     </>}
     <Link label="View market" onPress={viewMarket} />
     {open && position && <View style={s.section}>
@@ -132,6 +139,20 @@ export function PositionOverview({ target }: { target: PositionLink | null }) {
   const insets = useSafeAreaInsets();
   const [data, setData] = useState<PositionSnapshot | null>();
   const [sale, sell] = useState<PolymarketInspectionTarget>();
+  const [claim, inspect] = useState<{
+    target: PolymarketInspectionTarget; client: NonNullable<typeof client>; wallet: string; signer: string;
+    restore: () => void; session: object;
+  }>();
+  const claimSession = useRef<object | null>(null);
+  const wallet = tradingAddress?.toLowerCase();
+  const signer = polygonAddress?.toLowerCase();
+  const connected = !!client && !!wallet && !!signer && client.account.wallet.toLowerCase() === wallet &&
+    client.account.signer?.toLowerCase() === signer;
+  useLayoutEffect(() => {
+    claimSession.current = connected ? {} : null;
+    inspect(undefined);
+    return () => { claimSession.current = null; };
+  }, [client, connected, wallet, signer, target?.conditionId, target?.heldAsset]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const controller = useRef<AbortController | null>(null);
   const reviewed = useRef<PositionSnapshot | null>(null);
@@ -181,7 +202,12 @@ export function PositionOverview({ target }: { target: PositionLink | null }) {
           {data ? 'Could not refresh. This information may be out of date.' : 'Could not load this position.'}</Text>}
         {status === 'ready' && !data && <Text style={s.value}>Position unavailable</Text>}
         {status !== 'loading' && <Link label={status === 'failed' ? 'Retry loading position' : 'Refresh position'} onPress={load} />}
-        {data && <Pick data={data} fresh={status === 'ready'} current={() => focused.current && reviewed.current === data} sell={sell} />}
+        {data && <Pick data={data} fresh={status === 'ready'} current={() => focused.current && reviewed.current === data} sell={sell}
+          inspect={restore => {
+            const session = claimSession.current;
+            if (!session || !connected || !client || !wallet || !signer || !focused.current || reviewed.current !== data) return;
+            inspect({ target: data.selected.link, client, wallet, signer, restore, session });
+          }} />}
       </>}
     </ScrollView>
     {/* The tray is positioned against the screen. Keep its review mounted if
@@ -192,6 +218,18 @@ export function PositionOverview({ target }: { target: PositionLink | null }) {
         style={{ marginHorizontal: tokens.spacing.lg, marginBottom: insets.bottom }}
         label="View open orders" conditionId={target.conditionId} assetId={assetId}
         hidden={!data?.position || (!!data.position.inventory && !data.position.inventory.locked)} onClose={load} />}
+    {allowed && connected && claim && claim.client === client && claim.wallet === wallet && claim.signer === signer &&
+      claim.session === claimSession.current && <ClaimSheet origin="profile"
+        pick={{ conditionId: claim.target.conditionId, asset: claim.target.assetId, proxyWallet: claim.wallet }}
+        close={() => {
+          if (claimSession.current !== claim.session) return;
+          inspect(undefined);
+          requestAnimationFrame(() => {
+            if (focused.current && claimSession.current === claim.session &&
+                claim.client.account.wallet.toLowerCase() === claim.wallet &&
+                claim.client.account.signer?.toLowerCase() === claim.signer) claim.restore();
+          });
+        }} changed={() => { if (claimSession.current === claim.session) void load(); }} />}
     {allowed && sale && <SellReviewSheet wallet={tradingAddress} target={sale}
       close={() => { sell(undefined); void load(); }} />}
   </View>;

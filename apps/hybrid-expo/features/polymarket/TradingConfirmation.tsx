@@ -141,6 +141,7 @@ export function ProfileOperations({ client, owner, recoveryOnly = false }: Accou
   const { rows, error, retry } = useOperations(owner);
   if (!matchesOwner(client, owner)) return null;
   const unresolved = rows?.filter(row => (['buy', 'sell', 'setup'].includes(row.kind) || recoveryOnly) &&
+    !(row.kind === 'claim' && row.target) && // Wallet's PendingClaims owns these, including rollback.
     (row.state === 'prepared' || row.state === 'pending'));
   return <>
     {error && <CheckAction label="Couldn’t load pending operations. Retry" onPress={retry} />}

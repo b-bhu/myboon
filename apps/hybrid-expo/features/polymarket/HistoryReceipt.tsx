@@ -95,6 +95,16 @@ export function HistoryReceipt({ item, owner, client, select, close, related, on
           {transfer?.sourceDebitRisk && <Text style={s.label}>The source was debited. A refund has not been verified.</Text>}
           <View style={s.details}>
             {item.amount != null && <Line label="Reported amount" value={item.amount + ' pUSD'} />}
+            {attempt?.claim && <>
+              {!!attempt.claim.settledAt && <Line label="Settled" value={when(attempt.claim.settledAt)} />}
+              {attempt.claim.legs.map(leg => <Line key={leg.assetId} label={leg.label + ' / ' + leg.shares + ' shares'}
+                value={leg.gross + ' pUSD gross'} />)}
+              {attempt.transactionId && <Line label="Collection reference" value={attempt.transactionId} />}
+              {attempt.transactionHash && !attempt.claim.confirmedAt &&
+                <Line label="Submitted transaction" value={attempt.transactionHash} />}
+              {!!attempt.claim.confirmedAt && <Line label="Confirmation verified" value={when(attempt.claim.confirmedAt)} />}
+              {!!attempt.claim.creditedAt && <Line label="Balance verified" value={when(attempt.claim.creditedAt)} />}
+            </>}
             {transfer && <Line label="Transfer requested" value={transfer.source + ' ' + transfer.sourceUnit} />}
             {order && <Line label="Matched shares" value={order.size_matched + ' of ' + order.original_size} />}
             {item.gross != null && <Line label={item.missingFills ? 'Verified fills before fees' : 'Before fees'}

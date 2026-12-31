@@ -10,7 +10,25 @@ export type OperationIntent = {
   subject: string;
   target?: PolymarketInspectionTarget;
 };
+// Only the settlement evidence needed for checking the original receipt.
+// Never persist a wallet request, signature or mutable account balance.
+export type ClaimRecord = {
+  settledAt: number | null;
+  legs: { assetId: string; index: 0 | 1; label: string; shares: string; gross: string; basis?: string }[];
+  confirmedAt?: number;
+  creditedAt?: number;
+  evidence?: {
+    assetId: string;
+    balance: string;
+    reserved: string;
+    block: number;
+    receiptBlock?: number;
+    receiptAt?: number;
+    creditBlock?: number;
+  };
+};
 export type OperationIds = {
+  claim?: ClaimRecord;
   orderId?: string; tradeIds?: string[]; transactionId?: string; transactionHash?: string; runId?: string;
   /** Optional on older operations. A placement refusal has no order ID. */
   orderType?: 'GTD' | 'GTC' | 'FOK';
@@ -35,7 +53,7 @@ export type DispatchContext = {
   recordIds(ids: OperationIds): Promise<void>;
 };
 type Work = (context: DispatchContext) => Promise<OperationResult>;
-type Verify = (attempt: OperationAttempt, current: () => boolean) => Promise<OperationResult>;
+type Verify = (attempt: OperationAttempt, current: () => boolean, recordIds: DispatchContext['recordIds']) => Promise<OperationResult>;
 const kinds = new Set(['buy', 'setup', 'move', 'sell', 'cancel', 'claim']);
 const states = new Set(['prepared', 'pending', 'accepted', 'completed', 'failed']);
 const changed = () => new Error('Review the current wallet and terms again.');
@@ -49,6 +67,39 @@ export function operationKey({ signer, wallet }: OperationOwner) {
 }
 
 function mergeIds(row: OperationAttempt, ids: OperationIds) {
+  if (ids.claim !== undefined) {
+    const claim = ids.claim;
+    const old = row.claim;
+    const decimal = (s: string) => typeof s === 'string' && /^\d{1,78}(?:\.\d{1,6})?$/.test(s);
+    const date = (t: number) => Number.isSafeInteger(t) && t > 0;
+    const evidence = claim.evidence;
+    const selected = row.target?.assetId ?? evidence?.assetId;
+    if (row.kind !== 'claim' || !selected || !/^0x[\da-f]{64}$/.test(row.subject) ||
+        (row.target && row.subject !== row.target.conditionId.toLowerCase()) ||
+        (evidence && (evidence.assetId !== selected || !decimal(evidence.balance) || !decimal(evidence.reserved) ||
+          !date(evidence.block) || (evidence.receiptBlock !== undefined && !date(evidence.receiptBlock)) ||
+          (evidence.receiptAt !== undefined && !date(evidence.receiptAt)) ||
+          (evidence.creditBlock !== undefined && (!claim.creditedAt || !evidence.receiptBlock ||
+            !date(evidence.creditBlock) || evidence.creditBlock < evidence.receiptBlock)))) ||
+        (old && (old.evidence?.assetId !== evidence?.assetId || old.evidence?.balance !== evidence?.balance ||
+          old.evidence?.reserved !== evidence?.reserved || old.evidence?.block !== evidence?.block ||
+          (old.evidence?.receiptBlock !== undefined && old.evidence.receiptBlock !== evidence?.receiptBlock) ||
+          (old.evidence?.receiptAt !== undefined && old.evidence.receiptAt !== evidence?.receiptAt) ||
+          (old.evidence?.creditBlock !== undefined && old.evidence.creditBlock !== evidence?.creditBlock))) ||
+        !Array.isArray(claim.legs) || claim.legs.length < 1 || claim.legs.length > 2 ||
+        !claim.legs.some(l => l.assetId === selected) ||
+        new Set(claim.legs.map(l => l.assetId)).size !== claim.legs.length ||
+        new Set(claim.legs.map(l => l.index)).size !== claim.legs.length ||
+        !claim.legs.every(l => /^[1-9]\d{0,77}$/.test(l.assetId) && [0, 1].includes(l.index) &&
+          isId(l.label) && decimal(l.shares) && decimal(l.gross) && (l.basis === undefined || decimal(l.basis))) ||
+        (claim.settledAt !== null && !date(claim.settledAt)) ||
+        (claim.confirmedAt !== undefined && !date(claim.confirmedAt)) ||
+        (claim.creditedAt !== undefined && (!claim.confirmedAt || !date(claim.creditedAt))) ||
+        (old && (old.settledAt !== claim.settledAt || JSON.stringify(old.legs) !== JSON.stringify(claim.legs) ||
+          (old.confirmedAt !== undefined && old.confirmedAt !== claim.confirmedAt) ||
+          (old.creditedAt !== undefined && old.creditedAt !== claim.creditedAt)))) throw invalid();
+    row.claim = claim;
+  }
   for (const key of idFields) {
     const id = ids[key];
     if (id === undefined) continue;
@@ -168,7 +219,11 @@ export function createOperationGuard(storage: Storage, enabled: () => boolean) {
       const initial = await update(owner, rows => {
         if (!current() || !kinds.has(kind) || !isId(subject)) throw changed();
         const previous = latestAttempt(rows, intent);
-        if ((previous?.id ?? null) !== reviewedId || previous?.state === 'pending') throw changed();
+        if ((previous?.id ?? null) !== reviewedId || previous?.state === 'pending' ||
+          (kind === 'claim' && (subject !== subject.toLowerCase() ||
+            (intent.target && subject !== intent.target.conditionId.toLowerCase()) ||
+            rows.some(row => row.kind === 'claim' && row.state !== 'prepared' && row.state !== 'failed' &&
+              (row.target?.conditionId ?? row.subject).toLowerCase() === subject)))) throw changed();
         const target = intent.target && parseInspectionTarget(intent.target);
         if (!target && (kind === 'buy' || kind === 'sell')) throw changed();
         // A prepared row was never dispatched. A live adapter would hold this lock.
@@ -239,7 +294,14 @@ export function createOperationGuard(storage: Storage, enabled: () => boolean) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         result = row.state === 'prepared' ? 'failed' : await Promise.race([
-          verify(row, () => active && current()),
+          verify(row, () => active && current(), async ids => {
+            await update(intent.owner, rows => {
+              const latest = latestAttempt(rows, intent);
+              if (!active || !current() || latest?.id !== id || latest.state !== 'pending') throw changed();
+              mergeIds(latest, ids);
+              return latest;
+            });
+          }),
           new Promise<OperationResult>(resolve => { timer = setTimeout(() => resolve('pending'), 30_000); }),
         ]);
       } finally {

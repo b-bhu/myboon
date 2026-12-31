@@ -24,7 +24,7 @@
  */
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
-import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, findNodeHandle, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
@@ -42,6 +42,9 @@ import { isPolymarketPreviewEnabled } from '@/features/polymarket/navigationSess
 import { operationsEnabled, ProfileOperations } from '@/features/polymarket/TradingConfirmation';
 import { OrderManager, useOrderLabels } from '@/features/polymarket/OrderManager';
 import { HistoryFeed } from '@/features/polymarket/HistoryFeed';
+import { ClaimSheet, PendingClaims } from '@/features/polymarket/ClaimSheet';
+import { collectionOverlap, type ClaimPick } from '@/features/polymarket/claimRecovery';
+import { useOperations } from '@/features/polymarket/OperationConfirm';
 import {
   buildPolymarketActivityItems,
 } from '@/features/polymarket/polymarketActivityState';
@@ -262,7 +265,7 @@ export function PolymarketAppView({
     [preview, portfolio, ordersKnown, orders]);
   const {
     positions,
-    redeemablePositions,
+    redeemablePositions: displayedRedeemable,
     closedPositions,
     showingLabel,
     readyToCollect,
@@ -274,6 +277,16 @@ export function PolymarketAppView({
     cashBalance,
     accountState,
   });
+  const redeemablePositions = useMemo(() => {
+    if (legacyActions || !portfolio) return displayedRedeemable;
+    const candidates = [...portfolio.redeemablePositions, ...portfolio.settlementPositions ?? []];
+    const seen = new Set(displayedRedeemable.map(position => position.asset));
+    return [...displayedRedeemable, ...candidates.filter(position => {
+      if (seen.has(position.asset) || position.proxyWallet.toLowerCase() !== deposit) return false;
+      seen.add(position.asset);
+      return true;
+    })];
+  }, [legacyActions, portfolio, displayedRedeemable, deposit]);
   // `refresh` reloads every open quote; the cash-out sheet's Retry uses it (#846).
   const { quotes: sellQuotes, booksByAsset: sellQuoteBooks, refresh: refreshSellQuotes } = usePositionSellQuotes(positions);
   const pending = portfolioLoading || activityFreshness.loading || refreshing;
@@ -282,18 +295,66 @@ export function PolymarketAppView({
     : activityFreshness.error ? 'Could not refresh'
     : !positionsFresh || activityFreshness.stale ? 'Positions may be stale'
     : null;
-  const account = useMemo(() => projectAccountOverview({
+  const claimAccount = !suspended && !!poly.client && !!walletAddress && !!deposit &&
+    deposit === evm?.toLowerCase() && deposit === poly.client.account.wallet.toLowerCase() &&
+    walletAddress.toLowerCase() === poly.client.account.signer?.toLowerCase() && accountState === 'ready';
+  const claims = useOperations(claimAccount && walletAddress && deposit ? { signer: walletAddress, wallet: deposit } : null);
+  const awaitingCredit = claims.rows?.some(row => row.kind === 'claim' &&
+    (row.state === 'pending' || row.state === 'accepted'));
+  const creditKey = claimAccount && claims.rows && !claims.error
+    ? JSON.stringify([walletScopedKey, claims.rows.filter(row => row.kind === 'claim' && row.state === 'completed' &&
+      row.claim?.creditedAt).map(row => [row.id, row.claim!.creditedAt])]) : null;
+  const hasCredit = !!claims.rows?.some(row => row.kind === 'claim' && row.state === 'completed' && row.claim?.creditedAt);
+  const [reflectedCredit, setReflectedCredit] = useState<string | null>(null);
+  const creditRead = useRef<{ key: string; previous: typeof snapshot } | null>(null);
+  const refreshCredit = !!creditKey && hasCredit && reflectedCredit !== creditKey;
+  useLayoutEffect(() => {
+    if (!creditKey || !hasCredit) {
+      creditRead.current = null;
+      setReflectedCredit(null);
+      return;
+    }
+    if (!refreshCredit || pending || awaitingCredit) return;
+    if (creditRead.current?.key !== creditKey) {
+      // Each mounted account must replace its own pre-credit snapshot, even
+      // when another screen verified the receipt after the holdings vanished.
+      creditRead.current = { key: creditKey, previous: snapshot };
+      void loadPortfolio();
+      return;
+    }
+    if (portfolio && snapshot !== creditRead.current.previous && cashBalance != null && positionsFresh &&
+        !warning && (!preview || ordersFresh)) setReflectedCredit(creditKey);
+  }, [creditKey, hasCredit, refreshCredit, pending, awaitingCredit, snapshot, portfolio, cashBalance,
+    positionsFresh, warning, preview, ordersFresh, loadPortfolio]);
+  const overlap = claimAccount && (!!awaitingCredit || refreshCredit || (!legacyActions &&
+    (!!claims.error || !claims.rows || (!!portfolio && collectionOverlap(claims.rows, portfolio)))));
+  const projection = useMemo(() => projectAccountOverview({
     wallet: deposit ?? null, portfolio: preview ? portfolio : null, cashBalance,
     openOrders: ordersKnown ? openOrders : null,
     fresh: !suspended && !actionsDisabled && !pending && !warning && ordersFresh,
   }), [deposit, portfolio, preview, cashBalance, ordersKnown, openOrders, suspended, actionsDisabled, pending, warning, ordersFresh]);
+  const verified = useRef<{ key: string; value: typeof projection } | null>(null);
+  useLayoutEffect(() => {
+    if (!claimAccount || verified.current?.key !== walletScopedKey) verified.current = null;
+    if (claimAccount && !overlap && projection.complete && !warning && !pending && ordersFresh) {
+      verified.current = { key: walletScopedKey, value: projection };
+    }
+  }, [claimAccount, walletScopedKey, overlap, projection, warning, pending, ordersFresh]);
+  const account = useMemo(() => {
+    if (!overlap) return projection;
+    const previous = verified.current?.key === walletScopedKey ? verified.current.value : null;
+    return { ...(previous ?? projection), heldValue: previous?.heldValue ?? null, total: previous?.total ?? null,
+      heldPnl: previous?.heldPnl ?? null, readyToCollect: previous?.readyToCollect ?? null,
+      spendableCash: null, complete: false };
+  }, [overlap, projection, walletScopedKey]);
   const accountWarning = !portfolio ? 'Account unavailable'
+    : overlap ? 'Reconciling collection and account totals.'
     : account.partial ? 'Partial totals. Some positions could not be verified.'
     : warning || !ordersFresh ? 'Balances may be out of date.'
     : !account.complete ? 'Account totals are incomplete.' : null;
-  const unsafe = preview && account.spendableCash === null;
+  const unsafe = overlap || (preview && account.spendableCash === null);
   const locked = suspended || actionsDisabled || pending || !!warning || unsafe || (!compact && activeTab !== 'positions');
-  const canWithdraw = !preview || (account.spendableCash !== null && account.spendableCash > 0);
+  const canWithdraw = !overlap && (!preview || (account.spendableCash !== null && account.spendableCash > 0));
   const actionScope = useRef<typeof account | null>(null);
   useLayoutEffect(() => {
     actionScope.current = account;
@@ -307,6 +368,36 @@ export function PolymarketAppView({
   const [review, selectOrder] = useState<{ client: typeof poly.client; key: string; id: string }>();
   const orderReady = preview && !suspended && !!portfolio && !!poly.client && !!walletAddress &&
     !!deposit && accountState === 'ready';
+  const [claim, setClaim] = useState<{ client: typeof poly.client; pick: ClaimPick }>();
+  const canReviewClaim = !legacyActions && claimAccount && (compact || activeTab === 'positions');
+  const claimButtons = useRef(new Map<string, View>());
+  const claimView = useRef<object | null>(null);
+  const claimKey = (pick: ClaimPick) => JSON.stringify([walletScopedKey, compact, pick.conditionId.toLowerCase(), pick.asset]);
+  const bindClaimButton = (pick: ClaimPick, node: View | null) => {
+    const key = claimKey(pick);
+    if (node) claimButtons.current.set(key, node);
+    else claimButtons.current.delete(key);
+  };
+  useLayoutEffect(() => {
+    claimView.current = canReviewClaim ? {} : null;
+    return () => { claimView.current = null; };
+  }, [walletScopedKey, compact, canReviewClaim, poly.client]);
+  const closeClaim = (pick: ClaimPick) => {
+    const view = claimView.current;
+    const key = claimKey(pick);
+    setClaim(undefined);
+    requestAnimationFrame(() => {
+      if (!view || claimView.current !== view) return;
+      const button = claimButtons.current.get(key);
+      const handle = button && findNodeHandle(button);
+      if (handle != null) AccessibilityInfo.setAccessibilityFocus(handle);
+    });
+  };
+  const selectedClaim = claim && canReviewClaim && claim.client === poly.client &&
+    claim.pick.proxyWallet.toLowerCase() === deposit ? claim.pick : undefined;
+  useLayoutEffect(() => {
+    if (claim && !selectedClaim) setClaim(undefined);
+  }, [claim, selectedClaim]);
   // History has independent reads. Losing a portfolio source must not hide
   // local receipts or bypass the existing gate for reviewing open orders.
   const historyReady = preview && !suspended && !!poly.client && !!walletAddress && !!deposit &&
@@ -319,6 +410,9 @@ export function PolymarketAppView({
   }, [review, orderReady, walletScopedKey, poly.client]);
   const cashOut = usePolymarketCashOut({
     reviewCancel: preview ? reviewOrder : undefined,
+    reviewClaim: legacyActions ? undefined : pick => {
+      if (canReviewClaim && actionScope.current === account) setClaim({ client: poly.client, pick });
+    },
     poly,
     loadPortfolio,
     actionsDisabled: !legacyActions || locked,
@@ -360,8 +454,9 @@ export function PolymarketAppView({
     redeemingId: cashOut.redeemingId,
     redeemError: cashOut.redeemError,
     actionsDisabled: locked,
-    polyClient: legacyActions ? poly.client : null,
-    onCollect: legacyActions ? cashOut.collect : async () => {},
+    polyClient: legacyActions || canReviewClaim ? poly.client : null,
+    reviewCollection: !legacyActions,
+    onCollect: cashOut.collect,
     onCashOut: legacyActions ? cashOut.handleCashOut : () => {},
     onOpenMarket: handleOpenMarket,
     onOpenPosition: preview ? position => {
@@ -419,10 +514,10 @@ export function PolymarketAppView({
         status: pending ? 'loading' as const : 'failed' as const, sections: [], error: warning, onRetry: onRefresh,
       } : {
         ...build([
-          { key: 'ready', label: 'Ready to collect', rows: redeemableRows },
+          { key: 'ready', label: overlap ? 'Collection status' : 'Ready to collect', rows: preview ? [] : redeemableRows },
           { key: 'positions', label: 'Open positions', rows: positionRows },
         ]),
-        empty: ready
+        empty: ready && !(preview && redeemableRows.length)
           ? {
               title: 'No positions yet',
               message: openOrders.length > 0 ? 'Your open orders are still waiting to match.' : 'Choose a market and your position will appear here.',
@@ -471,7 +566,7 @@ export function PolymarketAppView({
       },
     };
   }, [
-    portfolioVisible, portfolioLoading, portfolio, preview, ordersFresh, accountWarning, redeemableRows, positionRows, orderRows,
+    portfolioVisible, portfolioLoading, portfolio, preview, ordersFresh, accountWarning, overlap, redeemableRows, positionRows, orderRows,
     closedItems, visibleActivity, openOrders, activityFreshness,
     realtimeStatus, showingLabel, reservedNote, handleOpenMarket, warning, pending, onRefresh,
   ]);
@@ -481,14 +576,15 @@ export function PolymarketAppView({
       {compact ? (
         portfolioVisible && portfolio ? (
           <OutcomeCards key={walletScopedKey}
-            cash={cashBalance} ready={portfolio.summary.totalsPartial ? null : readyToCollect} showingLabel={showingLabel}
+            cash={overlap ? null : cashBalance} ready={overlap || portfolio.summary.totalsPartial ? null : readyToCollect} showingLabel={showingLabel}
             positions={positions} redeemablePositions={redeemablePositions}
             sellQuotes={sellQuotes} onCashOut={cashOut.handleCashOut}
             onOpenPosition={legacyActions || locked ? undefined : cashOut.handleCashOut}
             redeemingId={cashOut.redeemingId} redeemError={cashOut.redeemError}
-            onCollect={cashOut.collect} polyClient={poly.client}
+            onCollect={cashOut.collect} polyClient={legacyActions || canReviewClaim ? poly.client : null}
+            reviewCollection={!legacyActions} bindClaimButton={bindClaimButton}
             move={handleOpenMoveWithdraw} cashButtonRef={cashButtonRef} retry={onRefresh}
-            warning={warning}
+            warning={warning ?? (refreshCredit ? 'Refreshing credited balance' : null)}
             actionsDisabled={!legacyActions || locked}
           />
         ) : <Text style={polyStyles.showingNote} accessibilityRole="button" onPress={onRefresh}>{pending?'Loading…':'Positions unavailable · Retry'}</Text>
@@ -514,7 +610,7 @@ export function PolymarketAppView({
           trigger={breakdownTrigger}
           onBreakdown={() => setBreakdownOpen(true)}
           onConnect={accountState === 'session_expired' ? handleReconnect : handleConnectPolymarketAccount}
-          onRetry={onRefresh}
+          onRetry={() => { if (claims.error) claims.retry(); void onRefresh(); }}
           onDeposit={unsafe || !onOpenMove ? undefined : () => {
             if (actionScope.current === account) handleOpenMoveDeposit();
           }}
@@ -531,6 +627,9 @@ export function PolymarketAppView({
         {!compact && (!preview || activeTab !== 'history') && !suspended && accountState === 'ready' && walletAddress && deposit && poly.client &&
           <ProfileOperations key={walletScopedKey + ':' + orderReady} owner={{ signer: walletAddress, wallet: deposit }}
             client={poly.client} recoveryOnly={!orderReady} />}
+        {claimAccount && !selectedClaim && poly.client && walletAddress && deposit &&
+          <PendingClaims key={walletScopedKey} owner={{ signer: walletAddress, wallet: deposit }} rows={claims.rows}
+            client={poly.client} changed={() => void loadPortfolio()} />}
         {/* The Polymarket settings stay reachable from the app view (#773). */}
         <View style={styles.gearRow}>
           <AppTopBarIconButton
@@ -545,6 +644,25 @@ export function PolymarketAppView({
             setActiveTab(tab);
             onTabChange?.(tab);
           }} />
+          {preview && activeTab === 'positions' && !!redeemableRows.length && <View style={styles.claims}>
+            <Text accessibilityRole="header" style={styles.claimTitle}>{overlap ? 'Collection status' : 'Ready to collect'}</Text>
+            {redeemableRows.map((row, index) => {
+              const pick = redeemablePositions[index];
+              return <View key={row.key} style={styles.claimRow}>
+                <Pressable accessibilityRole="button" accessibilityLabel={['View position', pick.title, pick.outcome].join(' ')}
+                  onPress={row.onPress} style={styles.claimButton}>
+                  <Text style={styles.claimTitle}>{row.title}   {row.titleAccent}</Text>
+                  <Text style={styles.claimNote}>{row.subtitle}</Text>
+                </Pressable>
+                <Pressable ref={node => bindClaimButton(pick, node)} accessibilityRole="button"
+                  accessibilityLabel={row.actionAccessibilityLabel} accessibilityState={{ disabled: !!row.actionDisabled }}
+                  disabled={row.actionDisabled} style={styles.claimButton}
+                  onPress={() => { if (!row.actionDisabled) row.onActionPress?.(); }}>
+                  <Text style={styles.claimAction}>{row.actionLabel}   {row.value}</Text>
+                </Pressable>
+              </View>;
+            })}
+          </View>}
           {preview && activeTab === 'history' ? (
             historyReady && deposit && walletAddress && poly.client
               ? <HistoryFeed key={walletScopedKey} owner={{ signer: walletAddress, wallet: deposit }}
@@ -556,6 +674,15 @@ export function PolymarketAppView({
       </ScrollView>
       )}
 
+      {compact && claimAccount && !selectedClaim && poly.client && walletAddress && deposit &&
+        <PendingClaims key={walletScopedKey} owner={{ signer: walletAddress, wallet: deposit }} rows={claims.rows}
+          client={poly.client} changed={() => void loadPortfolio()} />}
+      {compact && claimAccount && claims.error && <Pressable accessibilityRole="button"
+        accessibilityLabel="Retry collection history" style={styles.claimButton} onPress={claims.retry}>
+        <Text style={styles.claimAction}>Retry collection history</Text>
+      </Pressable>}
+      {selectedClaim && <ClaimSheet key={'claim:' + walletScopedKey} origin={compact ? 'wallet' : 'profile'} pick={selectedClaim} close={() => closeClaim(selectedClaim)}
+        changed={() => void loadPortfolio()} />}
       {orderReady && review && review.client === poly.client && review.key === walletScopedKey &&
         poly.client && deposit && walletAddress && <OrderManager client={poly.client}
           owner={{ signer: walletAddress, wallet: deposit }} orderId={review.id}
@@ -641,4 +768,10 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { padding: 14, paddingBottom: 40, gap: 12 },
   gearRow: { flexDirection: 'row', justifyContent: 'flex-end' },
+  claims: { gap: 8 },
+  claimRow: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: semantic.border.muted },
+  claimButton: { minHeight: 48, gap: 4, justifyContent: 'center', paddingVertical: 6 },
+  claimTitle: { color: semantic.text.primary, fontSize: 16, fontWeight: '600' },
+  claimNote: { color: semantic.text.dim, fontSize: 14 },
+  claimAction: { color: semantic.text.accentDim, fontSize: 16, fontWeight: '700' },
 });

@@ -1,6 +1,7 @@
 import type { Activity, Position } from '@polymarket/client';
 import type { TransferEvidence } from './moveTransfer';
-import type { OperationAttempt, OperationOwner } from './operationGuard';
+import type { ClaimRecord, OperationAttempt, OperationOwner } from './operationGuard';
+import { claimStatus } from './redeemErrors';
 import { disposition, type OrderSnapshot } from './orderLifecycle';
 import { orderReceipt } from './orderReceipt';
 import { UNIT } from './orderUnits';
@@ -52,6 +53,23 @@ export function redeemEvidence(row: Activity, wallet: string) {
     ...(row.outcomeIndex != null && { outcomeIndex: row.outcomeIndex }) };
 }
 export type RedeemEvidence = NonNullable<ReturnType<typeof redeemEvidence>>;
+
+/** A condition receipt and the individual outcome rows must agree. Any
+ * zero-award leg can be absent. An absent index cannot identify a side. */
+export function exactRedemption(rows: RedeemEvidence[], owner: OperationOwner, hash: string, condition: string, award: ClaimRecord) {
+  const positive = award.legs.filter(l => l.gross !== '0');
+  if (!positive.length || rows.length < positive.length || rows.length > award.legs.length) return false;
+  const indices = new Set<number>();
+  for (const row of rows) {
+    const index = row.outcomeIndex;
+    const leg = award.legs.find(l => l.index === index);
+    if (!leg || index == null || indices.has(index) || !same(row.wallet, owner.wallet) ||
+        !same(hash, row.transactionHash) || !same(condition, row.conditionId) ||
+        evidenceDecimal(row.amount) !== evidenceDecimal(leg.gross)) return false;
+    indices.add(index);
+  }
+  return positive.every(leg => indices.has(leg.index));
+}
 
 export type HistoryLeg = {
   tradeId?: string; orderId?: string; transactionHash?: string; at?: number;
@@ -193,6 +211,14 @@ function addAttempts(rows: Map<string, HistoryRow>, attempts: OperationAttempt[]
     }
     row.attempt = a;
     row.target = a.target;
+    if (a.kind === 'claim' && a.claim) {
+      row.status = claimStatus(a);
+      row.conditionId = a.subject;
+      row.assetId ??= a.claim.evidence?.assetId;
+      row.at = timestamp(a.claim.settledAt ?? undefined);
+      row.outcome = a.claim.legs.map(l => l.label).join(' / ');
+      if (a.claim.confirmedAt) row.transactionHash = transaction(a.transactionHash);
+    }
     row.at ??= timestamp(a.createdAt);
     if (a.kind === 'cancel') row.orderId = a.orderId ?? a.subject;
   }
@@ -269,6 +295,22 @@ function joinClaims(rows: Map<string, HistoryRow>, owner: OperationOwner, source
     const legs = settlements.get(key);
     if (!legs) continue;
     for (const claim of group) {
+      const reviewed = claim.attempt?.claim;
+      if (reviewed && claim.attempt?.transactionHash) {
+        if (group.length === 1 && exactRedemption(legs.map(l => l.redemption!), owner,
+          claim.attempt.transactionHash, claim.attempt.subject, reviewed)) {
+          // Keep the original settlement date and show actual legs in the
+          // receipt. Never count an SDK redemption as another payout.
+          for (const leg of legs) rows.delete(leg.id);
+          claim.question = legs[0].question;
+          if (legs.length === 1) claim.redemption = legs[0].redemption;
+          claim.amount = evidenceDecimal(String(legs.reduce((sum, leg) =>
+            sum + millionths(leg.redemption!.amount)!, 0n)).padStart(7, '0').replace(/(\d{6})$/, '.$1'));
+        } else {
+          for (const leg of legs) link(rows, claim, leg);
+        }
+        continue;
+      }
       const target = claim.target;
       const found = target && indices.get(identity(lower(target.conditionId), target.assetId));
       const eligible = target ? legs.filter(leg => {

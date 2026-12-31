@@ -26,6 +26,8 @@ export interface PolymarketPositionsTabProps {
   lockedShares?: ReadonlyMap<string, number>;
   polyClient: SecureClient | null;
   onCollect: (position: PortfolioPosition) => Promise<void>;
+  /** Opens a settlement inspection. Only its verified review may offer a hold. */
+  reviewCollection?: boolean;
   onCashOut: (position: PortfolioPosition) => void;
   onOpenMarket: (slug: string) => void;
   onOpenPosition?: (position: PortfolioPosition) => void;
@@ -46,6 +48,7 @@ export function buildPolymarketPositionsTab({
   lockedShares,
   polyClient,
   onCollect,
+  reviewCollection,
   onCashOut,
   onOpenMarket,
   onOpenPosition,
@@ -54,18 +57,19 @@ export function buildPolymarketPositionsTab({
     key: `ready:${positionKey(position)}`,
     title: formatPolymarketTitle({ title: position.title, slug: position.slug || position.eventSlug }),
     titleAccent: position.outcome,
-    subtitle: redeemError?.id === positionKey(position) ? redeemError.message : 'Your winning position · redeem once the market settles',
+    subtitle: reviewCollection ? 'Check payout and affected shares' :
+      redeemError?.id === positionKey(position) ? redeemError.message : 'Your winning position · redeem once the market settles',
     value: truncateUsd(position.currentValue),
-    actionLabel:
+    actionLabel: reviewCollection ? 'Review' :
       redeemingId === positionKey(position)
         ? 'Redeeming…'
         : redeemError?.id === positionKey(position)
           ? 'Retry'
           : `Redeem ${truncateUsd(position.currentValue)}`,
     actionPending: redeemingId === positionKey(position),
-    actionAccessibilityLabel: [redeemError?.id === positionKey(position) ? 'Retry redeem' : 'Redeem',
+    actionAccessibilityLabel: [reviewCollection ? 'Collect review' : redeemError?.id === positionKey(position) ? 'Retry redeem' : 'Redeem',
       truncateUsd(position.currentValue), position.title, position.outcome].join(' '),
-    actionDisabled: actionsDisabled || !!redeemingId || !polyClient || !(position.currentValue >= 0.01),
+    actionDisabled: reviewCollection ? !polyClient : actionsDisabled || !!redeemingId || !polyClient || !(position.currentValue >= 0.01),
     onActionPress: () => void onCollect(position),
     onPress: onOpenPosition ? () => onOpenPosition(position) : undefined,
   }));

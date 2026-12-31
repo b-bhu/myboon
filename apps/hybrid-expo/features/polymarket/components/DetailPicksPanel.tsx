@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ClaimSheet } from '../ClaimSheet';
 import { useRouter } from 'expo-router';
 import { isPolymarketPreviewEnabled } from '../navigationSession';
 import { ownedPositionHref } from '../position/positionLink';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, findNodeHandle, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { ActivityItem, ClosedPortfolioPosition, OpenOrder, PortfolioPosition } from '@/features/polymarket/polymarket.api';
 import { redeemPosition } from '@/features/polymarket/polymarket.api';
 import type { SecureClient } from '@polymarket/client';
@@ -93,10 +94,44 @@ export function DetailPicksPanel({
   const router = useRouter();
   const manage = (item: PolymarketActivityItem, otherwise: () => void) => {
     const row = item.rawPosition ?? item.rawClosedPosition;
-    if (isPolymarketPreviewEnabled() && row) router.push(ownedPositionHref(row));
+    if (isPolymarketPreviewEnabled() && item.status === 'ready_to_collect' && item.rawPosition) setSelectedItem(item);
+    else if (isPolymarketPreviewEnabled() && row) router.push(ownedPositionHref(row));
     else otherwise();
   };
   const [selectedItem, setSelectedItem] = useState<PolymarketActivityItem | null>(null);
+  const [claim, setClaim] = useState<{
+    client: SecureClient; position: PortfolioPosition; origin: PolymarketActivityItem | null;
+    wallet: string; signer: string; itemId: string;
+  }>();
+  const rowControls = useRef(new Map<string, View>());
+  const detailControl = useRef<View>(null);
+  const restoreDetail = useRef<string | null>(null);
+  const focusControl = (node: View | null | undefined) => {
+    const handle = node && findNodeHandle(node);
+    if (handle != null) AccessibilityInfo.setAccessibilityFocus(handle);
+  };
+  const session = useRef<object | null>(null);
+  const wallet = client?.account.wallet.toLowerCase();
+  const signer = client?.account.signer?.toLowerCase();
+  useLayoutEffect(() => {
+    session.current = {};
+    restoreDetail.current = null;
+    setClaim(undefined);
+    setSelectedItem(null);
+    return () => { session.current = null; };
+  }, [client, marketSlug, wallet, signer]);
+  const closeClaim = () => {
+    if (!claim || claim.client !== client || claim.wallet !== wallet || claim.signer !== signer) return;
+    const current = session.current;
+    restoreDetail.current = claim.origin?.id ?? null;
+    setClaim(undefined);
+    setSelectedItem(claim.origin);
+    if (!claim.origin) requestAnimationFrame(() => {
+      if (!current || session.current !== current || claim.client.account.wallet.toLowerCase() !== claim.wallet ||
+          claim.client.account.signer?.toLowerCase() !== claim.signer) return;
+      focusControl(rowControls.current.get(claim.itemId));
+    });
+  };
   const [redeemingId, setRedeemingId] = useState<string | null>(null);
   const [redeemError, setRedeemError] = useState<{ id: string; message: string } | null>(null);
   const [collectingIds, setCollectingIds] = useState<Set<string>>(() => new Set());
@@ -137,6 +172,14 @@ export function DetailPicksPanel({
 
   async function handleRedeem(item: PolymarketActivityItem) {
     if (!client || !item.rawPosition || redeemingId) return;
+    if (isPolymarketPreviewEnabled()) {
+      if (wallet && signer && wallet === item.rawPosition.proxyWallet.toLowerCase() &&
+          client.account.wallet.toLowerCase() === wallet && client.account.signer?.toLowerCase() === signer) {
+        setClaim({ client, position: item.rawPosition, wallet, signer,
+          origin: selectedItem?.id === item.id ? selectedItem : null, itemId: item.id });
+      }
+      return;
+    }
     setRedeemingId(item.id);
     setRedeemError(null);
     try {
@@ -172,6 +215,17 @@ export function DetailPicksPanel({
     onBackMore(item.rawPosition);
   }
 
+  const preview = isPolymarketPreviewEnabled();
+  const detail = preview && selectedItem?.status === 'ready_to_collect' && selectedItem.rawPosition &&
+    selectedItem.rawPosition.proxyWallet.toLowerCase() === wallet ? selectedItem : null;
+  const closeDetail = () => {
+    const current = session.current;
+    restoreDetail.current = null;
+    setSelectedItem(null);
+    if (detail) requestAnimationFrame(() => {
+      if (current && current === session.current) focusControl(rowControls.current.get(detail.id));
+    });
+  };
   return (
     <View style={styles.wrap}>
       <View style={styles.heading}>
@@ -247,8 +301,11 @@ export function DetailPicksPanel({
             </Pressable>
           )}
         </View>
-      ) : visibleRows.map((item) => (
-        <PolymarketActivityRow
+      ) : visibleRows.map((item) => {
+        const position = item.rawPosition;
+        const reviewable = preview && item.status === 'ready_to_collect' && !!position && !!signer &&
+          position.proxyWallet.toLowerCase() === wallet;
+        const activity = <PolymarketActivityRow
           key={item.id}
           item={item}
           showMarketTitle
@@ -261,11 +318,60 @@ export function DetailPicksPanel({
           onCancelOrder={item.orderId && onCancelOrder ? () => onCancelOrder(item.orderId!) : undefined}
           onRedeem={() => void handleRedeem(item)}
           formatMoney={formatUsd}
-        />
-      ))}
+        />;
+        if (!reviewable || !position) return activity;
+        return <View key={item.id} accessible accessibilityRole="button"
+          ref={node => {
+            if (node) rowControls.current.set(item.id, node);
+            else rowControls.current.delete(item.id);
+          }}
+          accessibilityLabel={['Collect review', position.title, position.outcome, position.size + ' shares'].join(' ')}
+          accessibilityActions={[{ name: 'activate', label: 'Review settlement' }, { name: 'details', label: 'View pick details' }]}
+          onAccessibilityAction={event => {
+            if (event.nativeEvent.actionName === 'activate') void handleRedeem(item);
+            if (event.nativeEvent.actionName === 'details') setSelectedItem(item);
+          }}>
+          <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants">{activity}</View>
+        </View>;
+      })}
 
+      {claim && claim.client === client && claim.wallet === wallet && claim.signer === signer && isPolymarketPreviewEnabled() &&
+        <ClaimSheet origin="detail" pick={claim.position} close={closeClaim} changed={() => onRedeemed?.()} />}
+      {detail && detail.rawPosition && !claim && <Modal transparent visible animationType="slide"
+        onRequestClose={closeDetail} onShow={() => {
+          if (restoreDetail.current !== detail.id || !session.current || !client ||
+              client.account.wallet.toLowerCase() !== wallet || client.account.signer?.toLowerCase() !== signer) return;
+          restoreDetail.current = null;
+          focusControl(detailControl.current);
+        }}>
+        <View style={styles.detailBackdrop}>
+          <Pressable accessible={false} style={{ flex: 1 }} onPress={closeDetail} />
+          <View accessibilityViewIsModal style={styles.detailSheet}>
+            <ScrollView>
+              <Text accessibilityRole="header" style={styles.detailTitle}>{detail.rawPosition.title}</Text>
+              <Text style={styles.detailText}>{detail.rawPosition.outcome}   {detail.rawPosition.size} shares</Text>
+              <Text style={styles.detailText}>{freshnessCopy}</Text>
+              <Pressable ref={detailControl} accessibilityRole="button" accessibilityLabel="Review settlement"
+                style={styles.detailAction} onPress={() => void handleRedeem(detail)}>
+                <Text style={styles.detailLink}>Review settlement</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="View total position" style={styles.detailAction}
+                onPress={() => {
+                  if (!detail.rawPosition || client?.account.wallet.toLowerCase() !== wallet) return;
+                  setSelectedItem(null);
+                  router.push(ownedPositionHref(detail.rawPosition));
+                }}>
+                <Text style={styles.detailLink}>View total position</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel="Close pick details" style={styles.detailAction} onPress={closeDetail}>
+                <Text style={styles.detailLink}>Close pick details</Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>}
       <PolymarketActivityDetailModal
-        visible={selectedItem !== null}
+        visible={!claim && !detail && selectedItem !== null}
         item={selectedItem}
         freshness={freshness}
         onClose={() => setSelectedItem(null)}
@@ -343,6 +449,13 @@ function activityMatchesRows(
 }
 
 const styles = StyleSheet.create({
+  detailBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: semantic.background.nav },
+  detailSheet: { maxHeight: '90%', backgroundColor: semantic.background.screen, padding: 18, paddingBottom: 32,
+    borderTopLeftRadius: 22, borderTopRightRadius: 22 },
+  detailTitle: { color: semantic.text.primary, fontSize: 20, fontWeight: '700', marginBottom: 8 },
+  detailText: { color: semantic.text.dim, fontSize: 15, lineHeight: 22 },
+  detailAction: { minHeight: 48, justifyContent: 'center' },
+  detailLink: { color: tokens.colors.accent, fontSize: 16, fontWeight: '600' },
   wrap: {
     flex: 1,
     paddingTop: 10,

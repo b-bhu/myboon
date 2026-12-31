@@ -11,6 +11,7 @@ import { probability } from './holding-bars';
 type Props = Omit<PolymarketPositionsTabProps, 'onOpenMarket'> & {
   cash: number | null;
   cashButtonRef?: Ref<View>;
+  bindClaimButton?: (pick: PolymarketPositionsTabProps['redeemablePositions'][number], node: View | null) => void;
   move: () => void;
   retry: () => void;
   warning: string | null;
@@ -22,10 +23,12 @@ export function OutcomeCards({
   redeemablePositions,
   cash,
   cashButtonRef,
+  bindClaimButton,
   ready,
   showingLabel,
   sellQuotes,
   onCollect,
+  reviewCollection,
   onCashOut,
   onOpenPosition,
   redeemingId,
@@ -48,9 +51,11 @@ export function OutcomeCards({
   const live = useRef<object | null>(null);
   useLayoutEffect(() => {
     live.current = frame;
-    if (selected && !current) select(null);
     return () => { live.current = null; };
   });
+  useLayoutEffect(() => {
+    if (selected && !current) select(null);
+  }, [selected, current]);
   const dismiss = () => {
     if (live.current !== frame) return;
     live.current = null;
@@ -69,22 +74,23 @@ export function OutcomeCards({
       </View>
       {warning && <Link press={retry}>{warning + ' · Retry'}</Link>}
       {showingLabel && <Text style={h.note}>{showingLabel}</Text>}
-      <Text style={h.note}>Ready to collect · {usd(ready)}</Text>
+      <Text style={h.note}>Ready to collect{reviewCollection ? '   ' : ' · '}{usd(ready)}</Text>
       {redeemablePositions
-        .filter((p) => p.currentValue >= 0.01)
+        .filter((p) => reviewCollection || p.currentValue >= 0.01)
         .map((p) => (
           <View key={positionKey(p)}>
             <Text style={h.label}>
-              {p.title} · {p.outcome}
+              {p.title}{reviewCollection ? '   ' : ' · '}{p.outcome}
             </Text>
             {redeemError?.id === positionKey(p) && <Text style={h.note}>{redeemError.message}</Text>}
             <Link
-              accessibilityLabel={['Collect', usd(p.currentValue), p.title, p.outcome].join(' ')}
-              disabled={locked || !!redeemingId}
+              buttonRef={reviewCollection ? (node: View | null) => bindClaimButton?.(p, node) : undefined}
+              accessibilityLabel={[reviewCollection ? 'Collect review' : 'Collect', usd(p.currentValue), p.title, p.outcome].join(' ')}
+              disabled={reviewCollection ? !polyClient : locked || !!redeemingId}
               press={() => {
-                if (live.current === frame && !locked && !redeemingId) void onCollect(p);
+                if (live.current === frame && (reviewCollection ? !!polyClient : !locked && !redeemingId)) void onCollect(p);
               }}>
-              {redeemingId === positionKey(p) ? 'Collecting…' : 'Collect ' + usd(p.currentValue)}
+              {reviewCollection ? 'Review settlement' : redeemingId === positionKey(p) ? 'Collecting…' : 'Collect ' + usd(p.currentValue)}
             </Link>
           </View>
         ))}
