@@ -409,7 +409,9 @@ export function PolymarketAppView({
         </Text>
       ) : null;
 
-    const unavailable = ready && warning && !redeemableRows.length && !positionRows.length;
+    const settled = !!activityFreshness.error || activityFreshness.lastUpdatedAt !== null;
+    const missed = preview && portfolioVisible && !portfolio && !pending && settled;
+    const unavailable = (ready || missed) && warning && !redeemableRows.length && !positionRows.length;
     const unavailableTab = { status: pending ? 'loading' as const : 'failed' as const,
       sections: [], error: accountWarning ?? 'Read unavailable', onRetry: onRefresh };
     return {
@@ -436,7 +438,7 @@ export function PolymarketAppView({
         ),
         below: freshnessNote(),
       },
-      orders: preview && !ordersFresh && !orderRows.length ? unavailableTab : {
+      orders: preview && ((!ordersFresh && !orderRows.length) || missed) ? unavailableTab : {
         ...build([{ key: 'orders', label: 'Open orders', rows: orderRows }]),
         empty: ready
           ? { title: 'No open orders', message: 'Limit orders waiting to match will appear here.' }

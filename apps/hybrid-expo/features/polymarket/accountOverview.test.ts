@@ -85,15 +85,17 @@ test('confirmed zero is distinct from unverified cash and no positions is a vali
   assert.equal(account.complete, true);
 });
 
-async function mount(orders = [buy, sell]) {
+async function mount(orders = [buy, sell], evm: string | null = 'deposit',
+  readPositions: () => Promise<PortfolioData> = async () => portfolio) {
   const h = polymarketView(true, false, true);
   h.data.orders = orders;
-  h.data.readPositions = async () => portfolio;
+  h.data.readPositions = readPositions;
   const moves: unknown[] = [];
+  let currentEvm = evm;
   let tree!: ReactTestRenderer;
   const render = async (suspended = false) => act(async () => {
     const node = React.createElement(h.PolymarketAppView, {
-      evm: h.data.deposit, solana: 'solana', suspended,
+      evm: currentEvm, solana: 'solana', suspended,
       onOpenMove: (prefill: unknown) => moves.push(prefill),
     });
     if (tree) tree.update(node);
@@ -104,7 +106,12 @@ async function mount(orders = [buy, sell]) {
     .map(node => [node.props.children].flat().join('')).join('|');
   const button = (label: string) => tree.root.findByProps({ children: label }).parent!.props;
   const refresh = (ms = 15000) => act(async () => { h.intervals.get(ms)!(); });
-  return { ...h, tree, text, button, render, moves, refresh, close: () => act(() => tree.unmount()) };
+  const tab = (key: string) => tree.root.findAllByProps({ tabKey: key })[0]?.props.tab ?? null;
+  return {
+    ...h, tree, text, button, render, moves, refresh, tab,
+    setEvm: async (next: string | null) => { currentEvm = next; await render(); },
+    close: () => act(() => tree.unmount()),
+  };
 }
 
 test('Wallet exposes a native breakdown, labels P&L scope, preserves tabs and hands cash actions to Move', async () => {
@@ -199,6 +206,10 @@ test('a partial or mismatched snapshot disables financial actions without invent
   assert.match(h.text(), /Account unavailable/);
   assert.doesNotMatch(h.text(), /Liverpool|No positions yet|\$/);
   assert.equal(h.button('Withdraw').disabled, true);
+  assert.equal(h.tab('positions').status, 'failed');
+  act(() => h.tree.root.findAllByProps({ accessibilityRole: 'tab' })[1].props.onPress());
+  assert.equal(h.tab('orders').status, 'failed');
+  assert.equal(h.tree.root.findAllByType('Spinner' as never).length, 0);
   h.close();
 });
 
@@ -259,6 +270,73 @@ test('a disappearing sell order does not free shares against stale holdings', as
   assert.equal(actions.find(node => /Manage Liverpool/.test(node.props.accessibilityLabel))!.props.disabled, true);
   await act(async () => finish({ ...portfolio, positions: [winner], openOutcomes: [] }));
   assert.doesNotMatch(h.text(), /Liverpool/);
+  assert.deepEqual(h.operations, []);
+  h.close();
+});
+
+const emptyPortfolio: PortfolioData = {
+  ...portfolio, positions: [], openOutcomes: [], redeemablePositions: [],
+  summary: {
+    openPositions: 0, openValue: 0, totalPnl: 0, cashOutNow: 0, readyToCollect: 0,
+    totalPositionCount: 0, collectibleCount: 0, totalsPartial: false,
+  },
+};
+
+test('delayed identity restoration keeps a successful read hidden until the deposit wallet arrives', async () => {
+  const h = await mount([buy, sell], null);
+  assert.match(h.text(), /Account unavailable/);
+  assert.doesNotMatch(h.text(), /Liverpool|No positions yet|\$26/);
+  assert.equal(h.tab('positions'), null);
+  await h.setEvm('deposit');
+  assert.match(h.text(), /Liverpool/);
+  assert.match(h.text(), /\$26\.00/);
+  assert.equal(h.button('Deposit').disabled, false);
+  act(() => h.tree.root.findAllByProps({ accessibilityRole: 'tab' })[2].props.onPress());
+  assert.equal(h.tree.root.findAllByType('HistoryFeed' as never).length, 1);
+  assert.deepEqual(h.operations, []);
+  h.close();
+});
+
+test('a verified empty wallet stays distinct from a failed positions read', async () => {
+  const empty = await mount([]);
+  empty.data.readCash = async () => ({ balance: 0 });
+  empty.data.readPositions = async () => emptyPortfolio;
+  await empty.refresh();
+  assert.match(empty.text(), /No positions yet/);
+  assert.doesNotMatch(empty.text(), /Account unavailable|Positions unavailable/);
+  assert.equal(empty.tab('positions').status, 'ready');
+  empty.close();
+
+  const failed = await mount([], 'deposit', async () => { throw new Error('positions down'); });
+  assert.match(failed.text(), /Account unavailable/);
+  assert.doesNotMatch(failed.text(), /No positions yet|Liverpool/);
+  assert.equal(failed.tab('positions').status, 'failed');
+  act(() => failed.tree.root.findAllByProps({ accessibilityRole: 'tab' })[1].props.onPress());
+  assert.equal(failed.tab('orders').status, 'failed');
+  act(() => failed.tree.root.findAllByProps({ accessibilityRole: 'tab' })[0].props.onPress());
+  assert.equal(failed.tree.root.findAllByType('Spinner' as never).length, 0);
+  failed.data.readPositions = async () => portfolio;
+  await act(async () => failed.tree.root.findByProps({ accessibilityLabel: 'Try again' }).props.onPress());
+  assert.match(failed.text(), /Liverpool/);
+  assert.equal(failed.tab('positions').status, 'ready');
+  assert.deepEqual(failed.operations, []);
+  failed.close();
+});
+
+test('switching the deposit wallet drops the previous snapshot and ignores its late read', async () => {
+  const h = await mount();
+  assert.match(h.text(), /Liverpool/);
+  let finish!: (data: PortfolioData) => void;
+  h.data.readPositions = () => new Promise(resolve => { finish = resolve; });
+  await h.refresh();
+  h.data.deposit = 'another';
+  h.data.client = { account: { wallet: 'another' } };
+  h.data.readPositions = async () => ({ ...emptyPortfolio, address: 'another' });
+  h.data.readCash = async () => ({ balance: 0 });
+  await h.setEvm('another');
+  await act(async () => finish(portfolio));
+  assert.doesNotMatch(h.text(), /Liverpool|\$26/);
+  assert.match(h.text(), /No positions yet/);
   assert.deepEqual(h.operations, []);
   h.close();
 });
