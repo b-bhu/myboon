@@ -185,6 +185,8 @@ function makeReactNativeMocks() {
     },
     Animated: {
       Value: MockAnimatedValue,
+      ScrollView: host('AnimatedScroll'),
+      event: () => () => {},
       View: host('View'),
       Image: host('Image'),
       createAnimatedComponent: (Component: unknown) => Component,
@@ -201,6 +203,7 @@ function makeReactNativeMocks() {
 }
 
 const SIBLING_PATHS: Record<string, string> = {
+  'StoryDay': './components/StoryDay.tsx',
   'story-assets': './components/story-assets.tsx',
   'story-reports': './components/story-reports.tsx',
   'feed-design': './feed-design.ts',
@@ -247,6 +250,7 @@ function loadFeedModule(relativePath: string, options: LoadOptions = {}): Record
     react_jsx_dev_runtime: jsxRuntimeMock(),
     'react-native': makeReactNativeMocks(),
     '@/components/TokenIcon': { TokenIcon: 'TokenIcon' },
+    '@/lib/token-identity': { ...require('../../lib/token-identity.core'), useTokenIdentities: () => new Map() },
     './components/story-action-footer': { StoryActionFooter: 'PinnedStoryActions' },
     ...options.mocks,
   };
@@ -864,6 +868,8 @@ test('Story tabs expire without a refresh, keep the primary visible and reset a 
     './feed-section-state': { FeedSectionState: 'State' }, './ui/SegmentedTabs': { SegmentedTabs: 'Tabs' },
   } });
   const Tabs = componentOf(module, 'StoryAssetTabs');
+  const Association = componentOf(module, 'StoryAssociation');
+  const Status = componentOf(module, 'StoryAssetStatus');
   const useAssets = module.useStoryAssets as typeof import('./components/story-assets').useStoryAssets;
   let selection!: ReturnType<typeof useAssets>;
   let itemId = 'first';
@@ -873,15 +879,18 @@ test('Story tabs expire without a refresh, keep the primary visible and reset a 
       markets: [{ symbol: 'xyz:ORC', price: 40, asOf: new Date(now).toISOString() },
         { symbol: 'coin:orchard-token', price: 4, asOf: new Date(now).toISOString() }] } as unknown as StorySummary,
       undefined, itemId);
-    return React.createElement(Tabs, { selection, events: [{ itemId: 'source', eventAt: secondary.observedAt,
-      text: 'Source headline' }] });
+    return React.createElement(React.Fragment, null, React.createElement(Tabs, { selection }),
+      React.createElement(Status, { selection }),
+      React.createElement(Association, { selection, events: [{ itemId: 'source', eventAt: secondary.observedAt,
+        text: 'Source headline' }] }));
   }
   const view = await mount(Harness);
   try {
     assert.equal(selection.actionContext?.link.assetId, primary.assetId);
     assert.equal(selection.market?.price, 40);
-    const tabs = () => view.root.findByType('Tabs' as never).props;
-    await act(async () => tabs().onChange(tabs().options[1].key));
+    const tabs = () => view.root.findAll(node => node.props.accessibilityRole === 'tab' && typeof node.type !== 'string');
+    assert.equal(tabs().length, 2);
+    await pressNode(tabs()[1], 'Secondary spot asset');
     assert.equal(selection.market?.price, 4);
     assert.equal(selection.actionContext?.link.assetId, secondary.assetId);
     const copy = () => textFromJson({ children: view.toJSON() }).join(' ');
@@ -891,8 +900,8 @@ test('Story tabs expire without a refresh, keep the primary visible and reset a 
     assert.equal(selection.actionContext?.itemId, itemId);
     assert.equal(selection.actionContext?.link.assetId, secondary.assetId);
     await act(async () => { t.mock.timers.tick(1000); });
-    assert.equal(tabs().options.length, 1);
-    assert.equal(tabs().value, '');
+    assert.equal(tabs().length, 1);
+    assert.equal(tabs()[0]!.props.accessibilityState.selected, false);
     assert.equal(selection.market === undefined, true);
     assert.equal(selection.actionContext, undefined);
     assert.doesNotMatch(copy(), /Measured move/);
@@ -900,11 +909,12 @@ test('Story tabs expire without a refresh, keep the primary visible and reset a 
     assert.equal(selection.market?.price, 40);
     links.length = 0;
     await act(async () => view.update(React.createElement(Harness, { key: 'new-account' })));
-    assert.equal(view.root.findAllByType('Tabs' as never).length, 0);
+    assert.equal(tabs().length, 0);
   } finally { await act(async () => view.unmount()); }
 });
 
-test('V5 pinned actions recheck the report and venue, cancel cleanly and never sign', async () => {
+test('V5 pinned actions recheck the report and venue, cancel cleanly and never sign', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-12-31T12:30:00Z') });
   const routes: unknown[] = [];
   const paths: string[] = [];
   let writes = 0;
@@ -940,6 +950,8 @@ test('V5 pinned actions recheck the report and venue, cancel cleanly and never s
   let checks = 0;
   const Footer = componentOf(loadFeedComponent('./components/story-action-footer.tsx', { mocks: {
     'react-native': { ...makeReactNativeMocks(), AppState: app },
+    './ui/FeedSheet': { FeedSheet: ({ detail, children }: { detail: { toolbar: React.ReactNode }; children: React.ReactNode }) =>
+      React.createElement('Sheet', {}, detail.toolbar, children) },
     'react-native-svg': { SvgXml: 'Mark' }, '@expo/vector-icons/MaterialIcons': 'Icon',
     '../../home/marketBrandAssets': {}, '../feed-design': { FEED_TOKENS: { colors: {} } },
     '../../perps/pacific.config': { get PACIFIC_ENV() { return solanaEnvironment; } },
@@ -964,18 +976,28 @@ test('V5 pinned actions recheck the report and venue, cancel cleanly and never s
   } }), 'StoryActionFooter');
   const props = { slug: 'solana', entityId: 'entity', context, active: true, itemId: 'item', revision: 1 };
   const view = await mount(Footer, props);
-  const render = async (active = true) => act(async () => view.update(React.createElement(Footer, { ...props, active })));
+  const render = async (active = true) => {
+    await act(async () => view.update(React.createElement(Footer, { ...props, active })));
+    if (active && !find('Close actions')) await press('Act');
+  };
   const find = (label: string) => view.root.findAll(node => node.props.accessibilityLabel?.startsWith(label) &&
     typeof node.props.onPress === 'function')[0];
   const press = (label: string) => pressNode(find(label), label);
   const copy = () => textFromJson(view.toJSON()).join(' ');
   try {
     assert.equal(paths.length, 1);
+    assert.equal(find('Swap'), undefined);
+    await press('Act');
+    assert.doesNotMatch(copy(), /\$|\d+%|funding|estimated|fees|\d+¢/i);
+    await press('Close actions');
+    assert.equal(find('Swap'), undefined);
+    await press('Act');
     assert.match(paths[0]!, /^\/feed\/destinations\?subjectType=story&subjectId=solana&assetId=solana&retry=/);
     for (const label of ['Swap', 'Spot', 'Phoenix', 'Meteora', 'Polymarket']) {
       const button = find(label)!;
       await act(async () => { button.props.onPress(); button.props.onPress(); });
-      assert.equal(find(label)?.props.disabled, true);
+      assert.equal(find(label), undefined, 'Successful action dismisses the sheet');
+      assert.equal(find('Act')?.props.disabled, true);
       await render(false);
       await render();
     }
@@ -1012,6 +1034,7 @@ test('V5 pinned actions recheck the report and venue, cancel cleanly and never s
     await act(async () => { app.currentState = 'background'; updateApp('background'); release(); });
     hold = undefined;
     await act(async () => { app.currentState = 'active'; updateApp('active'); });
+    await press('Act');
     current = [{ ...link, assetId: 'SOL-2' }];
     await press('Swap');
     assert.match(copy(), /No actions available/);
@@ -1024,12 +1047,48 @@ test('V5 pinned actions recheck the report and venue, cancel cleanly and never s
     assert.equal(find('Polymarket'), undefined);
     assert.match(copy(), /No actions available/);
     solanaEnvironment = 'mainnet';
+    current = [link];
     await render();
     assert.ok(find('Phoenix'));
+    hold = new Promise<void>(done => { release = done; });
+    await press('Phoenix');
+    assert.equal(find('Phoenix')?.props.disabled, true, 'validation in flight before disconnect');
     connected = false;
     await render();
+    await act(async () => { release(); });
+    assert.equal(routes.length, 5, 'wallet disconnected during delayed revalidation');
     assert.match(copy(), /No actions available/);
     connected = true;
+    hold = undefined;
+    await render();
+    hold = new Promise<void>(done => { release = done; });
+    await press('Phoenix');
+    assert.equal(find('Phoenix')?.props.disabled, true, 'validation in flight before withdrawal');
+    live = actions.filter(action => action.kind !== 'perps');
+    await act(async () => { release(); });
+    assert.equal(routes.length, 5, 'withdrawn destination must not navigate');
+    assert.equal(find('Phoenix'), undefined);
+    hold = undefined;
+    network = 137;
+    live = actions.map(action => action.kind !== 'prediction' ? action
+      : { ...action, endDate: new Date(Date.now() + 2000).toISOString() });
+    await render(false);
+    await render();
+    hold = new Promise<void>(done => { release = done; });
+    await press('Polymarket');
+    assert.equal(find('Polymarket')?.props.disabled, true);
+    await act(async () => { t.mock.timers.tick(2001); release(); });
+    assert.equal(routes.length, 5, 'expired offer cannot navigate on delayed completion');
+    assert.equal(find('Polymarket'), undefined);
+    hold = new Promise<void>(done => { release = done; });
+    const dismiss = find('Close actions')!.props.onPress;
+    await press('Spot');
+    assert.equal(find('Spot')?.props.disabled, true);
+    await act(async () => { dismiss(); });
+    await act(async () => { release(); });
+    assert.equal(routes.length, 5, 'closing the sheet cancels a pending check');
+    hold = undefined;
+    live = actions;
     const secondary = { ...link, role: 'secondary', category: 'reaction', sourceItemId: 'item', reason: 'Reaction',
       observedAt: new Date(Date.now() - 1000).toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() } as const;
     props.context = storyActionContext('entity', 'item', secondary, Date.now());
@@ -1057,7 +1116,7 @@ test('V5 Story scrolls to the selected report, expands evidence in place and ret
   let retries = 0;
   const itemId = 'selected';
   const eventAt = '2026-12-10T01:10:00Z';
-  const source = { label: 'Document', publisher: 'Example', link: 'https://example.org/', publishedAt: eventAt };
+  const source = { kind: 'original', itemId, label: 'Document', publisher: 'Example', link: 'https://example.org/', publishedAt: '2026-12-09T23:15:00Z' };
   const older = { id: itemId, itemId, revision: '3', eventAt, text: 'Original text',
     itemAssets: [{ role: 'secondary', name: 'Historic asset', symbol: 'OLD', assetId: 'old', sourceItemId: itemId,
       reason: 'Earlier reaction', observedAt: eventAt, expiresAt: '2026-12-12T01:10:00Z', instrument: null }],
@@ -1091,13 +1150,23 @@ test('V5 Story scrolls to the selected report, expands evidence in place and ret
         error: unavailable, unavailable, selectedEvent: older, expanded, retry: () => { retries++; },
         selectEvent: (_: unknown, next: boolean) => setExpanded(next) };
     } },
-    './feed-stories': {}, './use-timeline': { useReadingKey: () => 'reader' }, './use-reduced-motion': {},
+    './feed-stories': {}, './use-timeline': { useReadingKey: () => 'reader' }, './use-reduced-motion': { useReducedMotion: () => false },
+    './use-story-days': { useStoryDays: () => ({ days: [{ day: '2026-12-10', date: '10 Dec', label: 'Today',
+      rows: [{ id: 'public', text: 'Updated! A 12% move.' }] }] }) },
     './components/feed-section-state': { FeedSectionState: 'State' }, './feed-section-state': { FeedSectionState: 'State' },
   } }), 'default');
   const view = await mount(Story);
   const rerender = () => act(async () => { view.update(React.createElement(Story)); });
   try {
     const copy = () => textFromJson(view.toJSON()).join(' ').replace(/\s+/g, ' ');
+    assert.match(copy(), /Orchard.*9 December 2026.*Selected.*Summary.*Today.*10 Dec.*Updated!/);
+    assert.doesNotMatch(copy(), /Newer|Earlier reaction|Document/);
+    const originalReader = view.root.findByType('AnimatedScroll' as never);
+    assert.equal(originalReader.props.contentContainerStyle.paddingBottom, 32);
+    const dayStart = () => originalReader.find(node => node.props.item?.day === '2026-12-10').props.start;
+    const initialTop = dayStart();
+    assert.equal(originalReader.findAll(node => node.props.style?.height === 232).length, 0);
+    await pressNode(view.root.findByProps({ accessibilityLabel: 'Open story reports and evidence' }), 'Reports');
     assert.match(copy(), /Newer.*01:10 UTC.*Selected.*Summary.*Context.*Likely.*Unclear.*What to watch.*Next release/);
     assert.equal(view.root.findAllByType('Alerts' as never).length, 0);
     assert.equal(view.root.findAllByType('StoryActions' as never).length, 0);
@@ -1133,10 +1202,16 @@ test('V5 Story scrolls to the selected report, expands evidence in place and ret
     const footer = () => view.root.findByType('PinnedStoryActions' as never);
     assert.equal(footer().props.context.link.assetId, primary.assetId);
     assert.equal(footer().props.itemId, older.itemId);
-    assert.equal(footer().parent, view.root.findByType(Scroll).parent);
+    assert.ok(footer().parent === originalReader.parent?.parent?.parent, 'Footer outside the scrolling reader');
+    assert.equal(chart().props.readerMode, true);
     assert.equal(chart().props.reports.instrument.assetId, primary.assetId);
     assert.equal(chart().props.market.price, 17);
-    await pressNode(view.root.findByProps({ children: 'ABC Spot' }).parent!, 'Switch to the related spot instrument');
+    assert.equal(dayStart(), initialTop);
+    await pressNode(view.root.findByProps({ children: 'Done' }).parent!, 'Close evidence');
+    await pressNode(view.root.findByProps({ accessibilityLabel: 'Orchard token (ABC Spot)' }), 'Switch to the related spot instrument');
+    assert.ok(originalReader === view.root.findByType('AnimatedScroll' as never));
+    await pressNode(view.root.findByProps({ accessibilityLabel: 'Open story reports and evidence' }), 'Reports');
+    await pressNode(view.root.findByProps({ accessibilityLabel: 'View evidence' }), 'Reopen evidence');
     assert.equal(footer().props.context.link.assetId, secondary.assetId);
     assert.notEqual(chart(), originalChart);
     assert.equal(chart().props.reports.instrument.assetId, secondary.assetId);
@@ -1149,19 +1224,22 @@ test('V5 Story scrolls to the selected report, expands evidence in place and ret
     await rerender();
     assert.equal(view.root.findAllByType('Chart' as never).length, 0);
     assert.equal(view.root.findByType('State' as never).props.title, 'Selected asset is no longer available');
+    assert.ok(originalReader.findAll(node => node.props.style?.height === 232).length);
+    assert.equal(dayStart(), initialTop + 232 * .9, 'Day pins at the top after the nonsticky unavailable chart slot');
     assert.doesNotMatch(copy(), /New association/);
     assert.match(copy(), /Earlier reaction/);
     Object.assign(story, { currentAssets: [] });
     await rerender();
-    await pressNode(view.root.findByProps({ children: 'Selected' }).parent!, 'Collapse');
-    assert.doesNotMatch(copy(), /Summary|Document/);
+    await pressNode(view.root.findByType('Modal' as never).findByProps({ children: 'Selected' }).parent!, 'Collapse');
+    assert.doesNotMatch(copy(), /Context|Document/);
+    assert.equal((copy().match(/Summary/g) ?? []).length, 1, 'Opening summary survives evidence collapse');
     pageFilled = true;
     await rerender();
     assert.match(copy(), /Show newer.*Selected/);
     await pressNode(view.root.findByProps({ children: 'Show newer' }).parent!, 'Newer page');
-    assert.doesNotMatch(copy(), /Selected/);
+    assert.equal((copy().match(/Selected/g) ?? []).length, 1, 'Only the current story title remains');
     await pressNode(view.root.findByProps({ children: 'Load earlier' }).parent!, 'Earlier page');
-    await pressNode(view.root.findByProps({ children: 'Selected' }).parent!, 'Expand');
+    await pressNode(view.root.findByType('Modal' as never).findByProps({ children: 'Selected' }).parent!, 'Expand');
     assert.match(copy(), /Selected.*Summary/);
     empty = true;
     await rerender();
@@ -2859,4 +2937,47 @@ test('Activity sector detail loads the chosen category by key independently of i
   assert.deepEqual(reads, ['/market/activity/sectors?categoryId=ai']);
   assert.match(labels(), /Pair A.*Pair B/);
   await act(() => renderer.unmount());
+});
+
+
+test('Story pinning is reversible with fixed chart origin and a measured handoff for each day', async () => {
+  const component = loadFeedComponent('./components/StoryDay.tsx');
+  const Day = componentOf(component, 'StoryDay');
+  let offset = 0;
+  function interpolate({ inputRange, outputRange, extrapolateLeft }: {
+    inputRange: number[]; outputRange: number[]; extrapolateLeft?: string;
+  }) {
+    if (offset <= inputRange[0]!) return outputRange[0];
+    const end = inputRange.findIndex(x => x >= offset);
+    if (end < 0) return extrapolateLeft ? offset - inputRange[0]! : outputRange.at(-1);
+    const t = (offset - inputRange[end - 1]!) / (inputRange[end]! - inputRange[end - 1]!);
+    return outputRange[end - 1]! * (1 - t) + outputRange[end]! * t;
+  }
+  const y = { interpolate };
+  const measure = component.readerMotion as (value: typeof y, top: number, reduced: boolean) =>
+    { scale: number; lift: number; stick: number };
+  for (const [at, loss] of [[0, 0], [144, 0], [168, .015625], [192, .05], [240, .1], [800, .1], [192, .05], [20, 0]] as const) {
+    offset = at;
+    const frame = measure(y, 240, false);
+    assert.equal(frame.scale, 1 - loss);
+    assert.ok(Math.abs(frame.lift + 232 * loss) < .001);
+    assert.equal(240 - at + frame.stick, Math.max(0, 240 - at));
+    assert.equal(measure(y, 240, true).scale, 1);
+  }
+  const props = { y, start: 240, item: { label: 'Today', date: '31 Dec', rows: [{ id: 'a', text: 'A $2.50 price.' }] } };
+  const view = await mount(Day, props);
+  try {
+    const box = view.root.findAll(node => !!node.props.onLayout && typeof node.type !== 'string');
+    await act(async () => {
+      box[0]!.props.onLayout({ nativeEvent: { layout: { y: 120, height: 300 } } });
+      box[1]!.props.onLayout({ nativeEvent: { layout: { y: 0, height: 55 } } });
+    });
+    for (const [at, shift] of [[0, 0], [360, 0], [390, 30], [660, 245], [366, 6]] as const) {
+      offset = at;
+      await act(async () => view.update(React.createElement(Day, props)));
+      const style = styleOfNode(box[1]);
+      assert.equal((style.transform as { translateY: number }[])[0]!.translateY, shift);
+    }
+    assert.equal(textFromJson(view.toJSON()).join(''), 'Today31 DecA $2.50 price.');
+  } finally { await act(async () => view.unmount()); }
 });

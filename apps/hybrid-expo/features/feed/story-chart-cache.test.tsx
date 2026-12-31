@@ -169,7 +169,7 @@ function loadMarkets(mocks: Record<string, unknown>) {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React,
   } }).outputText;
   const components = {} as { StoryMarketsSection: React.ComponentType<Record<string, unknown>> };
-  runInNewContext(code, { React, Date, AbortController, exports: components, require: (name: string) => name === '@/components/MarketCredit' ? creditFixture() : mocks[name] });
+  runInNewContext(code, { React, Date, AbortController, setInterval, clearInterval, exports: components, require: (name: string) => name === '@/components/MarketCredit' ? creditFixture() : mocks[name] });
   return components;
 }
 
@@ -451,4 +451,69 @@ test('range changes restore the last chart and timeline, ignore late requests an
   assert.equal(timeline.length, 0);
   assert.equal(view.root.findByType('Plot' as never).props.selectedAt, -1);
   await act(async () => { view.unmount(); });
+});
+
+
+test('reader chart uses the exact instrument cadence and supports inspection and evidence without a toolbar', async t => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const calls: string[] = [];
+  const selected: string[] = [];
+  const { StoryMarketsSection } = loadMarkets({
+    react: React,
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: (x: unknown) => x } },
+    '@/features/charts/market-chart-toolbar': { MarketChartToolbar: 'Toolbar' },
+    '@/features/charts/story-market-plot': { StoryMarketPlot: 'Plot' },
+    './StoryChartEvent': { ReportChartEvent: 'Reports' }, '../feed-design': { FEED_TOKENS: { colors: {} } },
+    '../story-chart-cache': cache, '../story-markers': markers, '../feed-mosaic': mosaic,
+    '../stories.api': {
+      fetchStoryMarketCandles: async (symbol: string, { interval }: { interval: string }) => {
+        calls.push(symbol + ' ' + interval);
+        const step = interval === '15m' ? hour / 4 : hour;
+        return [2, 1].map(n => ({ ...candle(n), timeMs: Math.floor(now / step) * step - n * step }));
+      },
+    },
+    './feed-section-state': { FeedSectionState: 'State' },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+  });
+  const render = (spot: boolean) => {
+    const symbol = spot ? 'coin:bitcoin' : 'BTC';
+    const market = { symbol, displaySymbol: 'BTC', displayName: 'Bitcoin', rank: 1, price: 101, asOf: new Date(now).toISOString() };
+    const instrument = { assetId: 'bitcoin-id', instrumentId: spot ? 'bitcoin' : 'BTC', provider: spot ? 'coingecko' : 'hyperliquid' };
+    const step = spot ? hour : hour / 4;
+    const eventAt = new Date(Math.floor(now / step) * step - step + 1000).toISOString();
+    return React.createElement(StoryMarketsSection, {
+      key: symbol, readerMode: true, active: true, publish: () => {}, market, story: { storySlug: 'bitcoin', markets: [market] },
+      reports: { entityId: 'entity', instrument, events: [{ id: 'report-a', itemId: 'report-a', eventAt, text: 'Headline' }],
+        selectionRevision: 1, hasMore: false, open: async (id: string, at: string) => {
+          assert.equal(at, eventAt);
+          selected.push(id);
+          return true;
+        } },
+    });
+  };
+  let view!: ReactTestRenderer;
+  try {
+    await act(async () => { view = create(render(false)); });
+    const plot = () => view.root.findByType('Plot' as never).props;
+    for (const spot of [false, true]) {
+      if (spot) await act(async () => view.update(render(true)));
+      await act(async () => view.root.find(node => !!node.props.onLayout).props.onLayout({ nativeEvent: { layout: { width: 350 } } }));
+      assert.equal(view.root.findAllByType('Toolbar' as never).length, 0);
+      assert.equal(plot().mode, 'line');
+      assert.equal(plot().step, spot ? hour : hour / 4);
+      const close = plot().candles[0].timeMs + plot().step;
+      assert.equal(plot().formatTime(plot().candles[0].timeMs), markers.storyChartTime(close, 'time'));
+      assert.equal(plot().candles.length, 2);
+      assert.equal(plot().groups.length, 1);
+      const touch = view.root.find(node => !!node.props.onTouchStart);
+      await act(async () => touch.props.onTouchStart({ nativeEvent: { locationX: 20 } }));
+      assert.equal(plot().selectedAt, 0);
+      await act(async () => touch.props.onTouchEnd());
+      assert.equal(plot().selectedAt, -1);
+      await act(async () => plot().onGroupPress(0));
+    }
+    assert.deepEqual(calls, ['BTC 15m', 'coin:bitcoin 1h']);
+    assert.deepEqual(selected, ['report-a', 'report-a']);
+  } finally { if (view) await act(async () => view.unmount()); }
 });

@@ -1,7 +1,10 @@
 import { readingAlert } from './alerts';
 import { AlertSettings } from './components/feed-notifications';
 import { useIsFocused } from '@react-navigation/native';
-import { pickDetailMarket } from './feed-mosaic';
+import { TokenIcon } from '@/components/TokenIcon';
+import { useStoryDays } from './use-story-days';
+import { approach, chartHeight, pinnedHeight, readerMotion, StoryDay } from './components/StoryDay';
+import { formatMarketPrice, pickDetailMarket } from './feed-mosaic';
 import { storyActionAsset } from './story-action';
 import type { StoryMarker } from '@myboon/shared/stories';
 import { useReading, useReadingKey, useSavedPosts } from './use-timeline';
@@ -10,10 +13,10 @@ import { UpdateDetail } from './components/update-detail';
 import { StoryDestinations } from './components/latest-destinations';
 import { StoryActionFooter } from './components/story-action-footer';
 import { StoryReports } from './components/story-reports';
-import { StoryAssetTabs, useStoryAssets } from './components/story-assets';
+import { StoryAssetStatus, StoryAssetTabs, StoryAssociation, useStoryAssets } from './components/story-assets';
 import { isFeedV5Enabled } from './feed-home';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Modal, Pressable, useWindowDimensions, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedSectionState } from './components/feed-section-state';
@@ -73,9 +76,7 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
     setRequestedPage(null);
   }, []);
   const [markers, publish] = useState<StoryMarker[]>([]);
-  // Only a chart tap requests a new scroll. Reader taps and refreshes merely
-  // update the marker, including when a previously selected ID is re-read.
-  const [chartJump, setChartJump] = useState({ itemId, sequence: 0 });
+  const [evidence, setEvidence] = useState<{ id?: string }>();
   const [chartY, setChartY] = useState(0);
   const rows = useMemo(() => feedV5 ? [] : mergeTimeline(detail?.events ?? [], markers), [feedV5, detail?.events, markers]);
   const { page, items, hasEarlier, selectedId } = timelinePage(rows, requestedPage, selected);
@@ -130,12 +131,17 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
         }} style={styles.iconButton}>
           <Text style={styles.backGlyph}>‹</Text>
         </Pressable>
-        <Text style={styles.barLabel}>{feedV5 ? 'Story' : 'Developing story'}</Text>
+        {feedV5 && story && detail?.events.length ? <Pressable accessibilityRole="button"
+          accessibilityLabel="Open story reports and evidence" style={styles.reports}
+          onPress={() => setEvidence({ id: reader.selectedEvent?.itemId ?? reader.selectedEvent?.id })}>
+          <Text style={styles.readMore}>Reports</Text>
+        </Pressable> : <Text style={styles.barLabel}>{feedV5 ? 'Story' : 'Developing story'}</Text>}
         <Pressable accessibilityRole="button" accessibilityLabel="Share topic" disabled={!story} onPress={share} style={styles.iconButton}>
           <Text style={styles.shareGlyph}>↑</Text>
         </Pressable>
       </View>
-      <ScrollView ref={scroll}
+      {feedV5 && story && detail && !unavailable ? <StoryEdition reader={reader} assets={storyAssets} active={focused}
+        onEvidence={id => setEvidence({ id })} /> : <ScrollView ref={scroll}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={retry} tintColor={FEED_TOKENS.colors.accent} colors={[FEED_TOKENS.colors.accent]} />}
@@ -168,41 +174,27 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
           <FeedSectionState title="Story unavailable" text="This story could not be loaded. If you are offline, reconnect and try again." onRetry={retry} />
         ) : null}
         {!story && !loading && !error ? <FeedSectionState title="Story unavailable" text="This story could not be loaded." /> : null}
-        {story ? (
+        {story && !feedV5 ? (
           <>
             <View style={styles.intro}>
-              {!feedV5 ? <View style={styles.kicker}>
+              <View style={styles.kicker}>
                 <Text style={styles.kickerText} numberOfLines={1}>{storyCountLabel(story.eventCount)}</Text>
                 <Text style={styles.kickerText} numberOfLines={1}>{storyAge(story.updatedAt, now)}</Text>
-              </View> : null}
+              </View>
               <Text accessibilityRole="header" style={styles.title}>{story.name}</Text>
             </View>
             {refreshError ? <FeedSectionState title="Couldn’t refresh this story" text="Showing the last loaded updates." onRetry={retry} /> : null}
-            {feedV5 && detail ? <StoryAssetTabs selection={storyAssets} events={detail.events}
-              onRetry={refreshing ? undefined : retry} /> : null}
             {market ? <View onLayout={event => setChartY(event.nativeEvent.layout.y)}>
-              <StoryMarketsSection key={storyAssets.selectionKey} onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
-                reports={feedV5 && detail ? {
-                  entityId: story.entityId, events: detail.events, selected: reader.selectedEvent,
-                  instrument: actionContext && { assetId: actionContext.link.assetId,
-                    provider: actionContext.link.instrument.provider, instrumentId: actionContext.link.instrument.instrumentId },
-                  selectionRevision: reader.selectionRevision,
-                  hasMore: detail.pagination.hasMore, detachedId: detail.detachedId,
-                  open: (id, time, signal) => reader.openMarker(id, time, signal, () => {
-                    setChartJump(last => ({ itemId: id, sequence: last.sequence + 1 }));
-                  }),
-                } : undefined}
+              <StoryMarketsSection onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
                 story={story} market={market} onMarketChange={setSymbol} selected={selected} select={select}
                 publish={publish} openPost={openPost} active={focused && !updateId} />
-              {!feedV5 && selectedId ? <Pressable accessibilityRole="button" accessibilityLabel="View selected update in timeline" style={styles.readMoreHit} onPress={() => {
+              {selectedId ? <Pressable accessibilityRole="button" accessibilityLabel="View selected update in timeline" style={styles.readMoreHit} onPress={() => {
                 jumpTo.current = selectedId;
                 pendingPage.current = null;
                 setRequestedPage(null);
                 scrollToSelection();
               }}><Text style={styles.readMore}>View in timeline ↓</Text></Pressable> : null}
             </View> : null}
-            {feedV5 ? <StoryReports key={chartJump.sequence} reader={reader} itemId={chartJump.itemId}
-              scrollTo={y => scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false })} /> : <>
             <StoryDestinations slug={story.storySlug} name={story.name} asset={asset} active={focused && !updateId} />
             <AlertSettings slug={story.storySlug} name={story.name} />
             <View style={styles.sectionHead} onLayout={event => { timelineY.current = event.nativeEvent.layout.y; }}>
@@ -252,18 +244,140 @@ function StoryReader({ slug, marketParam, feedV5, itemId, storageKey }: {
                 <Text style={styles.loadEarlierLabel}>{loadingMore ? 'Loading…' : 'Load earlier'}</Text>
               </Pressable>
             ) : null}
-            </>}
           </>
         ) : null}
-      </ScrollView>
+      </ScrollView>}
+      {feedV5 && detail && evidence ? <Evidence reader={reader} assets={storyAssets}
+        itemId={evidence.id} onClose={() => setEvidence(undefined)} /> : null}
       {feedV5 && story && !unavailable ? <StoryActionFooter slug={story.storySlug} entityId={story.entityId ?? ''}
-        active={focused && !updateId} context={actionContext} itemId={reader.selectedEvent?.itemId}
-        revision={reader.selectionRevision} /> : null}
+        active={focused && !updateId && !evidence} context={actionContext} itemId={reader.selectedEvent?.itemId}
+        revision={reader.selectionRevision}><StoryAssetTabs selection={storyAssets} /></StoryActionFooter> : null}
       <View style={{ height: insets.bottom }} />
       {story && updateId ? <OriginalUpdate key={JSON.stringify([storageKey, updateId])} id={updateId} storySlug={story.storySlug}
         storageKey={storageKey} active={focused} onClose={() => openPost(null)} /> : null}
     </View>
   );
+}
+
+type EditionProps = {
+  reader: ReturnType<typeof useStoryDetail>;
+  assets: ReturnType<typeof useStoryAssets>;
+  active: boolean;
+  onEvidence: (id?: string) => void;
+};
+
+function StoryEdition({ reader, assets, active, onEvidence }: EditionProps) {
+  const { story, events, pagination, detachedId } = reader.detail!;
+  const { selectedEvent: event, refreshRevision, refreshing, retry, refreshMarkets } = reader;
+  const { market, actionContext } = assets;
+  const { width } = useWindowDimensions();
+  const reduced = useReducedMotion();
+  const updates = useStoryDays(story.storySlug, active);
+  const y = useRef(new Animated.Value(0)).current;
+  const [chartTop, setChartTop] = useState(approach);
+  // Keep the text at the same offset when a related instrument has no
+  // quote. Its unavailable state scrolls away so days can pin at the top.
+  const slot = assets.hasChart;
+  const dayStart = chartTop + (slot && !market ? pinnedHeight(reduced) : 0);
+  const motion = useMemo(() => readerMotion(y, chartTop, reduced), [y, chartTop, reduced]);
+  const scroll = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y } } }],
+    { useNativeDriver: true }), [y]);
+
+  const original = event?.sources?.find(source => source.kind === 'original' && source.itemId === event.itemId);
+  const date = Date.parse(original?.publishedAt ?? event?.eventAt ?? story.updatedAt);
+  const headline = event?.report?.headline || event?.originalTitle || event?.text || story.latestDevelopment;
+  const summary = event?.report?.summary || event?.text;
+  const primary = assets.current.findIndex(link => link.role === 'primary');
+  const icon = assets.icons[primary];
+  const spot = market?.symbol.startsWith('coin:') ?? false;
+  const expires = Date.parse(market?.asOf ?? '') + (spot ? 300_000 : 900_000);
+  const [, recheck] = useState(0);
+  useEffect(() => {
+    if (!active || !(expires > Date.now())) return;
+    const timer = setTimeout(() => recheck(n => n + 1), expires - Date.now() + 1);
+    return () => clearTimeout(timer);
+  }, [active, expires]);
+  const fresh = market?.price != null && expires > Date.now();
+  const base = assets.current[primary];
+  return <Animated.ScrollView style={styles.edition} showsVerticalScrollIndicator={false}
+    onScroll={scroll} scrollEventThrottle={16} removeClippedSubviews={false}
+    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void retry(); void updates.refresh(); }}
+      tintColor={FEED_TOKENS.colors.accent} colors={[FEED_TOKENS.colors.accent]} />}
+    contentContainerStyle={styles.readerContent}>
+    <View style={slot && { minHeight: approach }} onLayout={e => setChartTop(e.nativeEvent.layout.height)}>
+      <View style={styles.entity}>
+        <TokenIcon identity={icon} letter={base?.symbol ?? story.name} size={36} />
+        <View style={styles.entityName}>
+          <Text style={styles.name}>{story.name}</Text>
+          {Number.isFinite(date) ? <Text style={styles.date}>{new Date(date).toLocaleDateString('en-GB',
+            { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}</Text> : null}
+        </View>
+        {slot ? <View style={styles.quote}>
+          {market ? <>
+            {fresh ? <Text style={[styles.price, { fontSize: Math.min(30, width * .072) }]}
+              adjustsFontSizeToFit numberOfLines={1} accessibilityLabel={market.displaySymbol + ' $' + formatMarketPrice(market.price!)}>
+              ${formatMarketPrice(market.price!)}
+            </Text> : <Pressable onPress={() => refreshMarkets(spot)} accessibilityRole="button"
+              accessibilityLabel="Price unavailable. Retry price" style={styles.iconButtonWide}>
+              <Text style={styles.readMore}>Retry price</Text>
+            </Pressable>}
+            {assets.selected?.role === 'secondary' ? <Text style={styles.date}>{market.displaySymbol}</Text> : null}
+          </> : null}
+        </View> : null}
+      </View>
+      {headline && headline !== story.name ? <Text accessibilityRole="header" style={[styles.headline,
+        { fontSize: Math.max(29, Math.min(43, width * .107)) }]}>{headline}</Text> : null}
+      {summary && summary !== headline && summary !== story.name ? <Text style={styles.lead}>{summary}</Text> : null}
+      {reader.refreshError ? <FeedSectionState title="Couldn’t refresh this story" text="Showing the last loaded updates." onRetry={retry} /> : null}
+      {!slot ? <StoryAssetStatus selection={assets} onRetry={refreshing ? undefined : retry} /> : null}
+    </View>
+    {market ? <Animated.View style={[styles.pinned, { transform: [{ translateY: motion.stick }, { scaleY: motion.scale }] }]}>
+      <StoryMarketsSection key={assets.selectionKey} readerMode onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
+        reports={{ entityId: story.entityId, events, selected: event,
+          instrument: actionContext && { assetId: actionContext.link.assetId,
+            provider: actionContext.link.instrument.provider, instrumentId: actionContext.link.instrument.instrumentId },
+          selectionRevision: reader.selectionRevision, hasMore: pagination.hasMore, detachedId,
+          open: (id, time, signal) => reader.openMarker(id, time, signal, () => onEvidence(id)) }}
+        story={story} market={market} onMarketChange={() => {}} selected={null} select={() => {}}
+        publish={ignoreMarkers} openPost={() => {}} active={active} />
+    </Animated.View> : slot ? <View style={{ height: chartHeight, justifyContent: 'center' }}>
+      <StoryAssetStatus selection={assets} onRetry={refreshing ? undefined : retry} />
+    </View> : null}
+    <Animated.View style={slot ? { transform: [{ translateY: motion.lift }] } : undefined}>
+      {updates.days.map(item => <StoryDay key={item.day} item={item} y={y} start={dayStart} />)}
+      {updates.loading ? <FeedSectionState title="Loading updates" loading />
+        : updates.error ? <FeedSectionState title={updates.error === 'more' ? 'Earlier updates unavailable'
+          : updates.error === 'refresh' ? 'Couldn’t refresh updates' : 'Updates unavailable'}
+          text={updates.error === 'refresh' ? 'Showing the last loaded updates.' : undefined} onRetry={updates.retry} />
+        : !updates.days.length ? <FeedSectionState title="No updates in the last 14 days" /> : null}
+    </Animated.View>
+  </Animated.ScrollView>;
+}
+
+const ignoreMarkers = () => {};
+
+// Exact Story item IDs are unrelated to editorial timeline IDs. The source
+// viewer keeps its own measured scroll target and leaves the reader mounted.
+function Evidence({ reader, assets, itemId, onClose }: Omit<EditionProps, 'active' | 'onEvidence'> & {
+  itemId?: string; onClose: () => void;
+}) {
+  const scroll = useRef<ScrollView>(null);
+  const insets = useSafeAreaInsets();
+  return <Modal visible animationType="none" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+      <View style={styles.bar}>
+        <Text style={styles.name}>Story reports</Text>
+        <Pressable accessibilityRole="button" onPress={onClose} style={styles.iconButtonWide}>
+          <Text style={styles.readMore}>Done</Text>
+        </Pressable>
+      </View>
+      <ScrollView ref={scroll} contentContainerStyle={styles.content}>
+        <StoryAssociation selection={assets} events={reader.detail?.events ?? []} />
+        <StoryReports reader={reader} itemId={itemId}
+          scrollTo={y => scroll.current?.scrollTo({ y: Math.max(0, y - 12), animated: false })} />
+      </ScrollView>
+    </View>
+  </Modal>;
 }
 
 function OriginalUpdate({ id, storageKey, active, onClose, storySlug }: {
@@ -313,6 +427,20 @@ function TimelineEntry({ item, last, selected, expanded, onToggle, onSelect, ope
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: FEED_TOKENS.colors.screen },
+  edition: { flex: 1, backgroundColor: FEED_TOKENS.colors.ground },
+  readerContent: { paddingHorizontal: 18, paddingBottom: 32 },
+  entity: { paddingTop: 12, flexDirection: 'row', alignItems: 'center', gap: 9, paddingBottom: 17 },
+  entityName: { flex: 1, gap: 4 },
+  name: { color: FEED_TOKENS.colors.text, fontSize: 21, fontWeight: '800', letterSpacing: -.7 },
+  date: { color: FEED_TOKENS.colors.textDim, fontSize: 13, fontWeight: '500' },
+  quote: { width: '40%', minHeight: 60, justifyContent: 'center', alignItems: 'flex-end' },
+  price: { color: FEED_TOKENS.colors.text, fontWeight: '800', letterSpacing: -.9, fontVariant: ['tabular-nums'] },
+  headline: { color: FEED_TOKENS.colors.text, fontWeight: '800', letterSpacing: -1.5, marginBottom: 7 },
+  lead: { color: FEED_TOKENS.colors.text, fontSize: 17, lineHeight: 23, letterSpacing: -.2, paddingBottom: 6 },
+  pinned: { height: chartHeight, zIndex: 2, marginHorizontal: -12, backgroundColor: FEED_TOKENS.colors.ground,
+    transformOrigin: 'top' },
+  reports: { flex: 1, alignItems: 'center', minHeight: 44, justifyContent: 'center' },
+  iconButtonWide: { minHeight: 44, marginLeft: 'auto', justifyContent: 'center' },
   bar: {
     height: 52,
     flexDirection: 'row',
