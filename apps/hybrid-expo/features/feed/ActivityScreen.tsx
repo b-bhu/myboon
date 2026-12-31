@@ -21,6 +21,11 @@ import { ActivityTimeline } from './components/activity-timeline';
 import { ActivityEventSheet } from './components/activity-event';
 
 const Active = createContext(false);
+
+// Hosts without navigation focus events use the mounted screen and its active tab gate.
+const useScreenFocusEffect = useFocusEffect ?? function useMountedFocus(effect: () => void | (() => void)) {
+  useEffect(() => effect(), [effect]);
+};
 const short = (id: string) => id.slice(0,4) + '…' + id.slice(-4);
 const when = (s?: string | null) => s && Number.isFinite(Date.parse(s)) ? new Date(s).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 function usd(v?: number | null) {
@@ -278,15 +283,15 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
   const [opened,mark]=useState<string>();
   const router=useRouter();
   const [focus, setFocus] = useState({ foreground: false, revision: 0 });
-  useFocusEffect(useCallback(() => {
+  useScreenFocusEffect(useCallback(() => {
     const update = (status: AppStateStatus) => {
       const foreground = status === 'active';
       setFocus(previous => ({ foreground, revision: previous.revision + (foreground ? 1 : 0) }));
     };
-    const subscription = AppState.addEventListener('change', update);
-    update(AppState.currentState);
+    const subscription = AppState?.addEventListener?.('change', update);
+    update(AppState ? AppState.currentState : 'active');
     return () => {
-      subscription.remove();
+      subscription?.remove();
       setFocus(previous => ({ ...previous, foreground: false }));
     };
   }, []));
