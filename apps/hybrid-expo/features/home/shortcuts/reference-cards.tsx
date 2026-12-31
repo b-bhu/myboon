@@ -5,7 +5,7 @@ import { fetchStoryQuotes } from '@/features/feed/stories.api';
 import { createSwapOrder } from '@/features/swap/swap.api';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { tokens } from '@/theme';
-import { earnMetric, quotedUsdc, swapPreview } from './reference';
+import { earnMetric, swapEstimate, swapPreview } from './reference';
 import type { ShortcutSection } from './types';
 
 const references = {
@@ -21,7 +21,7 @@ async function read(venue: Venue, signal: AbortSignal) {
   if (venue === 'swap') {
     // Omitting a taker requests a read-only quote. Never create a signed order from Apps.
     const quote = await createSwapOrder(swapPreview, signal);
-    return quotedUsdc(quote, Date.now());
+    return swapEstimate(quote, Date.now());
   }
   if (venue === 'spot') {
     const bitcoin = (await fetchStoryQuotes(['bitcoin'], signal)).get('coin:bitcoin');
@@ -36,8 +36,30 @@ async function read(venue: Venue, signal: AbortSignal) {
 export function useReference(venue: Venue, active: boolean, open: () => void): ShortcutSection {
   const [label, caption] = references[venue];
   const id = venue + ':' + (venue === 'spot' ? 'bitcoin' : venue === 'kamino' ? 'usdc' : 'sol-usdc');
-  const [value, setValue] = useState<string | null>();
+  const [cached, setValue] = useState<string | ReturnType<typeof swapEstimate>>();
   const [version, setVersion] = useState(0);
+  const estimate = typeof cached === 'object' && cached !== null ? cached : null;
+  const value = typeof cached === 'object' && cached !== null
+    ? cached.expiresAt !== null && cached.expiresAt <= Date.now() ? null : cached.value
+    : cached;
+
+  // Expiry only retires the displayed estimate. Refresh remains scheduled from read completion.
+  useEffect(() => {
+    if (!active || !estimate || estimate.expiresAt === null) return;
+    const deadline = estimate.expiresAt;
+    let timer: ReturnType<typeof setTimeout>;
+    function expire() {
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
+        return;
+      }
+      setValue(previous => previous === estimate ? null : previous);
+    }
+    expire();
+    return () => clearTimeout(timer);
+  }, [active, estimate]);
+
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
@@ -49,7 +71,7 @@ export function useReference(venue: Venue, active: boolean, open: () => void): S
       setValue(next);
       timer = setTimeout(refresh, venue === 'swap' ? 30_000 : 90_000);
     }
-    setValue(previous => previous ?? undefined);
+    if (venue !== 'swap') setValue(previous => previous ?? undefined);
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [venue, active, version]);
