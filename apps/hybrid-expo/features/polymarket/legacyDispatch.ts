@@ -12,10 +12,11 @@ export function legacyConflict(rows: OperationAttempt[], action: Action) {
       return row.kind === 'cancel' && (row.state === 'pending' || row.state === 'completed') &&
         (row.subject === action.cancel || row.orderId === action.cancel);
     }
-    if (row.state !== 'pending') return false;
     if (typeof action === 'object') {
-      return row.kind === 'claim' && (row.target?.conditionId ?? row.subject).toLowerCase() === action.claim.toLowerCase();
+      return row.kind === 'claim' && ['pending', 'accepted', 'completed'].includes(row.state) &&
+        (row.target?.conditionId ?? row.subject).toLowerCase() === action.claim.toLowerCase();
     }
+    if (row.state !== 'pending') return false;
     if (action === 'setup') return row.kind === 'setup';
     // Both SDK place*Order paths can recover an allowance by issuing a
     // grant. Do not let them repeat an unverified approval after rollback.

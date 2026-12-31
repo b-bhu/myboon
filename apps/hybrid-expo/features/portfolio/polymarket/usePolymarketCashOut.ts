@@ -35,6 +35,7 @@ interface UsePolymarketCashOutOptions {
   actionsDisabled: boolean;
   positions: PortfolioPosition[];
   reviewSale?: (position: PortfolioPosition) => void;
+  reviewClaim?: (position: PortfolioPosition) => void;
   redeemablePositions: PortfolioPosition[];
   sellQuotes: PositionSellQuoteMap;
   reviewCancel?: (orderId: string) => void;
@@ -52,6 +53,7 @@ export function usePolymarketCashOut({
   actionsDisabled,
   positions,
   reviewSale,
+  reviewClaim,
   redeemablePositions,
   sellQuotes,
   setOpenOrders,
@@ -79,8 +81,8 @@ export function usePolymarketCashOut({
   // through equivalent reads. Identity, quantity or price changes revoke it.
   const client = poly.client;
   const snapshot = useMemo(() => ({
-    client, positions, redeemablePositions, actionsDisabled, sellQuotes, selection, reviewSale,
-  }), [client, positions, redeemablePositions, actionsDisabled, sellQuotes, selection, reviewSale]);
+    client, positions, redeemablePositions, actionsDisabled, sellQuotes, selection, reviewSale, reviewClaim,
+  }), [client, positions, redeemablePositions, actionsDisabled, sellQuotes, selection, reviewSale, reviewClaim]);
   const current = useRef<typeof snapshot | null>(null);
   const cashOutPosition = selection && selection.client === client && !actionsDisabled
     ? positions.find(row => positionKey(row) === positionKey(selection.position)
@@ -205,6 +207,11 @@ export function usePolymarketCashOut({
   }, [cancellingId, poly.client, setActivityFreshness, setOpenOrders, actionsDisabled, reviewCancel, snapshot]);
 
   async function collect(position: PortfolioPosition) {
+    if (reviewClaim) {
+      if (current.current === snapshot && redeemablePositions.includes(position) && client &&
+          client.account.wallet.toLowerCase() === position.proxyWallet.toLowerCase()) reviewClaim(position);
+      return;
+    }
     const id = positionKey(position);
     const settlement = position.proxyWallet.toLowerCase() + ':' + position.conditionId;
     if (!eligible(position, redeemablePositions) || !poly.client || selected.current || redeemingId || collecting.current ||
