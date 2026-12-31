@@ -1,0 +1,154 @@
+.f-tabs{display:flex;border-bottom:1px solid var(--rule);padding:0 14px}
+.f-tabs button{position:relative;flex:1;font-weight:600;color:var(--dim);height:46px}
+.f-tabs button[aria-current]{color:var(--gold)}
+.f-tabs button[aria-current]:after{content:"";position:absolute;height:3px;border-radius:4px;background:currentColor;inset:auto 20% -1px}
+.tile.thin .f-count{display:flex;align-items:center;gap:2px}
+.mosaic{padding-top:12px;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-auto-rows:minmax(73px,auto);gap:6px}
+.tile{grid-column:span var(--cols);text-align:left;background:var(--ground);padding:10px 12px;border-radius:13px;display:flex;flex-direction:column;gap:3px}
+.f-cue{color:color-mix(in srgb,var(--dim),var(--bone) 27%);font-size:13px;line-height:1.28;letter-spacing:-.01em;text-wrap:pretty}
+.tile strong{display:flex;gap:5px;width:100%;align-items:center;letter-spacing:-.02em;font-size:16px;line-height:1.2}
+.tile strong small{margin-left:auto;font-size:13px;letter-spacing:0;font-weight:600;color:var(--dim)}
+.tile.tall{grid-row:span 2;background:var(--surface);padding:14px 12px;gap:8px}
+.tile.tall strong{font-size:16px}
+.tile:first-child{background:var(--lift)}
+.tile.thin{padding-inline:10px}
+.tile.thin strong{font-size:15px}
+.f-lead{font-size:17px;line-height:1.22;letter-spacing:-.022em;font-weight:650;text-wrap:pretty}
+.tile:first-child .f-lead{font-size:18px}
+.f-val{display:flex;justify-content:space-between;align-items:center;width:100%;gap:4px;color:var(--dim);font-size:13px}
+.f-move{color:color-mix(in srgb,var(--dim),var(--bone) 44%);font-weight:500;font-size:13px;white-space:nowrap}
+.f-move b{font-size:1.15em;line-height:.8;font-weight:800;margin-right:1px}
+.appGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px 4px;margin:12px -6px 24px}
+.appGrid .mark{border-radius:16px}
+.gridApp{display:flex;align-items:center;flex-direction:column;gap:6px;font-size:13px;font-weight:550;border-radius:14px;line-height:1.25}
+.browseLabel{font-size:11px;color:var(--dim);margin-top:-4px;font-weight:400}
+.appRow .small{display:block}
+
+
+.f-heading{margin:24px 0 10px}
+.f-note{font-size:13px;line-height:1.5;color:var(--dim);margin:18px 0}
+.f-story{padding:0 18px;position:sticky;top:0;background:var(--walletCore);z-index:1}
+.f-reader{scroll-padding-top:118px}
+.f-reader:has(.f-graph){scroll-padding-top:clamp(270px,41cqh,360px)}
+.f-story .seg{margin:0 0 12px}
+.f-quote,.f-mini{display:flex;align-items:center;text-align:right;gap:12px;width:100%;min-height:48px}
+.f-quote .grow{text-align:left}
+.f-quote b{font-size:26px;letter-spacing:-.045em;line-height:1.18}
+.f-mini{justify-content:space-between;gap:12px;font-size:14px;min-height:72px;border-bottom:1px solid var(--rule)}
+.f-mini>span:first-child{text-align:left}
+.f-mini b{font-size:16px;letter-spacing:-.02em}
+.f-mini .row{gap:4px;justify-content:flex-end;font-weight:600}
+.f-mini-plot{flex:1;max-width:125px;font-size:12px;text-align:center}
+.f-mini-plot .spark{display:block}
+.f-tools .row{gap:6px;padding-inline:6px}
+.f-tools .on svg{fill:currentColor}
+.f-market{position:relative}
+.f-market p{margin-top:6px;line-height:1.3}
+.f-graph{margin:4px -4px 0;touch-action:pan-y;cursor:crosshair}
+.f-plot{width:100%;height:clamp(78px,12cqh,116px);display:block;overflow:visible}
+.f-axis,.dispatch time{font:13px/1.4 var(--mono);color:var(--dim);letter-spacing:-.02em}
+.f-axis{margin-top:-4px;font-size:12px}
+.f-steps{background:var(--ground);border-radius:12px;min-height:54px;margin-top:12px;text-align:center;gap:0}
+.f-steps b{color:var(--bone);font-family:var(--mono);font-size:14px}
+.f-steps .grow{min-height:46px;display:grid;place-content:center;row-gap:2px}
+.f-before:before,.f-after:before{content:"";display:inline-block;vertical-align:1px;margin-right:7px;background:var(--gold);width:3px;height:9px}
+.f-before svg{vertical-align:middle}
+.f-after:before{width:7px;height:7px;border-radius:50%}
+.f-date{height:46px}
+.f-date b{font-size:17px}
+.f-new{display:flex;align-items:center;gap:3px;font-size:13px}
+.f-chooser{position:absolute;inset:0 0 auto;padding:8px 14px;border-radius:16px;background:var(--surface);z-index:1;max-height:100%;overflow-y:auto}
+.f-chooser .line{min-height:54px;font-size:14px}
+.f-reports{position:relative}
+.f-related{padding:16px 0 0;border-top:1px solid var(--border)}
+.chosen h3{font-size:21px;letter-spacing:-.03em;line-height:1.21}
+.f-related~.dispatch h3{font-size:16px;font-weight:600;margin-top:3px}
+.f-related~.dispatch>button:first-child{padding:11px 0}
+.dispatch+.dispatch{border-top:1px solid var(--rule)}
+.dispatch>button:first-child{display:block;width:100%;text-align:left;padding:15px 0}
+.dispatch h3{margin-top:6px;line-height:1.3}
+.dispatch.chosen time,.ico.on{color:var(--gold)}
+.ico.on svg{fill:var(--gold);stroke:var(--gold)}
+.dispatch .between{color:var(--dim)}
+.f-body{line-height:1.55;padding-bottom:12px}
+.f-body p+p,.f-proof p{margin-top:10px}
+.f-body p+p{color:var(--dim)}
+.f-proof{padding:14px;background:var(--ground);border-radius:12px;font-size:14px}
+.f-proof p+p:not(.small){color:var(--bone)}
+.f-miss{height:86px}
+.f-tray{background:var(--ground);border-top:1px solid var(--border)}
+.f-trade{width:100%;padding:0 18px;min-height:46px;gap:8px;text-align:left}
+.f-trade span:not(.mark){color:var(--dim);font-size:13px}
+.f-trade svg{color:var(--gold)}
+.f-tray .dock{padding-top:2px}
+.f-tray .f-actions{animation:reveal .18s ease-out}
+@keyframes reveal{from{opacity:0;transform:translateY(6px)}}
+.f-actions .row{gap:6px;margin-top:8px}
+.f-actions .secondary{padding:7px 3px;min-width:0;flex:1;gap:6px;font-size:14px}
+.f-actions .row .secondary:last-child{flex:1.17}
+.f-actions small{display:block;margin-top:3px;color:color-mix(in srgb,var(--dim),var(--bone) 32%);font-size:12px;font-weight:500}
+.f-actions .f-single{width:100%;text-align:left;padding:8px 10px;gap:9px}
+.f-actions .mark{border-radius:8px}
+.f-actions .between{line-height:1.2}
+.f-steps button:disabled{opacity:.32}
+.shortcut:has(.spark) .quoteRight{min-width:96px}
+.tile .f-val{margin-top:auto;flex-wrap:wrap}
+.f-trend{order:-1;display:block;width:100%;margin-bottom:4px;padding-bottom:4px;position:relative;border-bottom:1px solid var(--border)}
+.f-trend:after{content:"";position:absolute;left:clamp(1px,var(--published),calc(100% - 2px));bottom:-3px;height:6px;width:2px;border-radius:1px;background:var(--gold)}
+.tile.tall .spark{display:block;width:100%;height:24px}
+.tile .f-val .f-count{font-size:12px;color:var(--bone)}
+.tile:not(.tall) .down{color:color-mix(in srgb,var(--vermillion),var(--bone) 22%)}
+.tile:hover{background:var(--lift)}
+.f-skeleton{display:block;background:var(--ground);padding:12px;border-radius:13px}
+.f-skeleton:before,.f-skeleton:after{content:"";display:block;height:14px;width:72%;border-radius:6px;background:var(--lift)}
+.f-skeleton:after{margin-top:12px;width:46%;height:10px}
+@container(max-height:700px){
+ .f-mini{min-height:59px}
+ .chosen>button:first-child{padding:6px 0 9px}
+ .chosen h3{margin-top:3px}
+ .f-body p+p{margin-top:6px}
+ .f-body{padding-bottom:3px}
+ .f-related{padding-top:7px}
+ .f-related~.dispatch>button:first-child{padding:7px 0}
+ .f-reader:has(.f-graph){scroll-padding-top:0}
+ .f-story:has(.f-graph){position:relative}
+ .f-story .seg{margin:0 0 6px}
+ .f-market p{font-size:12px}
+ .f-plot{height:74px}
+ .f-steps{min-height:44px;margin-top:6px}
+ .f-date{height:44px}
+ .f-actions{padding:7px 14px}
+ .f-actions .row{margin-top:5px}
+ .f-actions .secondary{min-height:46px}
+ .f-quote b{font-size:22px}
+}
+@container(max-height:550px){
+ .f-story{position:relative}
+ .f-reader{scroll-padding-top:0}
+}
+@container(max-width:369px){
+ .mosaic{gap:5px}
+ .tile,.tile.tall,.tile.thin{padding:10px 8px}
+ .tile strong{font-size:15px}
+ .tile.tall strong{font-size:16px;gap:4px}
+ .tile.thin strong{font-size:14px}
+ .tile .f-val{font-size:12px}
+ .tile .f-lead,.tile:first-child .f-lead{font-size:14px}
+ .tile strong small{font-size:12px}
+ .f-cue{font-size:12px}
+ .tile:not(.tall) .f-count{font-size:11px}
+ .tile:not(.tall) .f-val{gap:3px}
+ .tile .f-val .mono{font-size:12px}
+ .f-axis{font-size:11px}
+ .f-steps .f-before,.f-steps b,.f-mini .small{font-size:12px}
+ .f-mini{gap:8px;font-size:13px}
+ .f-mini b{font-size:14px}
+ .f-mini-plot{font-size:11px}
+ .f-quote{gap:6px}
+ .f-date{gap:4px}
+ .f-date b{font-size:15px}
+ .f-actions .secondary{font-size:13px;gap:4px}
+ .shortcut:has(.spark) .quoteRight{min-width:86px}
+}
+@container(max-width:359px){.tile.tall:not(:first-child) .mark{display:none}.f-actions .mark{display:none}.f-actions small{font-size:11px}}
+.f-before .gold{margin-left:5px}

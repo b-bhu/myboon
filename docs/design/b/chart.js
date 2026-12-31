@@ -9,12 +9,12 @@
       Volume:['Trade volume','#06d6a0'],
       SMA:['20 periods','#ffd166'],
       EMA:['12 periods','#90cdff'],
-      Bollinger:['20 periods · 2σ','#b0a3ff'],
-      VWAP:['Daily · UTC','#ffb568'],
-      Supertrend:['10 periods · 3×','#ef89cb'],
+      Bollinger:['20 periods at 2σ','#b0a3ff'],
+      VWAP:['Daily (UTC)','#ffb568'],
+      Supertrend:['10 periods at 3×','#ef89cb'],
       RSI:['14 periods','#c1aeff',true],
-      MACD:['12 · 26 · 9','#69dddc',true],
-      'Stoch RSI':['14 · 14 · 3 · 3','#ffd166',true],
+      MACD:['12, 26, 9','#69dddc',true],
+      'Stoch RSI':['14, 14, 3, 3','#ffd166',true],
       ATR:['14 periods','#ff9c88',true]
     };
     if(!hasVolume){delete indicators.Volume;delete indicators.VWAP;}
@@ -207,7 +207,7 @@
       return empty;
     }
     const tools=createTools(root,levels.map(({label,value,color='#ffd166',title})=>[label,value,color,title??label]),levelsTitle,formatPrice,hasVolume);
-    const last=raw.at(-1).c;
+    let last=raw.at(-1).c, priceCaption='';
     root.innerHTML=`<link rel="stylesheet">
       <section class="embedded">
         <figure><canvas tabindex="0"></canvas><output hidden></output></figure>
@@ -228,6 +228,7 @@
     const color = key => colors.getPropertyValue('--'+key).trim();
     const up=color('viridian'), down=color('vermillion'), gold=color('gold');
     const dim=color('dim'), grid='rgba(156,184,194,.085)', bg=color('walletCore');
+    const lineInk=options.lineColor||gold;
     const barCount=34;
     const initialSpan=Math.min(end,barCount*steps[initial]);
     const counts=[34,24,17,12,8];
@@ -251,6 +252,11 @@
     const picker=`<label><select aria-label="Candle interval">${intervals.map((s,i)=>`<option value="${i}">${s}</option>`).join('')}</select></label>`;
 
     function controls(){
+      if(options.toolbar===false){
+        find('footer').style.display='none';
+        requestPaint();
+        return;
+      }
       find('footer').innerHTML = drawing ? button('Cancel','Cancel') :
         selected ? button('Duplicate','Duplicate')+button('Delete')+button('Done','Done') :
         picker+button('Drawing')+button('Indicators')+(levels.length?button('Levels'):'')+
@@ -274,8 +280,8 @@
         if(levels.length)find('[data-action=Levels]').classList.toggle('enabled',tools.shown.size>0);
         find('[data-action=Indicators]').classList.toggle('enabled',[...tools.active].some(n=>n!=='Volume'));
       }
-      find('p').textContent = drawing ? tool+' · '+(single(tool)?'Tap to place':start?'Tap the second point':'Tap twice or drag') :
-        selected ? 'Drag the line to move it or a handle to tilt it' : 'Flick to browse · Pinch to split candles';
+      find('p').textContent = drawing ? (single(tool)?'Tap to place a '+tool.toLowerCase()+' line':start?'Tap the second point':'Tap twice or drag to draw') :
+        selected ? 'Drag the line to move it or a handle to tilt it' : 'Flick to browse or pinch to split candles';
       canvas.classList.toggle('draw',drawing);
       requestPaint();
     }
@@ -383,7 +389,7 @@
         const p=(firstTick+i)*tick;
         if(p>hi)break;
         stroke({x:0,y:y(p)},{x:axis,y:y(p)},grid);
-        if(!labels.some(label=>Math.abs(label.py-y(p))<18))
+        if(!labels.some(label=>Math.abs(label.py-y(p))<(priceCaption?28:18)))
           ctx.fillText(formatPrice(p),axis+7,y(p));
       }
       const gap=[3,6,12,24,36,72,144,288,576].find(n=>n*plot/span>68)||1152;
@@ -395,6 +401,21 @@
         ctx.fillText(date.getUTCHours()||date.getUTCMinutes()?date.toISOString().slice(11,16):day(date),x(t),h-10);
       }
       ctx.save(); ctx.beginPath();ctx.rect(0,0,axis,h-20-paneHeight);ctx.clip();
+      if(mode==='line' && options.area && stop>first){
+        const base=h-23-paneHeight;
+        const fade=ctx.createLinearGradient(0,top,0,base);
+        fade.addColorStop(0,lineInk);
+        fade.addColorStop(1,'transparent');
+        ctx.save();
+        ctx.globalAlpha=.29;
+        ctx.fillStyle=fade;
+        ctx.beginPath();
+        ctx.moveTo(x(first+step/2),base);
+        for(let t=first;t<stop;t+=step)ctx.lineTo(x(t+step/2),y(bars[t/step].c));
+        ctx.lineTo(x(stop-step/2),base);
+        ctx.fill();
+        ctx.restore();
+      }
       for(let t=first;t<stop;t+=step){
         const b=bars[t/step], base=Math.floor(t/parent)*parent, a=series[fine+1]?.[base/parent]||b;
         const size=Math.min(step,end-t),groupSize=Math.min(parent,end-base);
@@ -414,8 +435,11 @@
         }
         if(mode==='line'){
           const prev=bars[t/step-1];
-          if(prev)stroke({x:x(t-step/2),y:y(prev.c)},{x:x(t+size/2),y:y(b.c)},gold,2);
-          else{ctx.fillStyle=gold;ctx.fillRect(mid-1,c-1,2,2);}
+          if(prev)stroke({x:x(t-step/2),y:y(prev.c)},{x:x(t+size/2),y:y(b.c)},lineInk,options.area?2.6:2);
+          else{ctx.fillStyle=lineInk;ctx.fillRect(mid-1,c-1,2,2);}
+          if(options.area && t+size===end){
+            ctx.beginPath();ctx.arc(mid,c,4,0,Math.PI*2);ctx.fillStyle=lineInk;ctx.fill();
+          }
           continue;
         }
         stroke({x:mid,y:y(mix(b.h,a.h,blend))},{x:mid,y:y(mix(b.l,a.l,blend))},ink);
@@ -499,20 +523,21 @@
     function layoutPrices(levels,showLast,current,limit){
       const rows=levels.slice();
       if(inspected)rows.push(['',inspected.bar.c,gold]);
-      else if(showLast)rows.push(['',last,current]);
+      else if(showLast)rows.push(['',last,mode==='line' && options.lineColor?lineInk:current]);
       rows.sort((a,b)=>b[1]-a[1]);
       const gap=Math.min(22,(limit-22)/Math.max(1,rows.length-1));
       let floor=11;
       return rows.map(([name,value,ink],i)=>{
         const cy=y(value);
-        const py=clamp(cy,floor,limit-11-gap*(rows.length-i-1));
+        const extra=priceCaption && !inspected && !name ? 14 : 0;
+        const py=clamp(cy,floor,limit-11-extra-gap*(rows.length-i-1));
         floor=py+gap;
         const arrow=cy<0?'↑':cy>limit?'↓':'';
-        return {name,value,ink,cy,py,arrow};
+        return {name,value,ink,cy,py,arrow,extra};
       });
     }
     function drawLevels(labels){
-      labels.forEach(({name,value,ink,cy,py,arrow})=>{
+      labels.forEach(({name,value,ink,cy,py,arrow,extra})=>{
         const text=arrow+(name?name+' ':'')+formatPrice(value);
         ctx.font='bold 11px monospace';
         const width=Math.max(name?0:56,ctx.measureText(text).width+10);
@@ -524,9 +549,10 @@
           stroke({x:left-7,y:cy},{x:left,y:py},ink);
         }
         const radius=name?9:11;
-        ctx.fillStyle=name?bg:ink;ctx.beginPath();ctx.roundRect(left,py-radius,width,2*radius,5);ctx.fill();
+        ctx.fillStyle=name?bg:ink;ctx.beginPath();ctx.roundRect(left,py-radius,width,2*radius+extra,5);ctx.fill();
         if(name){ctx.strokeStyle=ink;ctx.lineWidth=1;ctx.stroke();}
         ctx.fillStyle=name?ink:bg;ctx.textAlign='center';ctx.fillText(text,left+width/2,py);
+        if(extra)ctx.fillText(priceCaption,left+width/2,py+14);
       });
     }
     function drawIndicators(pane,height){
@@ -788,7 +814,24 @@
     });
     observer.observe(canvas);
     controls();
-    const api={destroy(){
+    const api={
+    setPriceCaption(text){
+      if(priceCaption===text)return;
+      priceCaption=text;
+      requestPaint();
+    },
+    // A live close on a single-interval line can move without resetting the user's zoom.
+    updateLineEnd(timeMs,value){
+      if(mode!=='line'||steps.length!==1||raw.at(-1).time!==timeMs||!Number.isFinite(value))return false;
+      if(value===last)return true;
+      last=value;
+      const point={time:timeMs,o:value,h:value,l:value,c:value,v:0};
+      raw[end-1]=point;
+      series[0][end-1]=point;
+      requestPaint();
+      return true;
+    },
+    destroy(){
       if(instances.get(host)!==api)return;
       observer.disconnect();
       stopInspection();

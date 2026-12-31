@@ -2,6 +2,9 @@ const $ = id => document.getElementById(id);
 const groups = ['On the wall','New','Trading'];
 // Each demo owns its gestures and styles. The gallery owns browsing and review.
 const entries = [
+  ['BStory2',1,'Pick a market and tap Act.','December 22 Zcash story with a 15-minute market chart.'],
+  ['BStory',1,'Drag the Zcash chart to rewind the story.','Rewind to 20:00 UTC. What could you tell about the rally at that point?'],
+  ['BMosaic',1,'Slide to skim.<br>Pause to slow down.','Slide across the cards to skim. Pause for precision or slide outside the gold outline to cancel.'],
   ['Market chart',2,'Hold to inspect a value or pinch to zoom.','Switch between price, liquidity and prediction data. Use the compass to draw or open the standalone chart to try the optional resizable panel.','Standalone market chart','chart.html'],
   ['Direction Ticket',2,'Edit the entry or add TP / SL.','Depth percentages compare each price to the $150 midpoint. Take profit and stop loss use percentage moves from your entry, with estimated triggers rounded to $0.05. Clear a field to remove that exit.'],
   ['Morphing Form',2,'Edit a price or inspect market depth.','Tap or glide over a limit level, or type a price. Market shows estimated fills for each direction. Both holds simulate an order.'],
@@ -50,6 +53,7 @@ const paths = {
 };
 const icon = key => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
 const registry = new Map();
+const disposers = new Map();
 const cards = new Map();
 const key = 'myboon.lab.bookmarks.v1';
 let saved = new Set();
@@ -57,10 +61,13 @@ try { saved = new Set(JSON.parse(localStorage.getItem(key) || '[]').filter(n=>en
 let group = location.search === '?trading' && (!location.hash || location.hash==='#grid' || location.hash==='#Market%20chart') ? 2 : 0, current = '', showingSaved = false;
 const dialog = document.querySelector('dialog');
 function mount(name) {
+  disposers.get(name)?.();
+  disposers.delete(name);
   const demo = document.createElement('div');
   demo.className='demo';
   cards.get(name).querySelector('.stage').replaceChildren(demo);
-  registry.get(name)(demo.attachShadow({mode:'open'}));
+  const dispose=registry.get(name)(demo.attachShadow({mode:'open'}));
+  if(typeof dispose==='function')disposers.set(name,dispose);
 }
 window.registerB = (name, render) => {
   registry.set(name,render);
@@ -97,6 +104,9 @@ function bookmark(name) {
 for(const [name,g,hint] of entries) {
   const card=document.createElement('article');
   if(name==='Direction Ticket')card.classList.add('ticket-study');
+  if(name==='BMosaic')card.classList.add('mosaic-study');
+  if(name==='BStory' || name==='BStory2')card.classList.add('story-study');
+  if(name==='BStory2')card.classList.add('iris-study');
   card.innerHTML=`<div class="caption"><h2>${name}</h2><div class="tools"></div></div>
     <div class="stage"></div><p class="hint">${hint}</p>`;
   for(const [action,title,fn] of [['reset','Reset',()=>mount(name)],['save','Save',()=>bookmark(name)],['expand','Focus',()=>focusDemo(name)]]) {
@@ -166,6 +176,7 @@ function focusDemo(name) {
   }
   dialog.scrollTop=0;
   $('position').textContent=(idx+1)+' / '+list.length;
+  $('position').dataset.studyName=name;
   $('prev').disabled=$('next').disabled=list.length===1;
   if(!dialog.open) dialog.showModal();
   try {history.replaceState(null,'','#'+name)} catch {}
@@ -179,6 +190,20 @@ function step(by) {
 $('prev').onclick=()=>step(-1);
 $('next').onclick=()=>step(1);
 $('close').onclick=()=>dialog.close();
+for(const brief of dialog.querySelectorAll('#story-brief, #mosaic-brief')) {
+  brief.ontoggle=()=>{
+    if(brief.open && brief.offsetHeight) brief.scrollIntoView({block:'start'});
+  };
+}
+for(const link of dialog.querySelectorAll('button[data-study]')) {
+  link.onclick=()=>{
+    const name=link.dataset.study;
+    if(!visible().some(([n])=>n===name)) select(1);
+    link.closest('details').open=false;
+    focusDemo(name);
+    $('close').focus({preventScroll:true});
+  };
+}
 dialog.onclose=()=>{
   const card=cards.get(current);
   restore();
