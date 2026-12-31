@@ -1,13 +1,13 @@
 import { MarketCreditScope, MarketCreditSummary } from '@/components/MarketCredit';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, FlatList, Pressable, Text, useWindowDimensions, View, type ViewToken } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, findNodeHandle, FlatList, Pressable, Text, useWindowDimensions, View, type ViewToken } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { TopicMosaic, TopicMosaicSkeleton } from './components/TopicMosaic';
 import { FeedSectionState } from './components/feed-section-state';
-import { firstVisibleBand, mosaicPages, MOSAIC_PAGE_SIZE, rankedMosaic, restoreMosaicOffset, type MosaicPage, type RankedBand } from './feed-mosaic';
+import { firstVisibleBand, mosaicPages, MOSAIC_PAGE_SIZE, rankedMosaic, restoreMosaicOffset, type MosaicPage, type RankedBand, type RankedTileMeasurement } from './feed-mosaic';
 import { dropStaleMarketPrices } from './feed-section-cache';
 import { storyKey, useStoryDiscovery } from './use-story-discovery';
 import { useStoryDataPreference } from './use-story-data-preference';
@@ -30,11 +30,45 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
   const scrollY = useRef(0);
   const heights = useRef({ viewport: 0, content: 0 });
   const target = useRef<{ offset: number; required: number } | null>(null);
+  const selected = useRef<string | undefined>(undefined);
+  const returning = useRef(false);
+  const returnRefreshStarted = useRef(false);
+  const focusKey = useRef<string | undefined>(undefined);
+  const [measurements, setMeasurements] = useState(() => new Map<string, RankedTileMeasurement>());
+  const currentMeasurements = useRef(measurements);
+  useLayoutEffect(() => { currentMeasurements.current = measurements; }, [measurements]);
+  const measureTile = useCallback((key: string, measurement: RankedTileMeasurement) => {
+    setMeasurements(current => {
+      const prior = current.get(key);
+      if (prior?.signature === measurement.signature && prior.height === measurement.height) return current;
+      const next = new Map(current);
+      next.set(key, measurement);
+      return next;
+    });
+  }, []);
+  const mountedTiles = useRef(new Map<string, View>());
+  const focusMountedTile = useCallback(() => {
+    const key = focusKey.current;
+    if (!key || target.current) return;
+    const node = mountedTiles.current.get(key);
+    if (!node) return;
+    focusKey.current = undefined;
+    const handle = findNodeHandle?.(node);
+    if (handle != null && AccessibilityInfo?.setAccessibilityFocus) AccessibilityInfo.setAccessibilityFocus(handle);
+    else node.focus?.();
+  }, []);
+  const registerTile = useCallback((key: string, node: View | null) => {
+    if (!node) mountedTiles.current.delete(key);
+    else {
+      mountedTiles.current.set(key, node);
+      if (focusKey.current === key) focusMountedTile();
+    }
+  }, [focusMountedTile]);
   const needsMore = useCallback(({ rows, pageEnds }: { rows: StorySummary[]; pageEnds: number[] }) => {
     const old = previous.current;
     if (!old?.bands.length || !heights.current.viewport) return false;
-    const replacement = rankedMosaic(rows, old.width, old.fontScale, pageEnds);
-    const offset = restoreMosaicOffset(old.bands, replacement, scrollY.current);
+    const replacement = rankedMosaic(rows, old.width, old.fontScale, pageEnds, currentMeasurements.current);
+    const offset = restoreMosaicOffset(old.bands, replacement, scrollY.current, selected.current);
     return offset + heights.current.viewport > mosaicHeight(replacement);
   }, []);
   const { rows, pageEnds, busy, failed, next, more, refresh, retry, visible, opened, revision, cancelRestore } =
@@ -47,10 +81,9 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
   const [measuredWidth, measure] = useState<number>();
   const width = measuredWidth ?? screenWidth;
   const stories = useMemo(() => ranked ? rows : dropStaleMarketPrices(rows, now.getTime()), [ranked, rows, now]);
-  const bands = useMemo(() => ranked ? rankedMosaic(stories, width, fontScale, pageEnds) : null,
-    [ranked, stories, width, fontScale, pageEnds]);
-  // FlatList reports whole bands. The two tiles beside a tall lead can
-  // enter and leave independently, so intersect the actual tile bounds.
+  const bands = useMemo(() => ranked ? rankedMosaic(stories, width, fontScale, pageEnds, measurements) : null,
+    [ranked, stories, width, fontScale, pageEnds, measurements]);
+  // Intersect native tile bounds with the viewport, including the row gutter.
   const updateTiles = useCallback(() => {
     const layout = previous.current;
     if (!layout) return;
@@ -77,18 +110,52 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
     visible.current.first = firstVisibleBand(layout.bands, request.offset)?.start ?? 0;
     list.current?.scrollToOffset({ offset: request.offset, animated: false });
     updateTiles();
-  }, [visible, updateTiles]);
+    focusMountedTile();
+  }, [visible, updateTiles, focusMountedTile]);
+  useLayoutEffect(() => {
+    if (!ranked || !selected.current) return;
+    if (!active) {
+      returning.current = true;
+      returnRefreshStarted.current = false;
+      return;
+    }
+    if (!returning.current) return;
+    // The first active render may still expose a failure from the previous visit.
+    if (busy && busy !== 'more') returnRefreshStarted.current = true;
+    if (returnRefreshStarted.current && !busy && failed && previous.current?.revision === revision) {
+      focusKey.current = selected.current;
+      selected.current = undefined;
+      returning.current = false;
+      returnRefreshStarted.current = false;
+      focusMountedTile();
+    }
+  }, [ranked, active, failed, busy, revision, focusMountedTile]);
   useLayoutEffect(() => {
     if (!bands) return;
     const old = previous.current;
     previous.current = { bands, revision, width, fontScale };
     updateTiles();
-    if (!old?.bands.length || (revision === old.revision && width === old.width && fontScale === old.fontScale)) return;
-    const offset = restoreMosaicOffset(old.bands, bands, target.current?.offset ?? scrollY.current);
+    if (!old?.bands.length) return;
+    const y = target.current?.offset ?? scrollY.current;
+    const sameEdition = revision === old.revision && width === old.width && fontScale === old.fontScale;
+    if (sameEdition && old.bands === bands) return;
+    const offset = restoreMosaicOffset(old.bands, bands, y, selected.current);
+    // A measurement below the anchor or an append needs no scroll correction.
+    // A pending target still needs its required native content height updated.
+    if (sameEdition && !target.current && offset === y) return;
+    if (sameEdition && !target.current && old.bands.every((row, i) =>
+      row.offset === bands[i]?.offset && row.length === bands[i]?.length)) return;
+    if (returning.current && active && revision !== old.revision) {
+      const key = selected.current;
+      focusKey.current = key && bands.some(row => row.items.some(item => storyKey(item) === key)) ? key : undefined;
+      selected.current = undefined;
+      returning.current = false;
+      returnRefreshStarted.current = false;
+    }
     const { viewport } = heights.current;
     target.current = { offset, required: viewport ? Math.min(mosaicHeight(bands), offset + viewport) : 0 };
     applyTarget();
-  }, [bands, revision, width, fontScale, applyTarget, updateTiles]);
+  }, [bands, revision, width, fontScale, active, applyTarget, updateTiles]);
   const [viewport, setViewport] = useState({ ...visible.current });
   const mayPage = useRef(true);
   const anchor = useRef<{ key: string; rank: number; revision: number } | null>(null);
@@ -145,6 +212,8 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
       list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false })}
     renderItem={({ item, index }) => <TopicMosaic
       band={'start' in item ? item : undefined}
+      registerTile={ranked ? registerTile : undefined}
+      measureTile={ranked ? measureTile : undefined}
       restore={pending ? { key: pending.key, position: offset => {
         // A single-column group can exceed the screen height.
         if (anchor.current !== pending) return;
@@ -158,14 +227,28 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
       stories={item.items} now={now} revision={revision} onOpen={story => {
         const key = storyKey(story);
         opened.current = key;
-        if (!ranked) anchor.current = { key, revision, rank: rows.findIndex(row => storyKey(row) === key) };
+        if (ranked) {
+          selected.current = key;
+          focusKey.current = undefined;
+          returning.current = false;
+          returnRefreshStarted.current = false;
+          const band = bands && firstVisibleBand(bands, scrollY.current);
+          const companion = band?.items.findIndex(item => storyKey(item) === key) ?? -1;
+          if (band && companion >= 0) visible.current.first = band.start + companion;
+        } else anchor.current = { key, revision, rank: rows.findIndex(row => storyKey(row) === key) };
       }} />}
     refreshing={busy === 'refresh' && rows.length > 0} onRefresh={() => void refresh()}
     onScrollBeginDrag={() => {
       mayPage.current = true;
       anchor.current = null;
       target.current = null;
-      if (ranked) cancelRestore();
+      if (ranked) {
+        selected.current = undefined;
+        focusKey.current = undefined;
+        returning.current = false;
+        returnRefreshStarted.current = false;
+        cancelRestore();
+      }
     }}
     onEndReachedThreshold={0.7} onEndReached={() => {
       if (active && mayPage.current && next && !loading && !failed) {
@@ -197,7 +280,6 @@ export function StoryMosaicList({ active, ranked = false }: { active: boolean; r
         <Text style={{ color: FEED_TOKENS.colors.accent, fontSize: FEED_TOKENS.type.secondary }}>More stories</Text>
       </Pressable> : null}
   />
-    {ranked && <MarketCreditSummary style={{ color: FEED_TOKENS.colors.textDim, fontSize: 12, paddingHorizontal: 16 }} detail="Spot prices" />}
   </MarketCreditScope>;
 }
 

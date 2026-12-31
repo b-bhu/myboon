@@ -29,8 +29,7 @@ export interface MosaicPage<T> {
   placements: MosaicPlacement[];
 }
 
-/** V5 virtualizes one complete horizontal band at a time. A band contains
- * one row, a pair of tall leads or one tall lead beside a stack of two. */
+/** V5 virtualizes one full-width feature, companion pair or trailing story per band. */
 export type RankedPlacement = MosaicPlacement & { left: number; top: number; width: number; height: number };
 export type RankedBand = {
   start: number;
@@ -41,46 +40,113 @@ export type RankedBand = {
 };
 
 const columns = 12;
-const gutter = 4;
-const pageSize = 30;
+const gutter = 8;
 export const storyKey = (row: StorySummary) => row.entityId ?? row.storySlug;
 
-/** Match the mock's container breakpoints inside the tile's border and
- * padding. Leave room for a visible interval at the reader's text scale. */
-export function compactTileLayout(slot: RankedPlacement, fontScale: number, symbol: string, movement: string) {
-  const lead = slot.rowSpan === 2;
+/** Keep the first sentence verbatim, including qualifications and units. */
+export function storyExcerpt(story: StorySummary) {
+  const copy = story.latestDevelopment?.trim() ?? '';
+  for (const match of copy.matchAll(/[.!?]+[”’"')\]]*(?=\s|$)/gu)) {
+    const end = match.index! + match[0].length;
+    const sentence = copy.slice(0, end);
+    if (match[0] === '.') {
+      const following = copy.slice(end).trimStart();
+      const startsAmount = /^[+−-]?\s*(?:[$€£¥₹]\s*)?\d/u.test(following);
+      // Generic capitalized words and asset symbols can end a sentence.
+      const currency = /\b(?:Rs|Re|Tk|Rp|Fr|kr|USD|EUR|GBP|JPY|INR|CNY|HKD|AUD|CAD|CHF|SGD|AED)\.$/u.exec(sentence);
+      if (currency && startsAmount) {
+        // A currency prefix introduces its amount. A currency following an
+        // amount can end the sentence, even before another numeric sentence.
+        const beforeCurrency = sentence.slice(0, currency.index).trimEnd();
+        if (!/\d(?:\s*(?:thousand|million|billion|trillion|lakh|crore|mn|bn|[KMBT]))?$/iu.test(beforeCurrency)) continue;
+      }
+      if (/\bNo\.$/u.test(sentence) && /^#?\d/u.test(following)) continue;
+      // A reported month can precede a day or stand in for a month/year period.
+      if (/\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.$/iu.test(sentence)
+        && /^(?:\d{4}|\d{1,2}(?:st|nd|rd|th)?)\b/iu.test(following)) continue;
+      if (/\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Mt|Gen|Sen|Rep|Gov|Pres|Rev|Capt)\.$/u.test(sentence) && /^\p{Lu}/u.test(following)) continue;
+      if (/\b(?:Co|Corp|Inc|Ltd|Pty|Bros)\.$/iu.test(sentence)) {
+        // Corporate suffixes can be followed by an officer, division or acronym
+        // that is still part of the subject of the first development.
+        const continuesSubject = /^(?:\p{Ll}|[A-Z]{2,}(?:[/-][A-Z]+)*\b|(?:[A-Z]\.){2,}|(?:Chief|Chair|Chairman|Chairwoman|Chairperson|President|Vice|Director|Executive|Managing|Founder|Co-Founder|Spokesperson|Board|Group|Division|Holdings|Ltd|Inc|Corp)\b)/u.test(following);
+        if (continuesSubject) continue;
+      }
+      // Comparisons need both sides whether the benchmark is a ticker, amount or phrase.
+      if (/\bvs\.$/iu.test(sentence) && following) continue;
+      if (/\b(?:etc|approx|Lakh|Cr|Mn|Bn|mln|bln|trln|oz|lb|kg|sq|ft|mg)\.$/iu.test(sentence) && /^\p{Ll}/u.test(following)) continue;
+      if (/\bapprox\.$/iu.test(sentence) && startsAmount) continue;
+      if (/\b(?:[a-z]\.)*[a-z]\.$/iu.test(sentence)) continue;
+    }
+    return sentence;
+  }
+  return copy;
+}
+
+// Initial bounds for unmounted rows. Native content measurements supersede these.
+function wrappedLines(copy: string, width: number, size: number) {
+  if (!copy) return 0;
+  const capacity = Math.max(1, width / size);
+  let lines = 0;
+  for (const paragraph of copy.split(/\r\n|[\r\n\u2028\u2029]/u)) {
+    let used = 0;
+    lines++;
+    for (const token of paragraph.match(/\s+|\S+/gu) ?? []) {
+      let length = 0;
+      for (const char of token) {
+        if (char === '\t') length += 4;
+        else if (char === ' ') length += .4;
+        else if (/[a-z0-9.,:;'!|]/u.test(char)) length += /[mw]/u.test(char) ? .95 : .62;
+        else length += 1.1;
+      }
+      if (used && used + length > capacity && !/^\s/u.test(token)) {
+        lines++;
+        used = 0;
+      }
+      used += length;
+      if (used > capacity) {
+        const extra = Math.ceil(used / capacity) - 1;
+        lines += extra;
+        used -= extra * capacity;
+      }
+    }
+  }
+  return lines;
+}
+
+export type RankedTileMeasurement = { signature: string; height: number };
+
+export function compactTileLayout(story: StorySummary, width: number, fontScale: number, feature: boolean, first: boolean) {
   const scale = Math.max(1, fontScale);
-  const padding = lead ? 12 : 8;
-  const width = (slot.width - 2 * (padding + 1)) / scale;
-  const title = lead ? (width > 142 ? 20 : 18) : width > 142 ? 18 : width > 88 ? 15 : 14;
-  const move = width < 80 ? 11 : lead || width <= 108 ? 14 : 12;
-  // Slightly overestimate the width of a monospaced character. The quote
-  // takes precedence over its ticker and both take precedence over a chart.
-  const movementWidth = movement.length * move * .62;
-  const remaining = width - movementWidth - 4 - 3 * 11 * .62;
-  const tickerWidth = symbol.length * 12 * .62 + 4;
-  const ticker = width > 108 && !!symbol && tickerWidth <= remaining;
-  const space = (remaining - (ticker ? tickerWidth : 0)) * scale - 4;
-  const sparkWidth = slot.kind !== 'slim' && movement && width > (lead ? 142 : 124) && space >= 28
-    ? Math.floor(Math.min(space, width * scale * .36, 104)) : 0;
-  return { lead, padding, title, move, ticker, sparkWidth, width, stackInterval: remaining < 0 };
+  const padding = first ? 16 : width < 145 ? 10 : 13;
+  const title = first ? Math.max(27, Math.min(32, Math.round(width * .083))) : width < 145 ? 18 : 20;
+  const body = first ? Math.max(18, Math.min(21, Math.round(width * .0565))) : feature ? 17 : 15;
+  const titleLine = Math.ceil(title * 1.14);
+  const bodyLine = Math.ceil(body * 1.35);
+  const gap = first ? 9 : width < 145 ? 11 : 14;
+  const inner = Math.max(1, width - padding * 2);
+  const fan = first ? Math.min(96, Math.round(width * .25)) : 0;
+  const titleWidth = Math.max(1, inner - (fan ? fan + gap : 0));
+  const excerpt = storyExcerpt(story);
+  const heading = Math.max(Math.ceil(fan * 54 / 94), wrappedLines(story.name, titleWidth, title * scale) * Math.ceil(titleLine * scale));
+  const caption = wrappedLines(excerpt, inner, body * scale) * Math.ceil(bodyLine * scale);
+  const minimum = feature ? 140 : 112;
+  const height = Math.max(minimum, padding * 2 + heading + (caption ? gap + caption : 0) + 6);
+  const signature = JSON.stringify([width, scale, feature, first, story.name, excerpt]);
+  return { padding, title, body, titleLine, bodyLine, gap, fan, excerpt, height, minimum, signature };
 }
 
-function pairWidths(first?: StorySummary, second?: StorySummary) {
-  // Ranked API scores are fractions. Compare percentage points as in the
-  // December replay, ignoring floating point noise at an exact threshold.
-  const gap = first?.score == null || second?.score == null ? 0 : (first.score - second.score) * 100;
-  return gap > 9 + 1e-12 ? [8, 4] : gap > 3 + 1e-12 ? [7, 5] : [6, 6];
-}
-
-function spanPlan(items: readonly StorySummary[], scale: number) {
-  const plan = [
-    [-7, -5], pairWidths(items[2], items[3]), [4, 4, 4], [-7, 5, 5],
-    pairWidths(items[10], items[11]), [8, 4], [4, 4, 4], [7, 5], [5, 7],
-    [4, 4, 4], [6, 6], [4, 4, 4], [12],
-  ];
-  if (scale >= 1.8) return plan.flat().map(span => [span < 0 ? -12 : 12]);
-  if (scale > 1.3) return plan.flatMap(row => row[0] === 4 ? [[6, 6], [12]] : [row]);
+function spanPlan(items: readonly StorySummary[]) {
+  const plan = [[columns]];
+  for (let i = 1; i < items.length; i += 2) {
+    const second = items[i + 1];
+    if (!second) {
+      plan.push([columns]);
+      break;
+    }
+    const a = storyExcerpt(items[i]!).length, b = storyExcerpt(second).length;
+    const balanced = Math.abs(a - b) <= Math.max(8, Math.max(a, b) * .15);
+    plan.push(balanced ? [6, 6] : a > b ? [7, 5] : [5, 7]);
+  }
   return plan;
 }
 
@@ -89,55 +155,53 @@ function spanPlan(items: readonly StorySummary[], scale: number) {
  * pages). Appending never changes a previous tile's position or size. */
 export function rankedMosaic(
   stories: readonly StorySummary[], width: number, fontScale: number, pageEnds: readonly number[] = [],
+  measurements?: ReadonlyMap<string, RankedTileMeasurement>,
 ): RankedBand[] {
   const bands: RankedBand[] = [];
   const pitch = (Math.max(width - 32, columns * gutter) + gutter) / columns;
   const scale = Math.max(1, fontScale);
-  const step = Math.ceil((width < 370 || width > 480 ? 68 : 61) * scale) + gutter;
   let start = 0, offset = 0;
   for (const end of [...pageEnds, stories.length]) {
-    while (start < Math.min(end, stories.length)) {
-      const page = stories.slice(start, Math.min(start + pageSize, end));
-      let index = 0;
-      for (const row of spanPlan(page, scale)) {
-        if (index === page.length) break;
-        const items = page.slice(index, index + row.length);
-        const stack = row[0] === -7 && row.length === 3;
-        const tall = row[0]! < 0 && (!stack || items.length === 3);
-        const length = step * (tall ? 2 : 1);
-        let col = 0;
-        const placements = items.map((_, i): RankedPlacement => {
-          const lower = stack && i === 2;
-          if (lower) col = 7;
-          const span = i === items.length - 1 ? columns - col : Math.abs(row[i]!);
-          const height = tall && row[i]! < 0 ? 2 : 1;
-          const kind = height === 2 ? (index + i === 0 ? 'large' : 'tall') : span === 4 ? 'slim' : 'wide';
-          const tile = {
-            index: i, kind, col, row: lower ? 1 : 0, colSpan: span, rowSpan: height,
-            left: col * pitch, top: lower ? step : 0, width: span * pitch - gutter, height: height * step - gutter,
-          } as const;
-          col += span;
-          return tile;
-        });
-        bands.push({ start: start + index, offset, length, items, placements });
-        index += items.length;
-        offset += length;
-      }
-      start += page.length;
+    if (start >= Math.min(end, stories.length)) continue;
+    const page = stories.slice(start, end);
+    let index = 0;
+    for (const row of spanPlan(page)) {
+      const items = page.slice(index, index + row.length);
+      const feature = index === 0;
+      const height = Math.max(...row.map((span, i) => {
+        const story = items[i]!;
+        const layout = compactTileLayout(story, span * pitch - gutter, scale, feature, start + index === 0);
+        const measured = measurements?.get(storyKey(story));
+        return measured?.signature === layout.signature ? measured.height : layout.height;
+      }));
+      const placements = row.map((span, i): RankedPlacement => {
+        const col = i === 0 ? 0 : row[0]!;
+        return {
+          index: i, kind: feature ? 'large' : 'wide', col, row: 0, colSpan: span, rowSpan: 1,
+          left: col * pitch, top: 0, width: span * pitch - gutter, height,
+        };
+      });
+      const length = height + gutter;
+      bands.push({ start: start + index, offset, length, items, placements });
+      index += items.length;
+      offset += length;
     }
+    start += page.length;
   }
   return bands;
 }
 
-/** The first tile is visible throughout its band, even beside a stack. */
+/** Exclude the gutter when choosing the first visible band. */
 export function firstVisibleBand(bands: readonly RankedBand[], y: number) {
   return bands.find(row => row.offset + row.length - gutter > y) ?? bands.at(-1);
 }
 
 /** Find the tile by identity, or prefer its next neighbor on an equal-distance tie. */
-export function restoreMosaicOffset(before: readonly RankedBand[], after: readonly RankedBand[], y: number) {
+export function restoreMosaicOffset(before: readonly RankedBand[], after: readonly RankedBand[], y: number, selected?: string) {
   const band = firstVisibleBand(before, y);
   if (!band || !after.length) return 0;
+  const companion = band.items.findIndex(item => storyKey(item) === selected);
+  const anchor = band.start + Math.max(0, companion);
   const positions = new Map<string, { top: number; height: number }>();
   for (const row of after) {
     row.placements.forEach(tile => positions.set(storyKey(row.items[tile.index]!), {
@@ -146,7 +210,7 @@ export function restoreMosaicOffset(before: readonly RankedBand[], after: readon
   }
   const old = before.flatMap(row => row.items);
   for (let distance = 0; distance < old.length; distance++) {
-    for (const index of [band.start + distance, band.start - distance]) {
+    for (const index of [anchor + distance, anchor - distance]) {
       const match = old[index] && positions.get(storyKey(old[index]!));
       if (match) return match.top + (distance ? 0 : Math.min(match.height - 1, Math.max(0, y - band.offset)));
     }
