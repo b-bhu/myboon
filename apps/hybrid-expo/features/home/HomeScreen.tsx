@@ -145,7 +145,8 @@ function HomeContent() {
   // result feeds the sources mapping below and travels down through
   // HomeWalletOverview to PortfolioSection, so pull-to-refresh and any Retry
   // (either view, any row) refetch both from the same state.
-  const walletSummary = useWalletSummary(walletAddress, summaryEvm);
+  const walletSectionVisible = focused && destination === 'wallet';
+  const walletSummary = useWalletSummary(walletAddress, summaryEvm, walletSectionVisible);
   const {
     mapped, sources: rawSources,
     retry: retryWalletSummary,
@@ -156,7 +157,6 @@ function HomeContent() {
   const {sources:walletSources,totals:walletTotals}=projection;
   useEffect(()=>{setWalletScrolled(false);compactProgress.value=0},[identity,compactProgress]);
   const saveCompact = useCallback((value: PortfolioBalance) => setCompactPortfolioValue({ identity, value }), [identity]);
-  const walletSectionVisible = focused && destination === 'wallet';
   const [walletRefreshing, setWalletRefreshing] = useState(false);
 
   const backgroundColor = scrollY.interpolate({
