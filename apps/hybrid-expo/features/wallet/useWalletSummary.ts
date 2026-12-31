@@ -27,6 +27,7 @@
  */
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { AppState } from 'react-native';
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
 import { walletSummaryPairKey, walletSummaryStore } from './wallet-summary.store';
 
@@ -43,7 +44,20 @@ export interface UseWalletSummaryResult {
   retry: () => void;
 }
 
-export function useWalletSummary(solana: string | null, evm: string | null): UseWalletSummaryResult {
+function subscribeAppState(onChange: () => void) {
+  const subscription = AppState.addEventListener('change', onChange);
+  return () => subscription.remove();
+}
+
+function subscribeHidden() {
+  return () => {};
+}
+
+export function useWalletSummary(
+  solana: string | null,
+  evm: string | null,
+  visible = false,
+): UseWalletSummaryResult {
   // One record per address pair, shared at module level (#1137): every screen
   // with the same pair sees the same summary, loading, error and errorStatus.
   const pairKey = walletSummaryPairKey(solana, evm);
@@ -63,6 +77,19 @@ export function useWalletSummary(solana: string | null, evm: string | null): Use
   useEffect(() => {
     walletSummaryStore.request(pairKey, solana, evm);
   }, [pairKey, solana, evm]);
+
+  // Home stays mounted across tabs. Check freshness on Wallet entry and
+  // foreground return without forcing a refresh or subscribing hidden screens.
+  const watchEntry = visible && !!(solana || evm);
+  const foreground = useSyncExternalStore(
+    watchEntry ? subscribeAppState : subscribeHidden,
+    () => watchEntry && AppState.currentState === 'active',
+  );
+  useEffect(() => {
+    if (foreground && AppState.currentState === 'active') {
+      walletSummaryStore.request(pairKey, solana, evm);
+    }
+  }, [foreground, pairKey, solana, evm]);
 
   // Refetches for every screen of this pair: pull-to-refresh, a per-app Retry
   // and Send's post-send refetch all land on the same shared record.
