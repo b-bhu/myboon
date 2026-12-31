@@ -1,4 +1,26 @@
-import { claimFeedRead, type FeedRead } from '@/features/feed/feed-trace';
+export type RequestObservation = {
+  response(): void;
+  parsed(): void;
+  finish(outcome: 'success' | 'empty' | 'rejected' | 'invalid' | 'timedOut' | 'aborted'): void;
+};
+
+type RequestObserver = {
+  claim(signal?: AbortSignal | null): RequestObservation | undefined;
+  catalog(): RequestObservation | undefined;
+};
+
+let requestObserver: RequestObserver | undefined;
+
+export function registerRequestObserver(observer: RequestObserver) {
+  requestObserver = observer;
+  return () => {
+    if (requestObserver === observer) requestObserver = undefined;
+  };
+}
+
+export function observeCatalogRead() {
+  return requestObserver?.catalog();
+}
 
 /**
  * Resolve the API base URL.
@@ -22,13 +44,13 @@ const DEFAULT_TIMEOUT_MS = 15_000;
  */
 export function fetchWithTimeout(
   input: RequestInfo | URL,
-  init?: RequestInit & { timeoutMs?: number; feedRead?: FeedRead; traceHttpBody?: boolean },
+  init?: RequestInit & { timeoutMs?: number; feedRead?: RequestObservation; traceHttpBody?: boolean },
 ): Promise<Response> {
   const { timeoutMs = DEFAULT_TIMEOUT_MS, feedRead: explicitRead, traceHttpBody, ...fetchInit } = init ?? {};
 
   const controller = new AbortController();
   const externalSignal = fetchInit.signal;
-  const feedRead = explicitRead ?? (!fetchInit.method || fetchInit.method === 'GET' ? claimFeedRead(externalSignal) : undefined);
+  const feedRead = explicitRead ?? (!fetchInit.method || fetchInit.method === 'GET' ? requestObserver?.claim(externalSignal) : undefined);
   const forwardAbort = () => {
     feedRead?.finish('aborted');
     controller.abort();

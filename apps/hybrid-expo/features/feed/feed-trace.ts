@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef } from 'react';
+import { registerRequestObserver } from '@/lib/api';
 import type { StorySummary } from './feed.types';
 
 type Route = 'stories' | 'detail' | 'calendar' | 'activity';
@@ -28,6 +29,7 @@ type Options = {
 type Session = {
   summary: Summary; limit: number; running: number; last: number;
   clock?: () => number; sink?: Options['sink']; open: Set<FeedRead>;
+  unregister?: () => void;
   tileAttempts: WeakMap<AbortSignal, number>;
   pendingJoins: WeakMap<object, Summary['decisions']>;
   tileScope?: object;
@@ -63,6 +65,8 @@ function retained(session: Session) {
 
 function close(session: Session) {
   if (current !== session) return;
+  session.unregister?.();
+  session.unregister = undefined;
   for (const read of session.open) read.finish('unfinished');
   current = undefined;
   const sink = session.sink;
@@ -95,6 +99,10 @@ export function beginFeedTrace(options: Options) {
     pendingJoins: new WeakMap(), tileScope: {},
   };
   current = session;
+  session.unregister = registerRequestObserver({
+    claim: claimFeedRead,
+    catalog: () => startFeedRead('catalog'),
+  });
   return { end: () => close(session), retained: () => retained(session) };
 }
 

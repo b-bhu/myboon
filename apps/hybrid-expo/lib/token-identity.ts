@@ -23,8 +23,7 @@
 
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
-import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
-import { startFeedRead } from '@/features/feed/feed-trace';
+import { fetchWithTimeout, observeCatalogRead, resolveApiBaseUrl } from '@/lib/api';
 
 // The interface and the ref builders live in `token-identity.core.ts` — a
 // pure, import-free module — so the venue row mappers can use them under
@@ -115,7 +114,7 @@ async function fetchBatch(refs: readonly string[]): Promise<readonly TokenIdenti
  */
 export async function warmTokenIdentityCatalog(): Promise<number> {
   try {
-    const feedRead = startFeedRead('catalog');
+    const feedRead = observeCatalogRead?.();
     const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/tokens/catalog`, feedRead ? { feedRead } : undefined);
     if (!response.ok) return 0;
     let identities: TokenIdentity[];
