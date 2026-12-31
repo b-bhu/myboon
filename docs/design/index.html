@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MyBoon · Design</title>
+<title>MyBoon Design</title>
 <link rel="stylesheet" href="shared/tokens.css">
 <style>
   * { box-sizing:border-box }
@@ -17,31 +17,54 @@
   h2 { color:var(--dim); font:600 13px/1.5 system-ui; margin:0; flex:0 0 160px }
   .links { flex:1 1 430px }
   a { text-decoration:none; color:inherit; padding:6px 0; font-weight:550 }
-  a:hover, a:focus-visible, .primary { color:var(--gold) }
+  a:hover, a:focus-visible { color:var(--gold) }
   a:hover, a:focus-visible { text-decoration:underline; text-underline-offset:5px }
   small { color:var(--dim); flex-basis:100% }
   @media(max-width:680px){ main{padding:24px 20px} header{display:grid;grid-template-columns:auto 1fr;column-gap:20px} header img{width:80px} section{gap:4px} .links{gap:6px 20px} }
+  .studio {max-width:1220px;margin:auto;display:grid;grid-template-columns:minmax(350px,412px) minmax(0,1fr);gap:clamp(28px,5vw,76px);padding:0 24px}
+  .preview {position:sticky;top:0;height:100dvh;display:flex;align-items:center}
+  iframe {width:100%;height:min(880px,100dvh - 40px);border:1px solid var(--border);border-radius:30px;background:var(--walletCore);box-shadow:0 12px 48px #00131b66}
+  main {padding-inline:0;margin:0}
+  .mobile-switch {display:none}
+  section h2 {flex-basis:134px}
+  .links {flex-basis:320px}
+  @media(max-width:860px) {
+    .studio {display:block;padding:0}
+    .mobile-switch {display:flex;justify-content:center;gap:8px;align-items:center;height:44px;background:var(--ground)}
+    .mobile-switch a {font-size:14px;padding:8px 14px;color:var(--dim)}
+    .mobile-switch [aria-current="page"] {color:var(--gold)}
+    main {display:none;padding:26px 20px}
+    .preview {position:static;height:calc(100dvh - 44px);justify-content:center}
+    iframe {max-width:412px;height:100%;border:0;border-radius:0}
+    .catalogue main {display:block}
+    .catalogue .preview {display:none}
+  }
 </style>
 </head>
 <body>
+<div class="studio">
+<nav class="mobile-switch" aria-label="Design views"><a href="#preview" aria-current="page">Preview</a><a href="#screens">Screens</a></nav>
+<aside class="preview" id="preview">
+  <iframe src="feed.html?embed=1" title="MyBoon mobile prototype"></iframe>
+</aside>
 <main>
   <header><img src="ref/wordmark.png" alt="MyBoon"><h1>Design</h1>
-    <a href="language.html">Components</a><a href="DESIGN.md">Design language</a>
+    <a href="b/index.html">B lab</a><a href="language.html">Components</a><a href="DESIGN.md">Design language</a>
   </header>
   <section id="screens">
     <h2>Feed</h2>
     <div class="links">
-      <a class="primary" href="feed.html">Latest Updates</a>
-      <a href="feed.html?tab=stories">Stories</a>
+      <a href="feed.html">Stories</a>
+      <a href="feed.html#story/zcash">Zcash story</a>
       <a href="feed.html?tab=calendar">Calendar</a>
       <a href="feed.html?tab=activity">Activity</a>
-      <small>Interactive examples use sample data. No account or live market connection is needed.</small>
+      <small>Stories use a December 2026 snapshot. Charts use live prices when available. Actions are previews.</small>
     </div>
   </section>
   <section>
     <h2>Apps</h2>
     <div class="links">
-      <a class="primary" href="apps.html">Apps and market shortcuts</a>
+      <a href="apps.html">Apps and market shortcuts</a>
       <a href="market.html?venue=spot">Spot</a>
       <a href="wallet.html?mode=swap">Wallet Swap</a>
       <a href="market.html?venue=phoenix">Phoenix</a>
@@ -67,9 +90,10 @@
   <section>
     <h2>Latest Updates examples</h2>
     <div class="links">
-      <a href="feed.html?scenario=bitcoin">Bitcoin · Ticks and Phoenix</a>
-      <a href="feed.html?post=01a2806d-86f7-78be-a3b9-88109ac81a0d">Solana · Multiple actions</a>
-      <a href="feed.html?post=01a2836e-d09c-7ffa-adb5-844e87461ce0">NVIDIA · Story only</a>
+      <a href="feed.html?tab=latest">Latest Updates</a>
+      <a href="feed.html?scenario=bitcoin">Bitcoin ticks and Phoenix</a>
+      <a href="feed.html?post=01a2806d-86f7-78be-a3b9-88109ac81a0d">Solana with multiple actions</a>
+      <a href="feed.html?post=01a2836e-d09c-7ffa-adb5-844e87461ce0">NVIDIA story only</a>
       <a href="feed.html?scenario=missing">Missing history</a>
       <a href="feed.html?scenario=error">Retry</a>
       <a href="feed.html?scenario=empty">Empty</a>
@@ -95,5 +119,30 @@
     </div>
   </section>
 </main>
+</div>
+<script>
+  const studio = document.querySelector('.studio')
+  const preview = document.querySelector('iframe')
+  const views = document.querySelectorAll('.mobile-switch a')
+  function showDirectory(open) {
+    studio.classList.toggle('catalogue', open)
+    views.forEach((link,i)=>link.setAttribute('aria-current', i===Number(open) ? 'page' : 'false'))
+    window.scrollTo(0,0)
+  }
+  views.forEach((link,i)=>link.onclick=e=>{e.preventDefault();showDirectory(i===1)})
+  if (location.hash==='#screens'||location.hash==='#demos') showDirectory(true)
+  const links = document.querySelectorAll('main .links a')
+  for (const link of links) {
+    const url = new URL(link.href)
+    if (!/\/(feed|apps|wallet|market|meteora\.mock)\.html$/.test(url.pathname)) continue
+    link.onclick = event=>{
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+      event.preventDefault()
+      url.searchParams.set('embed','1')
+      preview.src = url.href
+      showDirectory(false)
+    }
+  }
+</script>
 </body>
 </html>

@@ -1,0 +1,36 @@
+@font-face {
+  font-family:Display;
+  src:url(website-directions/bricolage-800.woff2);
+  font-weight:800;
+  font-display:swap;
+}
+#phone.stories #list {
+  --mosaic-height:100%;
+  min-height:0;
+  overflow:hidden;
+  padding:0 12px 10px;
+}
+#phone.stories .segments button {min-height:40px}
+.stories .story-error {display:grid;place-content:center;text-align:center;height:100%}
+.stories .story-error h2 {font-size:20px}
+#story-page {
+  position:absolute;
+  inset:24px 0 0;
+  z-index:2;
+  background:var(--ground);
+  display:flex;
+  flex-direction:column;
+}
+#story-page .return {
+  display:flex;align-items:center;gap:7px;
+  padding:0 16px;min-height:44px;
+  font-weight:650;color:var(--bone);align-self:flex-start;
+}
+#story-reader {--story-height:100%;flex:1;min-height:0}
+#story-page::after {
+  content:"";
+  display:block;
+  height:19px;
+  flex:none;
+  background:linear-gradient(#eee,#eee) center 5px/108px 4px no-repeat var(--walletCore);
+}

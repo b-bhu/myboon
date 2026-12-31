@@ -45,8 +45,9 @@ function appMark(mark,size) {
   return mark.includes('.') ? `<img alt="" width="${size}" height="${size}" src="${dir+mark}">` : `<b>${mark}</b>`;
 }
 const page = document.body.dataset.page;
-const tabs = ['Latest','Stories','Calendar','Activity'];
-const active = page==='Feed' ? tabs.find(t=>t.toLowerCase()===query.get('tab')) || 'Latest' : page;
+const legacyLatest = query.get('tab') === 'latest' || (!query.has('tab') && (query.has('post') || query.has('scenario')));
+const tabs = legacyLatest ? ['Latest','Stories','Calendar','Activity'] : ['Stories','Calendar','Activity'];
+const active = page==='Feed' ? tabs.find(t=>t.toLowerCase()===query.get('tab')) || tabs[0] : page;
 function bottomBar(current) {
   return '<footer>'+['Feed','Apps','Wallet'].map(name =>
     `<button data-out="${name}" ${name===current?'aria-current="page"':''}>${icon(name.toLowerCase())}${name}</button>`
@@ -68,7 +69,7 @@ function navigate(screen) {
     return;
   }
   const url = new URL(pages[screen] || pages.Feed,location.href);
-  if (tabs.includes(screen) && screen!=='Latest') url.searchParams.set('tab',screen.toLowerCase());
+  if (tabs.includes(screen)) url.searchParams.set('tab',screen.toLowerCase());
   if (query.has('embed')) url.searchParams.set('embed','1');
   location.href=url;
 }
