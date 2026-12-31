@@ -5,7 +5,7 @@ export type AppId = CatalogEntry['id'];
 export const launcherOrder: AppId[] = ['spot','swap','phoenix','meteora','orca','raydium','kamino','polymarket'];
 export const marketOrder: AppId[] = ['phoenix','meteora','polymarket','swap','spot','orca','raydium','kamino'];
 export const byId = Object.fromEntries(catalog.map(entry => [entry.id, entry])) as Record<AppId, CatalogEntry>;
-export type Preferences = { list: boolean; pins: Partial<Record<AppId, ShortcutOption[]>> };
+export type Preferences = { list: boolean; comparePools?: boolean; pins: Partial<Record<AppId, ShortcutOption[]>> };
 export const initial: Preferences = { list: false, pins: {} };
 
 export function readPreferences(value: string | null): Preferences {
@@ -20,8 +20,16 @@ export function readPreferences(value: string | null): Preferences {
         && item.id.length < 300 && typeof item.label === 'string' && item.label.length <= 512);
       if (!rows.length || valid.length) pins[app] = valid;
     }
-    return { list: saved?.list === true, pins };
+    const compare = typeof saved?.comparePools === 'boolean' ? { comparePools: saved.comparePools } : {};
+    return { list: saved?.list === true, pins, ...compare };
   } catch { return initial; }
+}
+
+// A saved venue or an explicit opt-out predates the comparison. Never replace
+// a user's pool tier or silently add back a hidden venue.
+export function comparePools(prefs: Preferences) {
+  return prefs.comparePools ?? (prefs.pins.meteora === undefined &&
+    prefs.pins.orca === undefined && prefs.pins.raydium === undefined);
 }
 
 type Source = Pick<ShortcutSection, 'options' | 'defaults'>;
@@ -39,5 +47,5 @@ export function selection(prefs: Preferences, app: AppId, section: Source) {
 export function changePin(prefs: Preferences, app: AppId, section: Source, id: string): Preferences {
   const { options, ids } = selection(prefs, app, section);
   const next = options.filter(item => ids.includes(item.id) !== (item.id === id));
-  return { ...prefs, pins: { ...prefs.pins, [app]: next } };
+  return { ...prefs, comparePools: comparePools(prefs), pins: { ...prefs.pins, [app]: next } };
 }

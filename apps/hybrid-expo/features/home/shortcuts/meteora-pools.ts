@@ -1,5 +1,6 @@
 import type { MeteoraDataApiClient, MeteoraPoolBinLiquidity, MeteoraPoolSummary } from '@myboon/shared/meteora';
 import { getMeteoraPoolLiquidityDistribution } from '@/features/meteora/meteora.liquidity-distribution';
+import { meteoraPool, type PoolReading } from './pool-comparison';
 import { formatFee, formatUsdCompact } from '@/lib/format';
 
 const SOL = 'So11111111111111111111111111111111111111112';
@@ -48,12 +49,16 @@ export async function loadPools(
     client.listPools({ page: 1, pageSize: query ? 10 : 20, query, sortBy: 'tvl:desc', window: '24h' }),
   ));
   const byAddress = new Map<string, MeteoraPoolSummary>();
+  const samples = new Map<string, PoolReading | undefined>();
   let stale = false;
   for (const page of pages) {
     if (page.status === 'rejected') continue;
     stale ||= page.value.freshness.state === 'stale';
     for (const pool of page.value.data.items) {
-      if (pool.approvedByMeteora && pool.address) byAddress.set(pool.address, pool);
+      if (pool.approvedByMeteora && pool.address) {
+        byAddress.set(pool.address, pool);
+        samples.set(pool.address, meteoraPool(pool, page.value.freshness));
+      }
     }
   }
 
@@ -98,7 +103,7 @@ export async function loadPools(
     : !defaultPool ? 'SOL / USDC unavailable'
     : stale ? 'Pool data may be outdated'
     : pages.some(page => page.status === 'rejected') ? 'Some pools unavailable' : undefined;
-  return { rows, defaults, error };
+  return { rows, defaults, error, comparison: defaultPool && samples.get(defaultPool.address) };
 }
 
 export function poolBars(

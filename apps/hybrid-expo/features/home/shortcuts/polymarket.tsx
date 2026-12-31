@@ -1,7 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
 
 import { formatUsdCompact } from '@/lib/format';
 import { tokens } from '@/theme';
@@ -50,32 +49,6 @@ export function usePolymarketShortcuts(active: boolean, savedIds: readonly strin
   };
 }
 
-// Two paths draw the fifty two-point ticks without fifty separate native views.
-const ticks = Array.from({ length: 50 }, (_, i) => {
-  const angle = (i - 24.5) * 5.1 * Math.PI / 180;
-  const x = Math.sin(angle);
-  const y = -Math.cos(angle);
-  return 'M' + (54 + 52 * x) + ' ' + (54 + 52 * y) + 'l' + (-10 * x) + ' ' + (-10 * y);
-});
-
-function Gauge({ percent, chance, compact }: { percent: number; chance: string; compact: boolean }) {
-  const split = Math.ceil(percent / 2);
-  return (
-    <View style={[styles.gauge, compact && styles.compactGauge]}>
-      <Svg width="100%" height="100%" viewBox="0 0 108 88" accessible={false}>
-        {split > 0 && <Path d={ticks.slice(0, split).join('')} stroke={colors.viridian} strokeWidth={3} />}
-        {split < 50 && <Path d={ticks.slice(split).join('')} stroke={colors.vermillion} strokeWidth={3} />}
-      </Svg>
-      <View style={[styles.value, compact && styles.compactValue]}>
-        <Text style={[styles.percent, compact && styles.compactPercent]} numberOfLines={1} adjustsFontSizeToFit>
-          {chance}%
-        </Text>
-        <Text style={styles.yes}>Yes</Text>
-      </View>
-    </View>
-  );
-}
-
 function PredictionRow({ market, divider }: { market: Prediction; divider: boolean }) {
   const router = useRouter();
   const compact = useWindowDimensions().width <= 355;
@@ -99,7 +72,6 @@ function PredictionRow({ market, divider }: { market: Prediction; divider: boole
           <Text style={[styles.title, compact && styles.compactTitle]}>{market.label}</Text>
           <Text style={styles.volume}>{volume}</Text>
         </View>
-        <Gauge percent={percent} chance={chance} compact={compact} />
       </Pressable>
       <View style={styles.split}>
         {(['Yes', 'No'] as const).map(side => {
@@ -113,7 +85,7 @@ function PredictionRow({ market, divider }: { market: Prediction; divider: boole
               accessibilityLabel={'Open ' + market.label + ' ' + side + ' at ' + price + ' cents.'}
               onPress={open}
               style={({ pressed }) => [
-                styles.outcome, yes ? styles.buyYes : styles.buyNo, compact && styles.compactOutcome,
+                styles.outcome, !yes && styles.buyNo,
                 pressed && styles.pressed,
               ]}
             >
@@ -123,33 +95,26 @@ function PredictionRow({ market, divider }: { market: Prediction; divider: boole
           );
         })}
       </View>
+      <View style={styles.scale} accessible={false}>
+        <View style={[styles.chance, { width: `${market.yes * 100}%` }]} />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  divider: { marginTop: 10, borderTopWidth: 1, borderTopColor: colors.borderMuted, paddingTop: 8 },
+  divider: { marginTop: 16 },
   pressed: { opacity: 0.72 },
   question: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 4, paddingBottom: 8 },
   copy: { flex: 1, gap: 8 },
   title: { fontSize: 20, fontWeight: '600', lineHeight: 24, letterSpacing: -0.4, color: colors.bone },
   compactTitle: { fontSize: 18, lineHeight: 22 },
   volume: { fontSize: 12, color: colors.textDim },
-  gauge: { width: 108, height: 88 },
-  compactGauge: { width: 88, height: 76 },
-  value: { position: 'absolute', top: 26, left: 0, right: 0, alignItems: 'center', gap: 4 },
-  compactValue: { top: 24 },
-  percent: { fontFamily: mono, fontSize: 28, fontWeight: '700', lineHeight: 31, letterSpacing: -1.4, color: colors.bone },
-  compactPercent: { fontSize: 20, lineHeight: 22 },
-  yes: { fontSize: 12, fontWeight: '600', color: colors.viridian },
+  scale: { flexDirection: 'row', height: 6, backgroundColor: colors.vermillion, borderRadius: 3, overflow: 'hidden' },
+  chance: { backgroundColor: colors.viridian, borderRadius: 3 },
   split: { flexDirection: 'row', gap: 8 },
-  outcome: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    minHeight: 44, paddingHorizontal: 16, gap: 8, borderRadius: 6, borderWidth: 1,
-  },
-  compactOutcome: { paddingHorizontal: 12 },
-  buyYes: { backgroundColor: '#033339', borderColor: '#067166' },
-  buyNo: { backgroundColor: '#1D2937', borderColor: '#604B60' },
+  outcome: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 6 },
+  buyNo: { justifyContent: 'flex-end' },
   side: { fontSize: 15, fontWeight: '600' },
   price: { flexShrink: 1, fontFamily: mono, fontSize: 15, fontWeight: '700' },
   up: { color: colors.viridian },

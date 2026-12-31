@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Polygon, Polyline, Stop } from 'react-native-svg';
 
 import { TokenIcon } from '@/components/TokenIcon';
@@ -49,12 +49,12 @@ export function usePhoenixShortcuts(active: boolean, decorate = active): Shortcu
     loading: active && !markets,
     error: markets?.length === 0 ? 'Phoenix markets unavailable' : undefined,
     retry,
-    render: ids => markets?.length ? options.filter(option => ids.includes(option.id)).map(option => {
+    render: ids => markets?.length ? <View style={styles.tiles}>{options.filter(option => ids.includes(option.id)).map(option => {
       const market = markets.find(item => item.symbol === option.label);
       return (
         <PerpRow key={option.id} active={active && decorate} symbol={option.label} market={market} retry={retry} />
       );
-    }) : null,
+    })}</View> : null,
   };
 }
 
@@ -83,11 +83,8 @@ function PerpRow({ active, symbol, market, retry }: {
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
       <View style={styles.identity}>
-        <TokenIcon venueIconUrl={market?.iconPath} letter={symbol[0]} />
+        <TokenIcon venueIconUrl={market?.iconPath} letter={symbol[0]} size={20} />
         <Text style={styles.label} adjustsFontSizeToFit numberOfLines={1}>{symbol}</Text>
-      </View>
-      <View style={styles.chart}>
-        {!unavailable && <Sparkline active={active} symbol={symbol} color={color} />}
       </View>
       <View style={styles.quote}>
         {market ? (
@@ -96,6 +93,9 @@ function PerpRow({ active, symbol, market, retry }: {
             <Text style={[styles.change, { color: color === colors.vermillion ? '#F37190' : color }]}>{change}</Text>
           </>
         ) : <Text style={styles.retry}>Retry</Text>}
+      </View>
+      <View style={styles.chart}>
+        {!unavailable && <Sparkline active={active} symbol={symbol} color={color} />}
       </View>
     </Pressable>
   );
@@ -142,19 +142,14 @@ function Sparkline({ active, symbol, color }: { active: boolean; symbol: string;
 }
 
 const styles = StyleSheet.create({
-  row: {
-    minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8,
-    borderTopWidth: 1, borderTopColor: colors.borderMuted,
-  },
+  tiles: { flexDirection: 'row', gap: 12, paddingVertical: 6 },
+  row: { flex: 1, minHeight: 112, alignItems: 'center', gap: 6 },
   pressed: { opacity: 0.72 },
-  identity: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  label: { flexShrink: 1, fontSize: 14, fontWeight: '600', color: colors.bone },
-  chart: { width: '27%' },
-  quote: { flex: 1, alignItems: 'flex-end', gap: 2 },
-  price: {
-    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontVariant: ['tabular-nums'],
-    fontSize: 14, lineHeight: 18, color: colors.bone,
-  },
-  change: { fontSize: 12, lineHeight: 15, fontVariant: ['tabular-nums'] },
+  identity: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  label: { flexShrink: 1, fontSize: 13, fontWeight: '600', color: colors.bone },
+  chart: { width: '100%' },
+  quote: { width: '100%', alignItems: 'center', gap: 3 },
+  price: { fontWeight: '700', fontVariant: ['tabular-nums'], fontSize: 18, color: colors.bone },
+  change: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
   retry: { fontSize: 12, color: colors.accent },
 });

@@ -29,7 +29,7 @@ export function useMeteoraShortcuts(requested: boolean, savedIds: readonly strin
     loadPools(meteoraClient, saved.split(','), controller.signal).then(result => {
       if (!controller.signal.aborted) setCatalog(result);
     }).catch(() => {
-      if (!controller.signal.aborted) setCatalog({ rows: [], defaults: [], error: 'Pools unavailable' });
+      if (!controller.signal.aborted) setCatalog({ rows: [], defaults: [], comparison: undefined, error: 'Pools unavailable' });
     }).finally(() => {
       if (!controller.signal.aborted) pending.current = false;
     });
@@ -37,11 +37,14 @@ export function useMeteoraShortcuts(requested: boolean, savedIds: readonly strin
   }, [requested, saved, attempt]);
 
   const rows = catalog?.rows ?? [];
+  const match = rows.find(row => row.pool.address === catalog?.comparison?.address);
   return {
+    comparison: catalog?.comparison,
+    pairIcons: match && [match.x.iconUrl ?? undefined, match.y.iconUrl ?? undefined],
     options: rows.map(({ id, label, pool }) => ({
       id,
       label: rows.some(row => row.id !== id && row.label === label)
-        ? label + ' · ' + pool.address.slice(0, 5) + '…' : label,
+        ? label + '  ' + pool.address.slice(0, 5) + '…' : label,
     })),
     defaults: catalog?.defaults ?? [],
     loading: requested && !catalog,
