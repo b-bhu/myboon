@@ -204,12 +204,51 @@ window.registerB('BActivity', root => {
   const stage=$('.stage'),main=$('main'),feed=$('#feed'),stream=$('.stream')
   const stack=[]
   let shown=timeline,pending,manual,failed=false
-  const context = e=>{
-    if(e.sectors?.length) return usd(e.metric.value)+' in '+text(e.window)+' turnover'
-    if(e.metric.unit==='rank'&&fact(e,'Turnover · 24h')) return text(fact(e,'Turnover · 24h'))+' in 24h turnover on '+venue(e)
-    if(rank(e)&&e.metric.unit==='usd') return usd(e.metric.value)+' in 24h turnover on '+venue(e)
-    if(fact(e,'Turnover since open')) return text(fact(e,'Turnover since open'))+' traded since opening'
-    return clean(e.summary)
+  function feedCopy(e) {
+    if(e.kind==='sectors' && e.sectors?.length && e.metric.unit==='usd')
+      return {title:clean(e.headline), value:usd(e.metric.value), label:text(e.window)+' turnover'}
+    if(e.kind==='discovery'){
+      const amount=fact(e,'Turnover · 24h')
+      const label='24h turnover on '+venue(e)
+      if(e.metric.unit==='rank' && amount && amount!=='Unavailable')
+        return {title:clean(e.headline),value:text(amount),label}
+      if(rank(e) && e.metric.unit==='usd' && e.window==='24h')
+        return {title:pair(e)+' trends '+text(rank(e))+' on Solana',value:usd(e.metric.value),label}
+      if(fact(e,'Turnover since open'))
+        return {title:pair(e)+' opens on '+venue(e),note:text(fact(e,'Turnover since open'))+' traded since opening'}
+    }
+    return {title:clean(e.headline),note:clean(e.summary)}
+  }
+  // Keep the latest position in the feed. A ticker alone never identifies a pool.
+  function feedGroups(items) {
+    const groups=[], matches=new Map()
+    for(const e of items) {
+      const copy=feedCopy(e)
+      const comparable=copy.value && (e.kind==='sectors' || (e.pool && e.mint && e.quoteMint && e.dex))
+      const key=comparable && JSON.stringify([fmt(e.observedAt,{dateStyle:'short'}),e.kind,e.signal,
+        e.pool,e.mint,e.quoteMint,e.dex,e.subject,e.headline,e.window,e.metric.label,e.metric.unit,e.attribution])
+      const group=key && matches.get(key)
+      if(group) group.push({e,...copy})
+      else {
+        const rows=[{e,...copy}]
+        groups.push(rows)
+        if(key) matches.set(key,rows)
+      }
+    }
+    return groups
+  }
+  function feedEntry(rows) {
+    const {e,title,note,value,label}=rows[0]
+    if(rows.length===1) return `<button class="single" ${eventLink(e)}>
+      <b>${title}</b>${tip}
+      <small>${note || value+' in '+label}</small><time>${time(e.observedAt)}</time>
+    </button>`
+    // Each endpoint opens its own observation. The headline opens the latest.
+    return `<div class="checks"><b>${title}${tip}</b><small>${label}</small>
+      <div class="readings">${rows.slice().reverse().map(row=>`
+        <button ${eventLink(row.e)} aria-label="${title}, ${label}, ${row.value} at ${time(row.e.observedAt)} IST">
+          <time>${time(row.e.observedAt)}</time><strong>${row.value}</strong>
+        </button>`).join(rows.length===2?arrow:'')}</div></div>`
   }
   function status() {
     const note=failed?'Refresh unavailable. Showing ':shown.partial?'Partial coverage as of ':'Updated '
@@ -223,13 +262,12 @@ window.registerB('BActivity', root => {
     archive.clear()
     for(const e of published) archive.set(e.id,e)
     let day=''
-    stream.innerHTML=page.items.map(e=>{
-      if(!archive.has(e.id)) archive.set(e.id,e)
-      const next=date(e.observedAt)
+    for(const e of page.items) if(!archive.has(e.id)) archive.set(e.id,e)
+    stream.innerHTML=feedGroups(page.items).map(rows=>{
+      const next=date(rows[0].e.observedAt)
       const heading=next===day?'':'<h3>'+next+' IST</h3>'
       day=next
-      return `${heading}<button ${eventLink(e)}><time>${time(e.observedAt)}</time>
-        <span><b>${clean(e.headline)}</b><small>${context(e)}</small></span>${tip}</button>`
+      return heading+feedEntry(rows)
     }).join('') || '<p>No observations in this sample.</p>'
     status()
   }
