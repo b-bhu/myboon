@@ -9,13 +9,35 @@ export const swapPreview = {
 };
 
 export function quotedUsdc(quote: SwapOrderResponse, now: number) {
-  if (quote.kind !== 'quote' || quote.transaction !== null || quote.taker !== null ||
+  return swapEstimate(quote, now)?.value ?? null;
+}
+
+function parseQuoteExpiry(timestamp: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z| ?[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/i.exec(timestamp);
+  if (!match) return NaN;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const calendar = new Date(0);
+  calendar.setUTCFullYear(year, month - 1, day);
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day) return NaN;
+  return Date.parse(timestamp);
+}
+
+export function swapEstimate(quote: SwapOrderResponse, now: number) {
+  if (!quote || quote.kind !== 'quote' || quote.transaction !== null || quote.taker !== null ||
+    ('signature' in quote && quote.signature != null) ||
     quote.inputMint !== swapPreview.inputMint || quote.outputMint !== swapPreview.outputMint ||
-    quote.inAmountAtomic !== swapPreview.amountAtomic || !/^\d+$/.test(quote.outAmountAtomic) ||
-    (quote.expiresAt !== null && !(Date.parse(quote.expiresAt) > now))) return null;
+    quote.inAmountAtomic !== swapPreview.amountAtomic || typeof quote.outAmountAtomic !== 'string' ||
+    !/^\d+$/.test(quote.outAmountAtomic)) return null;
+  if (quote.expiresAt !== null && typeof quote.expiresAt !== 'string') return null;
+  const expiresAt = quote.expiresAt === null ? null : parseQuoteExpiry(quote.expiresAt);
+  if (expiresAt !== null && !(expiresAt > now)) return null;
   const amount = Number(quote.outAmountAtomic);
   if (!Number.isSafeInteger(amount) || amount <= 0) return null;
-  return (amount / 1e6).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + ' USDC';
+  const value = (amount / 1e6).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + ' USDC';
+  return { value, expiresAt };
 }
 
 export function earnMetric(venue: EarnVenue, data: EarnResult) {
