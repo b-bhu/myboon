@@ -6,6 +6,7 @@ import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { fetchCalendar } from './calendar.api';
+import * as feedTrace from './feed-trace';
 import {
   calendarOccurrenceKey, calendarScheduledAt, peekCalendarReturn, refreshedOccurrence,
   restoredCalendarDay, saveCalendarReturn, takeCalendarReturn,
@@ -35,7 +36,15 @@ function ImpactPips({ filled }: { filled: number }) {
   );
 }
 
-type CalendarProps = { day?: string; eventId?: string; embedded?: boolean; active?: boolean; feedV5?: boolean };
+type CalendarProps = {
+  day?: string; eventId?: string; embedded?: boolean; active?: boolean; feedV5?: boolean;
+  traceSelected?: boolean; traceForeground?: boolean;
+};
+
+const readCalendarRange: typeof fetchCalendar = (...args) => {
+  if (!feedTrace?.withCalendarRead) return fetchCalendar(...args);
+  return feedTrace.withCalendarRead(args[0] === args[1] ? 'edge' : 'month', () => fetchCalendar(...args));
+};
 
 export default function CalendarScreen(props: CalendarProps = {}) {
   if (props.embedded && props.feedV5) {
@@ -54,7 +63,7 @@ export default function CalendarScreen(props: CalendarProps = {}) {
  * event list. One month of calendar events per fetch; days and times follow
  * the device's local zone.
  */
-function MonthScreen({ embedded = false, active = true, day, eventId }: CalendarProps) {
+function MonthScreen({ embedded = false, active = true, day, eventId, traceSelected = active, traceForeground = true }: CalendarProps) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const focused = useIsFocused();
@@ -188,13 +197,16 @@ function MonthScreen({ embedded = false, active = true, day, eventId }: Calendar
         selectDay={selectDay}
         openEvent={openEvent}
         refreshEvent={refreshEvent}
+        traceSelected={traceSelected && focused} traceForeground={traceForeground}
         onScrollY={(y) => { scrollY.current = y; }}
       />
     </View>
   );
 }
 
-function CalendarMonth({ monthDate, selectedDay: initialDay, active, focused, sheetEvent, closeEvent, captureStoryReturn, getScrollY, eventId, scroll, selectDay: onSelectDay, openEvent: onOpen, refreshEvent, onScrollY }: {
+function CalendarMonth({ monthDate, selectedDay: initialDay, active, focused, sheetEvent, closeEvent, captureStoryReturn, getScrollY, eventId, scroll, selectDay: onSelectDay, openEvent: onOpen, refreshEvent, onScrollY, traceSelected, traceForeground }: {
+  traceSelected: boolean;
+  traceForeground: boolean;
   monthDate: string;
   selectedDay: string;
   active: boolean;
@@ -216,10 +228,10 @@ function CalendarMonth({ monthDate, selectedDay: initialDay, active, focused, sh
     const subscription = AppState?.addEventListener?.('change', state => setForeground(state === 'active'));
     return () => subscription?.remove();
   }, []);
-  const fetchMonth = useCallback((signal: AbortSignal) => fetchCalendar(from, to, signal), [from, to]);
+  const fetchMonth = useCallback((signal: AbortSignal) => readCalendarRange(from, to, signal), [from, to]);
   const section = useFeedSection(fetchMonth, active, { calendar: {
     monthDate, initialDay, eventId, focused, foreground,
-    read: fetchCalendar, reconcile: reconcileReminders, onOpen, onSelectDay,
+    read: readCalendarRange, reconcile: reconcileReminders, onOpen, onSelectDay,
     sheetEvent, onClose: closeEvent, onRefresh: refreshEvent, onCapture: captureStoryReturn,
     scrollTo: (y) => {
       scroll.current?.scrollTo({ y, animated: false });
@@ -231,6 +243,11 @@ function CalendarMonth({ monthDate, selectedDay: initialDay, active, focused, sh
   const usable = !!data;
   const calendar = section.calendar!;
   const { selectedDay, selectDay, openEvent, dayEvents, warning } = calendar;
+  feedTrace?.useFeedTraceVisit?.({
+    route: 'calendar', selected: traceSelected, foreground: foreground && traceForeground,
+    loading: !usable && section.loading, failed: !usable && !!calendar.retryable,
+    empty: usable && !dayEvents.length && !!calendar.empty, gridReady: usable,
+  });
 
   // One instant per render so the today ring and event labels agree.
   const now = new Date();

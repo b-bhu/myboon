@@ -1,5 +1,6 @@
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import type { HeatmapInterval, TokenHeatmapResult } from './token-heatmap.types';
+import * as feedTrace from './feed-trace';
 
 const finiteOrNull = (value: unknown) => value === null || (typeof value === 'number' && Number.isFinite(value));
 const nonNegativeOrNull = (value: unknown) => finiteOrNull(value) && (value === null || (value as number) >= 0);
@@ -33,8 +34,19 @@ function isResult(payload: unknown, interval: HeatmapInterval): payload is Token
 }
 
 export async function fetchTokenHeatmap(interval: HeatmapInterval, signal?: AbortSignal): Promise<TokenHeatmapResult> {
-  const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/market/token-heatmap?interval=${interval}`, { signal });
-  const payload: unknown = await response.json();
-  if (isResult(payload, interval) && ((response.ok && payload.status !== 'unavailable') || (response.status === 503 && payload.status === 'unavailable'))) return payload;
-  throw new Error('Token heatmap could not be loaded. Try again.');
+  const feedRead = feedTrace?.startFeedRead?.('heatmap', signal);
+  const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/market/token-heatmap?interval=${interval}`,
+    { signal, feedRead, traceHttpBody: true });
+  try {
+    const payload: unknown = await response.json();
+    feedRead?.parsed();
+    if (isResult(payload, interval) && ((response.ok && payload.status !== 'unavailable') || (response.status === 503 && payload.status === 'unavailable'))) {
+      feedRead?.finish(payload.status === 'unavailable' ? 'rejected' : payload.tokens.length ? 'success' : 'empty');
+      return payload;
+    }
+    throw new Error('Token heatmap could not be loaded. Try again.');
+  } catch (error) {
+    feedRead?.finish(response.ok ? 'invalid' : 'rejected');
+    throw error;
+  }
 }

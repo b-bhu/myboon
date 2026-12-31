@@ -10,6 +10,8 @@ import type {
 import type { StoryDetail, StoryEvent, StoryPagination, StorySummary } from '@/features/feed/feed.types';
 import { parseLatestDestination, type LatestDestination } from '@/features/feed/legacy-latest';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
+import { startFeedRead, tileChartScope } from './feed-trace';
+export { beginFeedTrace, useFeedTraceVisit, readTileChart, tileChartConcurrency, type TraceAPI } from './feed-trace';
 
 interface StoriesResponse {
   stories: unknown;
@@ -38,23 +40,33 @@ export async function fetchStories(options?: { signal?: AbortSignal }): Promise<
 export async function fetchStoriesPage(options?: { signal?: AbortSignal; cursor?: string | null; ranked?: boolean }) {
   const discovery = options?.ranked ? '&discovery=ranked' : '';
   const suffix = options?.cursor ? '&cursor=' + encodeURIComponent(options.cursor) : '';
-  const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/stories?markets=spot${discovery}${suffix}`, { signal: options?.signal });
+  const url = `${resolveApiBaseUrl()}/stories?markets=spot${discovery}${suffix}`;
+  const feedRead = startFeedRead('stories', options?.signal);
+  const response = await fetchWithTimeout(url, { signal: options?.signal, feedRead });
   if (!response.ok) throw new Error(`Stories request failed (${response.status})`);
 
-  const payload = (await response.json()) as StoriesResponse;
-  if (!payload || !Array.isArray(payload.stories)) {
-    throw new Error('Invalid Stories response');
-  }
+  try {
+    const payload = (await response.json()) as StoriesResponse;
+    feedRead?.parsed();
+    if (!payload || !Array.isArray(payload.stories)) {
+      throw new Error('Invalid Stories response');
+    }
 
-  const stories = payload.stories.flatMap((value) => {
-    const story = parseStorySummary(value);
-    return story ? [story] : [];
-  });
-  const cursor = payload.nextCursor;
-  if (cursor != null && (!nonEmptyString(cursor) || cursor === options?.cursor)) throw new Error('Invalid Stories cursor');
-  const editionId = options?.ranked ? payload.editionId : undefined;
-  if (editionId != null && !nonEmptyString(editionId)) throw new Error('Invalid Stories edition');
-  return { stories, nextCursor: cursor ?? null, ...(editionId ? { editionId } : {}) };
+    const stories = payload.stories.flatMap((value) => {
+      const story = parseStorySummary(value);
+      return story ? [story] : [];
+    });
+    const cursor = payload.nextCursor;
+    if (cursor != null && (!nonEmptyString(cursor) || cursor === options?.cursor)) throw new Error('Invalid Stories cursor');
+    const editionId = options?.ranked ? payload.editionId : undefined;
+    if (editionId != null && !nonEmptyString(editionId)) throw new Error('Invalid Stories edition');
+    feedRead?.finish(stories.length ? 'success' : 'empty',
+      options?.ranked ? editionId ? 'rankedEdition' : 'rankedWithoutEdition' : 'legacy');
+    return { stories, nextCursor: cursor ?? null, ...(editionId ? { editionId } : {}) };
+  } catch (error) {
+    feedRead?.finish('invalid');
+    throw error;
+  }
 }
 
 export async function fetchStoryDetail(
@@ -65,25 +77,30 @@ export async function fetchStoryDetail(
 ): Promise<StoryDetail> {
   const safeLimit = Math.min(50, Math.max(1, Math.floor(limit)));
   const safeOffset = Math.min(10_000, Math.max(0, Math.floor(offset)));
-  const response = await fetchWithTimeout(
-    `${resolveApiBaseUrl()}/stories/${encodeURIComponent(storySlug)}?limit=${safeLimit}&offset=${safeOffset}&markets=spot`,
-    { signal: options?.signal },
-  );
+  const url = `${resolveApiBaseUrl()}/stories/${encodeURIComponent(storySlug)}?limit=${safeLimit}&offset=${safeOffset}&markets=spot`;
+  const feedRead = startFeedRead('detail', options?.signal);
+  const response = await fetchWithTimeout(url, { signal: options?.signal, feedRead });
   if (!response.ok) throw new StoryRequestError(response.status);
 
-  const payload = (await response.json()) as StoryDetailResponse;
-  const story = parseStorySummary(payload?.story, Array.isArray(payload?.events) && !payload.events.length);
-  if (!story || !Array.isArray(payload?.events)) {
-    throw new Error('Invalid Story response');
+  try {
+    const payload = (await response.json()) as StoryDetailResponse;
+    feedRead?.parsed();
+    const story = parseStorySummary(payload?.story, Array.isArray(payload?.events) && !payload.events.length);
+    if (!story || !Array.isArray(payload?.events)) {
+      throw new Error('Invalid Story response');
+    }
+
+    const events = payload.events.flatMap((value) => {
+      const event = parseStoryEvent(value);
+      return event ? [event] : [];
+    });
+    const pagination = parseStoryPagination(payload.pagination, story, events.length, safeLimit, safeOffset);
+    feedRead?.finish(events.length ? 'success' : 'empty');
+    return { story, events, pagination };
+  } catch (error) {
+    feedRead?.finish('invalid');
+    throw error;
   }
-
-  const events = payload.events.flatMap((value) => {
-    const event = parseStoryEvent(value);
-    return event ? [event] : [];
-  });
-  const pagination = parseStoryPagination(payload.pagination, story, events.length, safeLimit, safeOffset);
-
-  return { story, events, pagination };
 }
 
 const latestUuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -109,16 +126,23 @@ export async function fetchStoryItem(slug: string, entityId: string, requestedId
 export async function fetchStoryItemResponse(slug: string, entityId: string, requestedId: string, signal: AbortSignal) {
   const itemId = requestedId.toLowerCase();
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(itemId)) throw new StoryRequestError(404);
-  const response = await fetchWithTimeout(
-    resolveApiBaseUrl() + '/stories/' + encodeURIComponent(slug) + '/items/' + encodeURIComponent(itemId),
-    { signal },
-  );
+  const url = resolveApiBaseUrl() + '/stories/' + encodeURIComponent(slug) + '/items/' + encodeURIComponent(itemId);
+  const feedRead = startFeedRead('item', signal);
+  const response = await fetchWithTimeout(url, { signal, feedRead });
   if (!response.ok) throw new StoryRequestError(response.status);
-  const payload: unknown = await response.json();
-  if (!isRecord(payload) || payload.storySlug !== slug || payload.entityId !== entityId) throw new StoryRequestError(404);
-  const item = parseStoryEvent(payload.item);
-  if (!item || item.itemId !== itemId) throw new StoryRequestError(404);
-  return { item, currentAssets: parseStoryAssets(payload.currentAssets, Date.now()) };
+  try {
+    const payload: unknown = await response.json();
+    feedRead?.parsed();
+    if (!isRecord(payload) || payload.storySlug !== slug || payload.entityId !== entityId) throw new StoryRequestError(404);
+    const item = parseStoryEvent(payload.item);
+    if (!item || item.itemId !== itemId) throw new StoryRequestError(404);
+    const currentAssets = parseStoryAssets(payload.currentAssets, Date.now());
+    feedRead?.finish('success');
+    return { item, currentAssets };
+  } catch (error) {
+    feedRead?.finish('invalid');
+    throw error;
+  }
 }
 
 function parseStoryPagination(
@@ -297,31 +321,46 @@ function isoOrNull(value: unknown): string | null {
 /** Read the exact instrument used by the quote, cache and marker window. */
 export async function fetchStoryMarketCandles(
   symbol: string,
-  options?: { readonly signal?: AbortSignal; interval?: string; count?: number },
+  options?: { readonly signal?: AbortSignal; interval?: string; count?: number; tracePurpose?: 'tileCandles' | 'detailChart'; traceScope?: object },
 ): Promise<MarketCandle[]> {
   const spot = symbol.startsWith('coin:');
   const path = spot ? '/market/story-candles?instrumentId=' : '/market/hyperliquid/candles?symbol=';
-  const response = await fetchWithTimeout(
-    `${resolveApiBaseUrl()}${path}${encodeURIComponent(symbol)}&interval=${options?.interval ?? '1h'}&count=${options?.count ?? 24}`,
-    { signal: options?.signal },
-  );
+  const url = `${resolveApiBaseUrl()}${path}${encodeURIComponent(symbol)}&interval=${options?.interval ?? '1h'}&count=${options?.count ?? 24}`;
+  const feedRead = options && 'traceScope' in options && options.traceScope !== tileChartScope()
+    ? undefined : startFeedRead(options?.tracePurpose === 'tileCandles' ? 'tileCandles' : 'detailChart', options?.signal);
+  const response = await fetchWithTimeout(url, { signal: options?.signal, feedRead });
   if (!response.ok) throw new Error(`Candles request failed (${response.status})`);
 
-  const payload = (await response.json()) as { symbol: string; interval: string; candles: MarketCandle[] } | null;
-  if (!payload || !Array.isArray(payload.candles)) {
-    throw new Error('Invalid Candles response');
+  try {
+    const payload = (await response.json()) as { symbol: string; interval: string; candles: MarketCandle[] } | null;
+    feedRead?.parsed();
+    if (!payload || !Array.isArray(payload.candles)) {
+      throw new Error('Invalid Candles response');
+    }
+    if (payload.symbol !== symbol || payload.interval !== (options?.interval ?? '1h')) throw new Error('Wrong instrument');
+    feedRead?.finish(payload.candles.length ? 'success' : 'empty');
+    return payload.candles;
+  } catch (error) {
+    feedRead?.finish('invalid');
+    throw error;
   }
-  if (payload.symbol !== symbol || payload.interval !== (options?.interval ?? '1h')) throw new Error('Wrong instrument');
-  return payload.candles;
 }
 
 /** Passive quote refresh reads just the linked coins, without reloading the Story or its timeline. */
 export async function fetchStoryQuotes(keys: string[], signal: AbortSignal) {
-  const response = await fetchWithTimeout(
-    `${resolveApiBaseUrl()}/market/snapshots?assets=${encodeURIComponent(keys.join(','))}`, { signal });
+  const url = `${resolveApiBaseUrl()}/market/snapshots?assets=${encodeURIComponent(keys.join(','))}`;
+  const feedRead = startFeedRead('price', signal);
+  const response = await fetchWithTimeout(url, { signal, feedRead });
   if (!response.ok) throw new Error(`Story prices unavailable (${response.status})`);
-  const data = await response.json() as { items?: unknown };
-  if (!Array.isArray(data?.items)) throw new Error('Invalid Story quotes');
+  let data: { items?: unknown };
+  try {
+    data = await response.json() as { items?: unknown };
+    feedRead?.parsed();
+    if (!Array.isArray(data?.items)) throw new Error('Invalid Story quotes');
+  } catch (error) {
+    feedRead?.finish('invalid');
+    throw error;
+  }
   const prices = new Map<string, Pick<StoryMarket, 'price' | 'asOf' | 'change24hPct'>>();
   for (const item of data.items) {
     if (!isRecord(item) || item.stale !== false || !nonEmptyString(item.assetKey) || !keys.includes(item.assetKey)) continue;
@@ -331,6 +370,7 @@ export async function fetchStoryQuotes(keys: string[], signal: AbortSignal) {
       prices.set('coin:' + item.assetKey, { price, asOf, change24hPct: finiteOrNull(item.change24hPct) });
     }
   }
+  feedRead?.finish(prices.size ? 'success' : 'empty');
   return prices;
 }
 
@@ -482,13 +522,32 @@ export async function fetchMarkers(slug: string, instrumentId: string, from: str
   const seen = new Set<string>();
   const markers = new Map<string, StoryMarker>();
   do {
-    const response = await fetchWithTimeout(resolveApiBaseUrl() + '/stories/' + encodeURIComponent(slug) + '/markers?' + query, { signal });
+    const url = resolveApiBaseUrl() + '/stories/' + encodeURIComponent(slug) + '/markers?' + query;
+    const feedRead = startFeedRead('markers', signal);
+    const response = await fetchWithTimeout(url, { signal, feedRead });
     if (!response.ok) throw new Error('Markers unavailable');
-    const page: { items: StoryMarker[]; nextCursor: string | null } = await response.json();
+    let page: { items: StoryMarker[]; nextCursor: string | null };
+    try {
+      page = await response.json();
+      feedRead?.parsed();
+      if (!Array.isArray(page?.items) || (page.nextCursor && seen.has(page.nextCursor))) feedRead?.finish('invalid');
+    } catch (error) {
+      feedRead?.finish('invalid');
+      throw error;
+    }
     if (signal.aborted) throw new Error('Marker request canceled');
-    for (const marker of page.items) {
-      if (marker.id && marker.text && Date.parse(marker.occurredAt) >= Date.parse(from) && Date.parse(marker.occurredAt) < Date.parse(to))
-        markers.set(marker.id, marker);
+    let accepted = false;
+    try {
+      for (const marker of page.items) {
+        if (marker.id && marker.text && Date.parse(marker.occurredAt) >= Date.parse(from) && Date.parse(marker.occurredAt) < Date.parse(to)) {
+          markers.set(marker.id, marker);
+          accepted = true;
+        }
+      }
+      feedRead?.finish(accepted ? 'success' : 'empty');
+    } catch (error) {
+      feedRead?.finish('invalid');
+      throw error;
     }
     if (!page.nextCursor) break;
     if (seen.has(page.nextCursor)) throw new Error('Bad continuation');

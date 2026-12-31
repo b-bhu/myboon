@@ -6,8 +6,8 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-nativ
 import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
 import { fetchStoryMarketCandles } from '../stories.api';
-import { closedWindow } from '../story-chart-cache';
-import { storyRanges } from '../story-markers';
+import * as feedTrace from '../feed-trace';
+import { closedSparkWindow } from '../story-chart-cache';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import { storyAge, storyCountLabel, storyHref } from '../feed-stories';
 import { dropStaleMarketPrices } from '../feed-section-cache';
@@ -152,14 +152,27 @@ function LegacyMosaic({ stories, now, active = true, revision = 0, onOpen, resto
   const version = revision + ':' + Math.floor(now.getTime() / 3600000) + ':' + symbols;
   const [cache, setCache] = useState<{ version: string; sparks: Record<string, number[]> }>();
   const sparks = cache?.version === version ? cache.sparks : {};
+  const requestedVersion = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!active || !symbols || cache?.version === version) return;
+    if (!active || !symbols) {
+      requestedVersion.current = undefined;
+      return;
+    }
+    if (cache?.version === version) {
+      if (requestedVersion.current !== version) {
+        for (const symbol of symbols.split('|')) {
+          if (cache.sparks[symbol]?.length) feedTrace?.feedTraceDecision?.('tileCandles', 'cache');
+        }
+      }
+      requestedVersion.current = version;
+      return;
+    }
+    requestedVersion.current = version;
     const controller = new AbortController();
-    const hourly = storyRanges.find(range => range.interval === '1h')!;
     void Promise.all(symbols.split('|').map(async symbol => {
       try {
-        const candles = await fetchStoryMarketCandles(symbol, { signal: controller.signal, count: 25 });
-        const { candles: closed } = closedWindow(candles, { ...hourly, count: 24 }, Date.now(), symbol.startsWith('coin:'));
+        const candles = await fetchStoryMarketCandles(symbol, { signal: controller.signal, count: 25, tracePurpose: 'tileCandles' });
+        const { candles: closed } = closedSparkWindow(candles, Date.now(), symbol.startsWith('coin:'));
         return [symbol, closed.map(candle => candle.close)] as const;
       } catch {
         return [symbol, []] as const;

@@ -3,6 +3,7 @@ import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import type { ActivityKind, ActivityEvent, ActivityPage } from '@myboon/shared/activity-engine';
 import { acceptTimeline, type TimelineState } from './activity-data';
+import * as feedTrace from './feed-trace';
 
 export const filters = ['all', 'trades', 'wallets', 'liquidity', 'discovery', 'sectors', 'macro'] as const;
 export type Filter = ActivityKind | 'all';
@@ -28,18 +29,32 @@ function validEvent(e: ActivityEvent): boolean {
       (Number.isFinite(p.previousSellPct) && p.previousSellPct >= 0 && p.previousSellPct <= 100)));
 }
 
-async function request(path: string, signal: AbortSignal) {
-  return fetchWithTimeout(resolveApiBaseUrl() + '/market/activity/' + path, { signal });
+async function request(path: string, signal: AbortSignal, feedRead?: feedTrace.FeedRead) {
+  return fetchWithTimeout(resolveApiBaseUrl() + '/market/activity/' + path, { signal, feedRead, traceHttpBody: true });
 }
 
 export async function readEvent(id: string, signal: AbortSignal): Promise<ActivityEvent | null> {
   if (!validId(id)) throw Error('Invalid event');
-  const response = await request('events/' + id, signal);
-  if (response.status === 404 || response.status === 410) return null;
-  if (!response.ok) throw Error('Event unavailable');
-  const event = await response.json();
-  if (!validEvent(event) || event.id !== id) throw Error('Invalid response');
-  return event;
+  const feedRead = feedTrace?.startFeedRead?.('report', signal);
+  const response = await request('events/' + id, signal, feedRead);
+  if (response.status === 404 || response.status === 410) {
+    feedRead?.finish('empty');
+    return null;
+  }
+  if (!response.ok) {
+    feedRead?.finish('rejected');
+    throw Error('Event unavailable');
+  }
+  try {
+    const event = await response.json();
+    feedRead?.parsed();
+    if (!validEvent(event) || event.id !== id) throw Error('Invalid response');
+    feedRead?.finish('success');
+    return event;
+  } catch (error) {
+    feedRead?.finish('invalid');
+    throw error;
+  }
 }
 
 export function useActivityTimeline(active: boolean, reading: { current: boolean }, inDetail: { current: boolean }) {
@@ -57,25 +72,30 @@ export function useActivityTimeline(active: boolean, reading: { current: boolean
       error: old.error === 'legacy' ? old.error : undefined }));
     const query = [kind !== 'all' && 'kind=' + kind, cursor && 'cursor=' + encodeURIComponent(cursor)]
       .filter(Boolean).join('&');
+    const feedRead = feedTrace?.startFeedRead?.('timeline', signal);
     try {
-      const response = await request('timeline' + (query ? '?' + query : ''), signal);
+      const response = await request('timeline' + (query ? '?' + query : ''), signal, feedRead);
       if (signal.aborted) return;
       if (!response.ok) {
+        feedRead?.finish('rejected');
         set(old => ({ ...old, loading: undefined,
           error: response.status === 404 && !old.page ? 'legacy'
             : cursor ? response.status === 410 ? 'expired' : 'more' : 'retry' }));
         return;
       }
       const page: ActivityPage = await response.json();
+      feedRead?.parsed();
       if (signal.aborted) return;
       if (!date(page.asOf) || typeof page.partial !== 'boolean' || !Array.isArray(page.items)
         || !page.items.every(e => validEvent(e) && (kind === 'all' || kind === e.kind))
         || (page.nextCursor !== null && (!nonempty(page.nextCursor) || cursor === page.nextCursor))) {
         throw Error('Invalid activity page');
       }
+      feedRead?.finish(page.items.length ? 'success' : 'empty');
       const defer = inDetail.current || (reading.current && !reload);
       set(old => acceptTimeline(old, page, kind === 'all', defer, cursor));
     } catch {
+      feedRead?.finish(signal.aborted ? 'aborted' : 'invalid');
       if (!signal.aborted) set(old => ({ ...old, loading: undefined, error: cursor ? 'more' : 'retry' }));
     } finally {
       if (current.current === controller) current.current = null;
