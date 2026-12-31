@@ -40,9 +40,17 @@ export interface CalendarView {
 }
 
 function verified(result: CalendarResult) {
-  return result.status === 'ready' && result.stale === false && result.partial === false &&
-    ['economic', 'earnings'].every(type => result.sources.some(source =>
-      source.type === type && source.status === 'ready' && source.invalidEvents === 0));
+  return result.status === 'ready' &&
+    (result.stale === undefined || result.stale === false) &&
+    (result.partial === undefined || result.partial === false) &&
+    Array.isArray(result.sources) && ['economic', 'earnings'].every(type => result.sources.some(source =>
+      source?.type === type && source.status === 'ready' && source.invalidEvents === 0));
+}
+
+function verifiedBoundary(result: CalendarResult, day: string) {
+  return result.stale === false && result.partial === false && verified(result) &&
+    result.range.from === day && result.range.to === day && result.range.timeZone === 'UTC' &&
+    validBoundaryEvents(result, day);
 }
 
 function validBoundaryEvents(result: CalendarResult, day: string) {
@@ -97,17 +105,22 @@ export function useCalendarMonth(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
+  const settledMonth = useRef<{ from: string; linkRevision: number } | null>(null);
   const latest = useRef(options);
   const [localDay, setLocalDay] = useState(() => options
     ? restoredCalendarDay(peekCalendarReturn(), options.initialDay) : '');
   const [localSheet, setLocalSheet] = useState<CalendarEvent | null>(null);
   const [lastEventId, setLastEventId] = useState(options?.eventId);
   const [pending, setPending] = useState(options?.eventId);
-  // Only a changed input can rearm a consumed or manually cancelled link.
+  const [linkRevision, setLinkRevision] = useState(0);
+  const [publishedLinkRevision, setPublishedLinkRevision] = useState(0);
+  // A new link can refer to an occurrence added since the retained schedule was read.
   if (lastEventId !== options?.eventId) {
     setLastEventId(options?.eventId);
     setPending(options?.eventId);
+    if (options?.eventId && data) setLinkRevision(linkRevision + 1);
   }
+  const awaitingLinkRead = !!pending && publishedLinkRevision !== linkRevision;
   const awaitingReturn = useRef(!!options && !!peekCalendarReturn());
   const departing = useRef(false);
   const selectedDay = options?.onSelectDay ? options.initialDay : localDay;
@@ -130,15 +143,23 @@ export function useCalendarMonth(
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    settledMonth.current = null;
     const { signal } = controller;
     setLoading(!silent);
+    let pendingEdges = 2;
     let main: CalendarResult | null = null;
     let left: CalendarResult | null = null;
     let right: CalendarResult | null = null;
+    const markSettled = () => {
+      if (!signal.aborted && request.current === controller && main && pendingEdges === 0) {
+        settledMonth.current = { from, linkRevision };
+      }
+    };
     const publish = () => {
       if (signal.aborted || request.current !== controller || !main) return;
       const next = mergeMonth(main, left, right);
       setData(next);
+      setPublishedLinkRevision(linkRevision);
       setError(null);
       setLoading(false);
       if (verified(next)) latest.current?.reconcile?.(next);
@@ -146,13 +167,15 @@ export function useCalendarMonth(
     const edge = async (day: string, side: 'left' | 'right') => {
       try {
         const result = await current.read(day, day, signal);
-        if (signal.aborted || !verified(result) || result.range.from !== day ||
-          result.range.to !== day || result.range.timeZone !== 'UTC' || !validBoundaryEvents(result, day)) return;
+        if (signal.aborted || !verifiedBoundary(result, day)) return;
         if (side === 'left') left = result;
         else right = result;
         publish();
       } catch {
         // An unconfirmed UTC day cannot establish absence or fail the month.
+      } finally {
+        pendingEdges -= 1;
+        markSettled();
       }
     };
     try {
@@ -164,26 +187,29 @@ export function useCalendarMonth(
       if (result.status === 'unavailable') throw new Error('Calendar unavailable');
       main = result;
       publish();
+      markSettled();
     } catch (cause) {
       if (signal.aborted) return;
       controller.abort();
       setLoading(false);
       setError(cause instanceof Error ? cause.message : 'Calendar unavailable');
     }
-  }, [enabled, fetchMain, from, to]);
+  }, [enabled, fetchMain, from, to, linkRevision]);
 
   useLayoutEffect(() => {
     if (!monthDate) return;
-    if (enabled) void load();
-    else setLoading(false);
+    // Ordinary tab returns reuse settled data. A new link needs a fresh generation.
+    const settled = settledMonth.current;
+    if (enabled && (settled?.from !== from || settled.linkRevision !== linkRevision)) void load();
+    else if (!enabled) setLoading(false);
     return () => {
       request.current?.abort();
       request.current = null;
     };
-  }, [enabled, load, monthDate]);
+  }, [enabled, load, monthDate, from, linkRevision]);
 
   const cancelStoryReturn = useCallback(() => {
-    if (!awaitingReturn.current || departing.current) return;
+    if (!awaitingReturn.current || departing.current || !latest.current?.focused) return;
     awaitingReturn.current = false;
     takeCalendarReturn();
   }, []);
@@ -224,7 +250,7 @@ export function useCalendarMonth(
   }, [selectedDay, sheetEvent]);
 
   const warning = warningFor(data, error, selectedDay, from, to);
-  const linked = pending ? data?.events.find(event => event.id === pending) : undefined;
+  const linked = pending && !awaitingLinkRead ? data?.events.find(event => event.id === pending) : undefined;
   const focused = options?.focused;
   useEffect(() => {
     if (!enabled || !focused || !data || departing.current) return;
@@ -251,6 +277,12 @@ export function useCalendarMonth(
       return;
     }
     if (!sheetEvent) return;
+    if (pending && sheetEvent.id !== pending) {
+      // A replacement link supersedes the previous sheet without consuming the link.
+      close();
+      return;
+    }
+    if (pending && (awaitingLinkRead || warning)) return;
     const next = refreshedOccurrence(sheetEvent, data);
     if (next === sheetEvent) return;
     if (!next && (warningFor(data, error, eventLocalDate(sheetEvent), from, to) ||
@@ -258,10 +290,10 @@ export function useCalendarMonth(
     if (latest.current?.onRefresh) latest.current.onRefresh(data);
     else if (next) openEvent(next);
     else close();
-  }, [enabled, focused, data, error, linked, sheetEvent, from, to, openEvent, selectDay, close]);
+  }, [enabled, focused, data, error, linked, pending, awaitingLinkRead, warning, sheetEvent, from, to, openEvent, selectDay, close]);
 
   const dayEvents = data ? eventsByDay(data.events)[selectedDay] ?? [] : [];
-  const definitive = enabled && !!data && !warning;
+  const definitive = enabled && !!data && !warning && !awaitingLinkRead;
   const calendar: CalendarView | undefined = options ? {
     selectedDay, selectDay, dayEvents, warning,
     unavailable: definitive && !!pending && !linked,

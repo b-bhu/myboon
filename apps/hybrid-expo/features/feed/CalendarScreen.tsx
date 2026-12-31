@@ -102,7 +102,7 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
     });
   }, [selectedDay]);
   const goToDay = (date: string) => {
-    if (peekCalendarReturn()) takeCalendarReturn();
+    if (focused && peekCalendarReturn()) takeCalendarReturn();
     selectDay(date);
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
