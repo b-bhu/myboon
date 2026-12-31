@@ -3,6 +3,8 @@ import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { semantic, tokens } from '@/theme';
 import { formatUsdCompact } from '@/lib/format';
+import { useOddsFormat } from '@/hooks/useOddsFormat';
+import { formatPreviewOdds } from './previewOdds';
 import type { UpDownRound } from './polymarket.api';
 import { currentStatus, verifiedScore, type Preview } from './catalog/discoverHome';
 
@@ -25,10 +27,6 @@ function localDate(ms: number) {
   return new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-function percent(price: number | null) {
-  return price !== null && Number.isFinite(price) ? Math.round(price * 100) + '%' : 'Unavailable';
-}
-
 function PricePair({ left, right }: { left: number | null; right: number | null }) {
   const valid = left !== null && right !== null && left + right > 0;
   return valid ? (
@@ -49,9 +47,11 @@ export function DiscoverCard({ item, league, prices, now, connected, width, onOp
   onOpen: Open;
 }) {
   const trigger = useRef<View>(null);
-  const sides = item.outcomes.map(outcome => ({
-    ...outcome, price: Object.hasOwn(prices, outcome.asset) ? prices[outcome.asset] : outcome.price,
-  }));
+  const { format } = useOddsFormat();
+  const sides = item.outcomes.map(outcome => {
+    const price = Object.hasOwn(prices, outcome.asset) ? prices[outcome.asset] : outcome.price;
+    return { ...outcome, price, odds: formatPreviewOdds(connected ? price : null, format) };
+  });
   const game = item.type === 'match';
   const status = game && currentStatus(item, now, connected);
   const date = game ? status === 'live'
@@ -61,7 +61,7 @@ export function DiscoverCard({ item, league, prices, now, connected, width, onOp
   const sport = league || (game ? item.sport.toUpperCase() : item.category);
   const title = game ? sides[0].label + ' versus ' + sides[sides.length - 1].label : item.title;
   const volume = item.volume !== null ? formatUsdCompact(item.volume) + ' in 24h' : '';
-  const spoken = [title, sport, date, ...sides.map(o => o.label + ' ' + percent(o.price)), volume].filter(Boolean);
+  const spoken = [title, sport, date, ...sides.map(o => o.label + ' ' + o.odds), volume].filter(Boolean);
   return (
     <Pressable
       ref={trigger}
@@ -81,7 +81,7 @@ export function DiscoverCard({ item, league, prices, now, connected, width, onOp
             <View style={outcome.label === 'Draw' ? s.draw : s.side} key={outcome.asset}>
               {outcome.label !== 'Draw' && <Mark uri={outcome.logo} name={outcome.label} />}
               <Text style={outcome.label === 'Draw' ? s.muted : s.team}>{outcome.label}</Text>
-              <Text style={[s.value, outcome.label === 'Draw' && s.neutral]}>{percent(outcome.price)}</Text>
+              <Text style={[s.value, outcome.label === 'Draw' && s.neutral]}>{outcome.odds}</Text>
             </View>
           ))}
         </View>
@@ -92,8 +92,8 @@ export function DiscoverCard({ item, league, prices, now, connected, width, onOp
             <Text style={[s.title, width ? s.large : null]}>{item.title}</Text>
           </View>
           <View style={s.meta}>
-            <Text style={s.yes}>Yes  {percent(sides[0].price)}</Text>
-            <Text style={s.no}>No  {percent(sides[1].price)}</Text>
+            <Text style={s.yes}>Yes  {sides[0].odds}</Text>
+            <Text style={s.no}>No  {sides[1].odds}</Text>
           </View>
           <PricePair left={sides[0].price} right={sides[1].price} />
         </>
@@ -118,8 +118,9 @@ export function DiscoverRound({ round, width, remaining, chart, onOpen }: {
   const trigger = useRef<View>(null);
   const spot = money(round.currentPrice);
   const target = money(round.priceToBeat);
-  const up = percent(round.upPrice);
-  const down = percent(round.downPrice);
+  const { format } = useOddsFormat();
+  const up = formatPreviewOdds(round.upPrice, format);
+  const down = formatPreviewOdds(round.downPrice, format);
   return (
     <Pressable
       ref={trigger}

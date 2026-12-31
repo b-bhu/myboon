@@ -9,6 +9,8 @@ import {
   AccessibilityInfo, findNodeHandle, Pressable, StyleSheet, Text, View,
 } from 'react-native';
 import { formatUsdCompact } from '@/lib/format';
+import { useOddsFormat } from '@/hooks/useOddsFormat';
+import { formatPreviewOdds } from './previewOdds';
 import { semantic, tokens } from '@/theme';
 import type { BinaryDetail } from './catalog/details';
 import { binarySelection } from './catalog/selection';
@@ -40,6 +42,7 @@ const preview = { blocking: true, title: 'Preview only', message: 'You can revie
 
 export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
   const openDraft = useAccessDraft();
+  const { format } = useOddsFormat();
   const [panel, setPanel] = useState<'Chart' | 'Order book'>('Chart');
   const [side, setSide] = useState(detail.initial);
   const [range, setRange] = useState<OddsRange>('1D');
@@ -111,8 +114,12 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
   const winners = row?.winners?.some(o => o.assetId === inspected.target?.assetId) ? row.winners : undefined;
   const comparison = winners ?? sides;
   const compared = comparing && comparison.length > 1;
-  const rowStatus = status === 'Open' && outcomes[0].probability != null
-    ? percent(outcomes[0].probability) + '% ' + outcomes[0].label : status;
+  const available = read === 'ready' && stream.status !== 'degraded' &&
+    (status !== 'Open' || stream.status === 'live');
+  const odds = outcomes.map(o => formatPreviewOdds(available ? o.probability : null, format, 2, ''));
+  const descriptions = odds.map(value => value
+    ? value + (format === 'probability' ? ' chance' : '') : 'Chance unavailable');
+  const rowStatus = status === 'Open' && odds[0] ? odds[0] + ' ' + outcomes[0].label : status;
   return (
     <View style={[styles.body, row && styles.ladder]}>
       {row && (
@@ -165,11 +172,12 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
       <View style={styles.row} accessibilityRole="tablist">
         {outcomes.map((o, i) => (
           <Pressable key={o.side} accessibilityRole="tab" accessibilityState={{ selected: o.side === side }}
-            accessibilityLabel={'Inspect ' + o.label} onPress={() => { compare(false); setSide(o.side); }}
+            accessibilityLabel={'Inspect ' + o.label} accessibilityValue={{ text: descriptions[i] }}
+            onPress={() => { compare(false); setSide(o.side); }}
             style={[styles.tab, o.side === side && styles.selected]}>
             <Text style={styles.label}>{o.label}</Text>
             <Text style={[styles.probability, { color: i === 0 ? semantic.sentiment.positive : semantic.sentiment.negative }]}>
-              {o.probability != null ? percent(o.probability) + '% chance' : 'Chance unavailable'}
+              {descriptions[i]}
             </Text>
           </Pressable>
         ))}

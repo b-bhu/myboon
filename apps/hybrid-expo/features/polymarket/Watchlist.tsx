@@ -9,6 +9,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppTopBar, AppTopBarIconButton, AppTopBarTitle } from '@/components/AppTopBar';
 import { ActionTray } from '@/components/ui/ActionTray';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
+import { useOddsFormat } from '@/hooks/useOddsFormat';
+import { formatPreviewOdds } from './previewOdds';
 import { semantic, tokens } from '@/theme';
 import { fetchRoundPage } from './catalog/crypto';
 import { readResolution } from './catalog/marketRules';
@@ -29,7 +31,6 @@ const reads: WatchReads = {
   windows: async (series, signal, now) => (await fetchRoundPage(series, false, signal, undefined, now)).rows,
 };
 const tabs = ['Active', 'Resolved', 'Searches'] as const;
-const percent = (p: number) => Number((p * 100).toFixed(2)) + '%';
 const labelOf = (save: WatchSave) => save.kind === 'rolling' ? 'Current round' : save.label;
 
 function useWatchRows(items: WatchSave[] | undefined) {
@@ -106,6 +107,9 @@ function Row({ row, manage, retry, remember }: {
   remember: (node: View | null) => void;
 }) {
   const { save, chance, delta, round, stale } = row;
+  const { format } = useOddsFormat();
+  const odds = formatPreviewOdds(stale ? null : chance, format, 2, '');
+  const value = odds ? odds + (format === 'probability' ? ' chance' : '') : 'Chance unavailable';
   const status = stale && row.status === 'Live' ? 'Checking current round' : row.status;
   const router = useRouter();
   const trigger = useRef<View>(null);
@@ -124,14 +128,14 @@ function Row({ row, manage, retry, remember }: {
   return <View style={s.line}>
     <Pressable ref={openRef} accessibilityRole="button" style={s.details} onPress={open}
       accessibilityLabel={'Open ' + name + ' for ' + save.title}
-      accessibilityValue={{ text: [stale && 'Stale', status, chance != null && percent(chance),
+      accessibilityValue={{ text: [stale && 'Stale', status, save.kind === 'outcome' && !row.final && value,
         delta != null && delta + ' percentage points since saving'].filter(Boolean).join(', ') }}>
       {save.kind === 'outcome' && save.question !== save.title && <Text style={s.meta}>{save.question}</Text>}
       <Text style={s.title}>{name}</Text>
       <Text style={s.meta}>{stale ? 'Stale   ' : ''}{status}</Text>
       {round && !stale && <Text style={s.meta}>Ends {new Date(round.end).toUTCString()}</Text>}
       {save.kind === 'outcome' && !row.final && <>
-        <Text style={s.value}>{chance == null ? 'Chance unavailable' : percent(chance) + ' chance'}</Text>
+        <Text style={s.value}>{value}</Text>
         <Text style={[s.meta, delta != null && !stale && delta !== 0 &&
           { color: delta > 0 ? semantic.sentiment.positive : semantic.sentiment.negative }]}>
           {delta == null ? 'Change unavailable' : (delta > 0 ? '+' : '') + delta + ' pp since saving'}
@@ -156,6 +160,7 @@ export function Watchlist(props: Props) {
 
 function WatchBody({ walletKey, onBack, onDiscover, dismissPanel }: Props) {
   const insets = useSafeAreaInsets();
+  const { format } = useOddsFormat();
   const [tab, setTab] = useState<typeof tabs[number]>('Active');
   const [category, setCategory] = useState('All');
   const [sort, setSort] = useState<Sort>('Recently saved');
@@ -270,7 +275,7 @@ function WatchBody({ walletKey, onBack, onDiscover, dismissPanel }: Props) {
           <Text style={s.title}>{chosen.title}</Text>
           <Text style={s.meta}>Saved {new Date(chosen.at).toUTCString()}</Text>
           {chosen.kind === 'outcome' && <Text style={s.meta}>{chosen.baseline == null ? 'No starting chance available'
-            : 'Saved at ' + percent(chosen.baseline)}</Text>}
+            : 'Saved at ' + formatPreviewOdds(chosen.baseline, format, 2)}</Text>}
           {chosen.kind === 'outcome' && <>
             <WatchAction label={existing ? 'Edit alert' : 'Set alert'} disabled={list.saving} press={() => edit(chosen)} />
             {existing && <Text style={s.meta}>Removing this save keeps its alert.</Text>}

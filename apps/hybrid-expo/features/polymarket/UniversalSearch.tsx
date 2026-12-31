@@ -18,6 +18,8 @@ import { FinderControls, type Panel } from './FinderControls';
 import { defaults, needsBooks, orderGroups, type Milestone } from './catalog/marketFinder';
 import type { FinderCriteria, SavedSearch } from './catalog/savedSearches';
 import { CalendarResults, shortcuts } from './CalendarResults';
+import { useOddsFormat } from '@/hooks/useOddsFormat';
+import { formatPreviewOdds } from './previewOdds';
 
 type Props = {
   visible: boolean;
@@ -217,6 +219,7 @@ export function SearchResults({ criteria, onInspect, broaden, broad, landing, po
   broad: boolean;
   landing: React.ReactNode;
 }) {
+  const { format } = useOddsFormat();
   const [page, setPage] = useState<Page>({ groups: [], pending: true, failed: false });
   const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -371,23 +374,28 @@ export function SearchResults({ criteria, onInspect, broaden, broad, landing, po
                     Number.isFinite(line.closeTime) ? new Date(line.closeTime).toUTCString() : ''].filter(Boolean).join('   ')}
                 </Text>}
                 <View style={styles.wrap}>
-                  {line.choices.map(({ target, label, probability, quote }, i) => (
+                  {line.choices.map(({ target, label, probability, quote }, i) => {
+                    const price = stale || item.failed || busy === item.id ? null : probability;
+                    const odds = !target ? 'Unavailable' : formatPreviewOdds(price, format, 2, '');
+                    const value = format === 'probability' && target && odds && price != null
+                      ? price.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 2 }) : odds;
+                    return (
                     <Pressable key={target?.assetId ?? i} disabled={!target} accessibilityState={{ disabled: !target }}
                       accessibilityRole="button" accessibilityLabel={'Inspect ' + line.label + ', ' + label}
+                      accessibilityValue={{ text: value || 'Unavailable' }}
                       onPress={event => {
                         if (!target) return;
                         invoker.current = event.currentTarget as View;
                         onInspect(target);
                       }} style={styles.chip}>
-                      <Text style={target ? styles.label : styles.meta}>{label} {target
-                        ? probability != null && !stale && !item.failed
-                          ? probability.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 2 }) : '' : 'Unavailable'}</Text>
+                      <Text style={target ? styles.label : styles.meta}>{label} {value}</Text>
                       {finder && needsBooks(finder) && !stale && !item.failed && <Text style={styles.meta}>{quote
                         ? quote.depth + ' shares at ' + Number((quote.ask * 100).toFixed(6)) + '¢' +
                           (quote.spread == null ? '   No spread' : '   ' + quote.spread + '¢ spread')
                         : 'Book unavailable'}</Text>}
                     </Pressable>
-                  ))}
+                    );
+                  })}
                 </View>
               </View>
             ))}
