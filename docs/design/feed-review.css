@@ -52,22 +52,6 @@
   .section-head{min-height:44px;gap:4px}
   .section-head small{font-size:12px}
   .agenda small{font:11px var(--mono);text-transform:uppercase;letter-spacing:.6px}
-  .mosaic{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-template-rows:repeat(2,minmax(92px,auto)) repeat(2,minmax(88px,auto));gap:4px;margin-top:5px}
-  button.tile{display:flex;align-items:stretch;flex-direction:column;justify-content:flex-start;padding:8px;gap:5px;border:1px solid var(--line);border-radius:6px;background:var(--card);grid-column:span 4;line-height:1.25;overflow-wrap:anywhere}
-  .tile.lead,.tile.tall{grid-row:span 2;background:var(--ground)}
-  .tile.lead{grid-column:span 5;background:var(--lift)}
-  .tile.slim{grid-column:10/13;padding:6px;background:var(--screen)}
-  .tile.slim:nth-last-child(2){grid-row:1}
-  .tile.slim:last-child{grid-row:2}
-  .tile strong{font-size:14px;letter-spacing:-.25px}
-  .tile.slim strong{font-size:13px}
-  .tile.lead strong{font-size:18px}
-  .tile.tall strong{font-size:15px}
-  .tile .excerpt{font-size:13px;color:var(--dim);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-  .tile .move,.tile .eyebrow{font:11px var(--mono);color:var(--dim);letter-spacing:0}
-  .tile .trace,.tile .move,.tile .eyebrow{margin-top:auto}
-  .tile .trace+.move,.tile .move+.eyebrow{margin-top:0}
-  .story-error{text-align:center;margin-top:64px}
   .story-alert{padding:18px 0;color:var(--gold)}
   .venues button{flex-direction:column}
   .spark{height:32px;width:100%;margin-top:auto}

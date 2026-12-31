@@ -1,5 +1,5 @@
 // Stories, Calendar and Activity use linked illustrative data from December 2026.
-if (active !== 'Latest') {
+if (active === 'Calendar' || active === 'Activity') {
   phone.classList.add('explore');
   sheet.classList.add('body');
   const glyphs = {
@@ -229,7 +229,6 @@ if (active !== 'Latest') {
   const meta=(key,time)=>`<div class="meta">${logo(key)}<strong>${ticker[key]}</strong><time>${time}</time></div>`;
   const title=(label,content)=>`<section><h3>${label}</h3>${content}</section>`;
   const press=(cmd,label,body)=>button(cmd,label,body,'open');
-  // Topic mosaic uses the 3/2/1 column spans of the mobile Feed.
   const topics=[
     {id:1,name:'SOL at $60',market:'SOL',change:changePct(points('SOL')),series:points('SOL')},
     {id:0,name:'Fed rates',market:'US2Y',change:-6,unit:'bp',series:[9,8,6,6.5,5,5,4.5,5,4,2.5,2,1]},
@@ -242,42 +241,6 @@ if (active !== 'Latest') {
     {id:8,name:'DXY',change:0.3},
     {id:9,name:'VIX',change:8.4}
   ];
-  const developing=[
-    ['Injective',44,'INJ',-1.7,'Injective has launched Injective One, a unified onchain financial application that replaces the original Injective Hub.',[6,7,6,7,7,8,9,8,8,7,6,3,4,3,3,4]],
-    ['Micron Technology',45,'RENDER',3.8,'Micron flagged export controls and a slowing Chinese market as growing headwinds.',[2,3,4,4,7,6,8,8,9,8,5,7,6,6,5]],
-    ['JPMorgan Chase',38],['Circle',96,'USYC',0],['Bitcoin',2047,'BTC',-0.7],
-    ['Ethereum',663,'ETH',1.7],['KuCoin',52,'BTC',-0.7],['North Korean crypto hacking',168,'BTC',-0.7],
-    ['Aptos',31],['NVIDIA',646]
-  ];
-  let unavailable=query.get('scenario')==='error';
-  const following=new Set();
-  function mosaic(){
-    if(unavailable)return `<div class="story-error"><h2>Stories unavailable</h2>${button('retry','Try again','Try again','retry')}</div>`;
-    const groups=[developing.map(([name,count,market,change,summary,series],i)=>({
-      name,count,market,change,summary,series,cmd:'developing:'+i
-    })),topics.map(t=>({...t,count:stories[t.id].events.length,summary:stories[t.id].events[0][1],cmd:'story:'+t.id}))];
-    const tiles=group=>group.map(({cmd,name,count,market,change,unit,series,summary},i)=>{
-      const pct=unit?change+' '+unit:change===0?'0.0%':signed(change);
-      return button(cmd,name+' · '+count+' updates',`<strong>${name}</strong>
-        ${series?`<span class="excerpt">${summary}</span><div class="trace ${signClass(change)}">${line(series,true)}</div>`:''}
-        ${market?`<span class="move">${market} <b class="${change?signClass(change):''}">${pct}</b></span>`:''}
-        <small class="eyebrow">${i===0?'1h · ':''}${count} updates</small>`,
-        'tile '+(i===0?'lead':i===1?'tall':i>=8?'slim':'wide'));
-    }).join('');
-    return `<div class="row section-head"><h2>Developing stories</h2><small>Related markets · 24h</small></div>
-      <div class="credit">Spot prices · Powered by CoinGecko API</div>${groups.map(group=>`<div class="mosaic">${tiles(group)}</div>`).join('')}`;
-  }
-  function developingDetail(i){
-    const [name,count,market,change,summary,series]=developing[i];
-    const label=following.has(i)?'Stop notifications for '+name:'Notify me about new '+name+' updates';
-    return ['Developing story',`<div class="row eyebrow">${count} updates<time>1h ago</time></div>
-      <h1>${name}</h1>
-      ${market?`<article class="story-market"><div class="row"><strong>${market} · Spot · USD</strong><span class="${signClass(change)}">${signed(change)} · 24h</span></div>
-        ${series?`<div>${line(series)}</div><small>Powered by CoinGecko API</small>`:''}</article>`:''}
-      ${destinations()}${button('follow:'+i,label,label,'story-alert')}
-      <h2>Story timeline</h2>
-      ${summary?`<div class="beat"><time>1h ago</time><p>${summary}</p></div>`:'<small>No timeline entries in this sample.</small>'}`,true];
-  }
   function storyDetail(s,i){
     const topic=topics.find(t=>t.id===i),post=updates[s.post];
     const market=topic.market||topic.name;
@@ -453,7 +416,6 @@ if (active !== 'Latest') {
 
       case 'post':return ['Latest update',`<div class="row">${meta(u.key,u.age)}</div><h1>${u.title}</h1>
         ${u.body.map(p=>`<p>${p}</p>`).join('')}${actions(u.actions)}${linksto(u)}`];
-      case 'developing':return developingDetail(i);
       case 'story':return storyDetail(stories[i],i);
       case 'event':{
         const [d,t,name,k,f,prev,s,...changes]=events[i];
@@ -477,7 +439,7 @@ if (active !== 'Latest') {
   const reminders = new Set();
   let day=18, month=0, period=3, filter=0;
   function render() {
-    list.innerHTML = active==='Stories' ? mosaic() : active==='Calendar' ? calendar(month,day) : activityView(filter,period);
+    list.innerHTML = active==='Calendar' ? calendar(month,day) : activityView(filter,period);
   }
   render();
   phone.addEventListener('click', e=>{
@@ -485,12 +447,6 @@ if (active !== 'Latest') {
     if(!cmd) return;
     const [kind,arg]=cmd.split(':'),i=Number(arg);
     switch(kind) {
-      case 'retry': unavailable=false; break;
-      case 'follow':
-        if(following.has(i))following.delete(i);
-        else following.add(i);
-        show(...developingDetail(i));
-        return;
       case 'remind':
         if (reminders.has(i)) reminders.delete(i);
         else reminders.add(i);

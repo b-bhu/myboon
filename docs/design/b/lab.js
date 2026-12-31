@@ -2,9 +2,11 @@ const $ = id => document.getElementById(id);
 const groups = ['On the wall','New','Trading'];
 // Each demo owns its gestures and styles. The gallery owns browsing and review.
 const entries = [
+  ['BActivity',1,'Tap a token or compare the two PRIME/SOL snapshots.','Public Solana activity and market sentiment from 31 December 2026.'],
+  ['BCalendar',1,'Tap a release or search for CPI, payrolls or the Fed.','MyBoon calendar snapshot from 31 December 2026, India time.'],
   ['BStory2',1,'Pick a market and tap Act.','December 22 Zcash story with a 15-minute market chart.'],
   ['BStory',1,'Drag the Zcash chart to rewind the story.','Rewind to 20:00 UTC. What could you tell about the rally at that point?'],
-  ['BMosaic',1,'Slide to skim.<br>Pause to slow down.','Slide across the cards to skim. Pause for precision or slide outside the gold outline to cancel.'],
+  ['BMosaic',1,'Open a story and return to your spot.','Stories snapshot from 31 December 2026.'],
   ['Market chart',2,'Hold to inspect a value or pinch to zoom.','Switch between price, liquidity and prediction data. Use the compass to draw or open the standalone chart to try the optional resizable panel.','Standalone market chart','chart.html'],
   ['Direction Ticket',2,'Edit the entry or add TP / SL.','Depth percentages compare each price to the $150 midpoint. Take profit and stop loss use percentage moves from your entry, with estimated triggers rounded to $0.05. Clear a field to remove that exit.'],
   ['Morphing Form',2,'Edit a price or inspect market depth.','Tap or glide over a limit level, or type a price. Market shows estimated fills for each direction. Both holds simulate an order.'],
@@ -105,6 +107,8 @@ for(const [name,g,hint] of entries) {
   const card=document.createElement('article');
   if(name==='Direction Ticket')card.classList.add('ticket-study');
   if(name==='BMosaic')card.classList.add('mosaic-study');
+  if(name==='BActivity')card.classList.add('activity-study');
+  if(name==='BCalendar')card.classList.add('calendar-study');
   if(name==='BStory' || name==='BStory2')card.classList.add('story-study');
   if(name==='BStory2')card.classList.add('iris-study');
   card.innerHTML=`<div class="caption"><h2>${name}</h2><div class="tools"></div></div>
@@ -190,7 +194,7 @@ function step(by) {
 $('prev').onclick=()=>step(-1);
 $('next').onclick=()=>step(1);
 $('close').onclick=()=>dialog.close();
-for(const brief of dialog.querySelectorAll('#story-brief, #mosaic-brief')) {
+for(const brief of dialog.querySelectorAll('#story-brief')) {
   brief.ontoggle=()=>{
     if(brief.open && brief.offsetHeight) brief.scrollIntoView({block:'start'});
   };
