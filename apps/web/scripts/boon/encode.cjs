@@ -40,16 +40,18 @@ function checkContinuity(file, first, count) {
 for (const {id, first, count, stills} of clips) {
   if (only.length ? !only.includes(String(id)) : id === 'sol') continue
   for (const view of ['wide', 'tall']) {
+    // Preserve the Stories grid at the canvas resolution during the close-up.
+    const opening = id === 'sol'
+    const size = view === 'wide' ? '1440:900' : opening ? '810:1440' : '720:1280'
     const src = frame => join(frames, view + '-' + frame + '.png')
     const output = name => join(dest, view + '-' + name)
     for (let i = 0; i < count; i++) statSync(src(first + i))
     ffmpeg([
       '-framerate','24','-start_number',String(first),'-i',src('%d'),
       '-frames:v',String(count),'-an','-c:v','libx264','-threads','4',
-      '-vf',(view === 'tall' ? 'scale=720:1280:' : 'scale=1440:900:') +
-        'out_color_matrix=bt709:out_range=tv,format=yuv420p',
+      '-vf','scale=' + size + ':out_color_matrix=bt709:out_range=tv,format=yuv420p',
       '-colorspace','bt709','-color_trc','bt709','-color_primaries','bt709',
-      '-preset','slow','-crf','28','-bf','2','-g','20','-sc_threshold','0',
+      '-preset','slow','-crf',opening ? '25' : '28','-bf','2','-g','20','-sc_threshold','0',
       '-movflags','+faststart',
     ], output(id + '.mp4'))
     checkContinuity(output(id + '.mp4'), first, count)

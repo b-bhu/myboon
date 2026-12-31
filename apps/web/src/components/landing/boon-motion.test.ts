@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { mountMotion } from './boon-motion'
+import { openingClip, stillSrc } from './boon-timeline'
 
 // Drive media events independently of the clock. In particular, a full
 // frame may arrive long after the last scroll event, or after a reversal.
@@ -75,6 +76,21 @@ function player(t: TestContext) {
     },
   }
 }
+
+test('the poster, grip still and both video qualities share the same opening revision', t => {
+  const { clip, scroll } = player(t)
+  const revision = (url: string) => new URL(url, 'https://myboon.tech').searchParams.get('v')
+  const full = clip('wide-' + openingClip)
+  const current = revision(full.src)
+  assert.ok(current)
+  for (const view of ['wide', 'tall'] as const) {
+    assert.equal(revision(stillSrc(view, openingClip)), current)
+    assert.equal(revision(stillSrc(view, 'grip-' + openingClip)), current)
+  }
+  scroll(100)
+  full.onerror?.()
+  assert.equal(revision(clip('compact/wide-' + openingClip).src), current)
+})
 
 test('desktop ignores a slow network hint and loads one scene ahead after the first seek', t => {
   const { scroll, clip, videos } = player(t)

@@ -1,5 +1,7 @@
 export type View = 'tall' | 'wide'
 export const openingClip = 'sol'
+// Advance the posters, full video and compact fallback together.
+export const openingRevision = '?v=7'
 export const cuts = [0, 120, 192, 360, 528, 660, 792] as const
 export const frames = cuts[cuts.length - 1]
 const fps = 24
@@ -110,6 +112,7 @@ export function stillAt(frame: number) {
 
 export function stillSrc(view: View, name: string) {
   const src = '/boon/' + view + '-' + name + '.webp'
+  if (name === openingClip || name === 'grip-' + openingClip) return src + openingRevision
   if (name === 'wake') return src
   if (name === 'action') return src + '?v=5'
   if (name === 'market') return src + '?v=4'

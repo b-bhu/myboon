@@ -1,6 +1,6 @@
-import { clipAt, cuts, openingClip, type View } from './boon-timeline'
+import { clipAt, cuts, openingClip, openingRevision, type View } from './boon-timeline'
 
-const revisions: Record<string, string> = { [openingClip]: '?v=6', 2: '?v=6', 3: '?v=6', 4: '?v=5', 5: '?v=6' }
+const revisions: Record<string, string> = { [openingClip]: openingRevision, 2: '?v=6', 3: '?v=6', 4: '?v=5', 5: '?v=6' }
 
 // A pool always serves one quality. A temporary fallback must never replace
 // the full-size decoder that's still loading or seeking to the same frame.
