@@ -48,11 +48,23 @@ export function isActivityPage(value: unknown, path: string): value is Data | Li
       && money(item.volumeUsd) && money(item.liquidityUsd));
 }
 
+export const HEATMAP_FRESH_MS = 300_000;
+
+export function heatmapDeadline(data: TokenHeatmapResult | null, interval: HeatmapInterval, error: string | null, now: number) {
+  if (!data || error || data.error || data.status !== 'ready' || data.partial || data.stale
+    || !data.fetchedAt || !data.nextRefreshAt || !data.tokens.length) return null;
+  const fetched = Date.parse(data.fetchedAt);
+  const deadline = Math.min(Date.parse(data.nextRefreshAt), fetched + HEATMAP_FRESH_MS);
+  if (!Number.isFinite(fetched) || fetched > now || !Number.isFinite(deadline) || deadline <= now) return null;
+  const sample = visibleSample(data, interval, error, now);
+  return sample && !sample.stale ? deadline : null;
+}
+
 export function visibleSample(data: TokenHeatmapResult | null, interval: HeatmapInterval, error: string | null, now: number) {
   if (!data || data.interval !== interval || !data.fetchedAt || data.status === 'unavailable') return null;
   const age = now - Date.parse(data.fetchedAt);
   if (!Number.isFinite(age) || age < -60_000 || age >= 1_800_000) return null;
-  const stale = !!error || data.stale || age > 300_000;
+  const stale = !!error || data.stale || age > HEATMAP_FRESH_MS;
   return { stale, tokens: stale ? data.tokens.map(token => ({
     ...token, priceChangePct: null, priceUsd: null, marketCapUsd: null, liquidityUsd: null,
   })) : data.tokens };
