@@ -57,10 +57,12 @@ export async function loadPools(
     stale ||= page.value.freshness.state === 'stale';
     for (const pool of page.value.data.items) {
       if (pool.approvedByMeteora && pool.address) {
-        byAddress.set(pool.address, pool);
         const sample = meteoraPool(pool, page.value.freshness);
         const previous = samples.get(pool.address);
-        if (sample && (!previous || sample.asOf > previous.asOf)) samples.set(pool.address, sample);
+        // Keep the individual pin and comparison on the same fresh observation.
+        if (previous && (!sample || previous.asOf >= sample.asOf)) continue;
+        byAddress.set(pool.address, pool);
+        if (sample) samples.set(pool.address, sample);
       }
     }
   }

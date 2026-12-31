@@ -33,7 +33,7 @@ function fixture(reply: (url: URL) => unknown) {
 
 test('an older or stale result cannot hide a valid comparison from another page', async () => {
   const { client } = fixture(() => [main, saved]);
-  const { comparison } = await loadPools({
+  const { comparison, rows } = await loadPools({
     getPool: client.getPool.bind(client),
     async listPools(options) {
       const result = await client.listPools(options);
@@ -45,7 +45,8 @@ test('an older or stale result cannot hide a valid comparison from another page'
       if (stale) result.data.items[1].tvlUsd = '9999999';
       return result;
     },
-  }, []);
+  }, ['meteora:' + main.address]);
+  assert.equal(rows.find(row => row.pool.address === main.address)?.pool.tvlUsd, String(main.tvl));
   assert.equal(comparison?.address, main.address);
   assert.equal(comparison?.liquidity, main.tvl);
   assert.equal(comparison?.asOf, 5000);
