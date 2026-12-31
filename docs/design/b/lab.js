@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const groups = ['On the wall','New','Trading'];
 // Each demo owns its gestures and styles. The gallery owns browsing and review.
 const entries = [
+  ['BCalendar',1,'Tap a release or search for CPI, payrolls or the Fed.','MyBoon calendar snapshot from 31 December 2026, India time.'],
   ['BStory2',1,'Pick a market and tap Act.','December 22 Zcash story with a 15-minute market chart.'],
   ['BStory',1,'Drag the Zcash chart to rewind the story.','Rewind to 20:00 UTC. What could you tell about the rally at that point?'],
   ['BMosaic',1,'Open a story and return to your spot.','Stories snapshot from 31 December 2026.'],
@@ -105,6 +106,7 @@ for(const [name,g,hint] of entries) {
   const card=document.createElement('article');
   if(name==='Direction Ticket')card.classList.add('ticket-study');
   if(name==='BMosaic')card.classList.add('mosaic-study');
+  if(name==='BCalendar')card.classList.add('calendar-study');
   if(name==='BStory' || name==='BStory2')card.classList.add('story-study');
   if(name==='BStory2')card.classList.add('iris-study');
   card.innerHTML=`<div class="caption"><h2>${name}</h2><div class="tools"></div></div>
