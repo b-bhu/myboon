@@ -20,7 +20,7 @@ export default function BoonMotion({ track }: { track: RefObject<HTMLDivElement 
         <source media="(max-aspect-ratio: 1/1)" srcSet={stillSrc('tall', openingClip)} />
         {/* A native picture selects exactly one pre-sized asset before hydration. */}
         <img ref={poster} className="absolute inset-0 h-full w-full" src={stillSrc('wide', openingClip)}
-          alt="Boon sleeps against a pillow behind a Seeker showing a rate-cut story in MyBoon."
+          alt="Boon sleeps behind a Seeker showing the market grid in MyBoon Stories."
           width="1664" height="1040" fetchPriority="high" />
       </picture>
       <canvas ref={canvas} className="absolute inset-0 h-full w-full" aria-hidden="true" />

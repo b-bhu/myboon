@@ -42,6 +42,23 @@
     "screenMaterial": "MyBoon • Feed preview",
     "screenTexture": "feed.png",
     "screenSource": "../../docs/design/assets/screens/feed.png",
+    "screenKit": {
+      "Stories": {
+        "flat": "library/screen-kit/screens/Stories.png",
+        "phone": "library/screen-kit/screens/Stories-phone.png",
+        "texture": "library/screen-kit/textures/Stories-seeker.png"
+      },
+      "Apps": {
+        "flat": "library/screen-kit/screens/Apps.png",
+        "phone": "library/screen-kit/screens/Apps-phone.png",
+        "texture": "library/screen-kit/textures/Apps-seeker.png"
+      },
+      "Wallet": {
+        "flat": "library/screen-kit/screens/Wallet.png",
+        "phone": "library/screen-kit/screens/Wallet-phone.png",
+        "texture": "library/screen-kit/textures/Wallet-seeker.png"
+      }
+    },
     "markers": {
       "wake": 31,
       "reach": 57,

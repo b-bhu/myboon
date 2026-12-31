@@ -12,6 +12,7 @@
     "wide",
     "tall"
   ],
+  "openingScreen": "Stories",
   "openings": [
     "sol",
     "stories",

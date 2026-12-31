@@ -5,6 +5,7 @@ Render individual sequences with --opening, --cards, --feed, --apps or --coffee.
 Source frames at 24fps. The compositing pass adds the reading time.
 """
 from pathlib import Path
+import json
 import math
 import sys
 
@@ -37,7 +38,8 @@ def expression(name, keys):
     replace(curves.find('["' + name + '"]'), keys)
 
 
-if '--opening' in sys.argv:
+opening = '--opening' in sys.argv
+if opening:
     # Reach the original seated pose before the fingers meet the Seeker.
     # Cache the unmodified transforms first: inserting a key changes its
     # neighbours' tangents. Let the head lead the shoulders off the pillow.
@@ -68,10 +70,14 @@ if '--opening' in sys.argv:
             bones[name].rotation_quaternion = rotation @ Euler(tuple(map(math.radians, angles))).to_quaternion()
             bones[name].keyframe_insert('rotation_quaternion', frame=frame)
 
-    # The opening chart and rate-cut headline introduce the same topic
-    # as the clippings. Use the project's phone artwork at source resolution.
-    screen = bpy.data.images['feed.png']
-    artwork = Path(__file__).resolve().parents[2] / 'public/landing/feed-phone.png'
+    # The Seeker mesh supplies its own bezel and camera. Use the display
+    # texture without the Android system bars or a second phone frame.
+    studio = Path(__file__).resolve().parents[4] / 'creative/boon'
+    project = json.loads((studio / 'project.json').read_text(encoding='utf-8'))
+    website = json.loads((studio / project['productions']['website']).read_text(encoding='utf-8'))
+    seeker = project['seeker']
+    screen = bpy.data.images[seeker['screenTexture']]
+    artwork = studio / seeker['screenKit'][website['openingScreen']]['texture']
     replacement = bpy.data.images.load(str(artwork))
     screen.user_remap(replacement)
 
@@ -252,8 +258,8 @@ for f, x, y in [(192, 0, 0), (248, -.047, -.008), (319, .036, -.006),
     duvet.keyframe_insert('location', frame=f)
 
 scene.render.use_sequencer = False
-scene.render.resolution_percentage = 80
-scene.cycles.samples = 6
+scene.render.resolution_percentage = 110 if opening else 80
+scene.cycles.samples = 8 if opening else 6
 scene.render.image_settings.compression = 12
 prefs = bpy.context.preferences.addons['cycles'].preferences
 prefs.compute_device_type = 'OPTIX'
@@ -277,7 +283,7 @@ assert len(times) == 600
 if '--odd' not in sys.argv:
     (dest / 'times.json').write_text(str(times))
 queue = [193, 214, 258, 295, 314, 349, 379, 410, 449, 457, 525, 560, *times]
-if '--opening' in sys.argv:
+if opening:
     queue = [1, 23, 37, 50, 64, 100, 120, *range(1, 121)]
 elif '--replay' in sys.argv:
     queue = [350, 378, 397, *[f for f in times if 319 < f < 420]]

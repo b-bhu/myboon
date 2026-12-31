@@ -34,6 +34,11 @@ def check_studio(project, productions):
         web["render"], web["composite"], web["encode"], web["timing"],
         film["opening"], film["closing"], film["script"], film["captions"], "pipeline/new_shot.py",
     ]
+    kit = project["seeker"]["screenKit"]
+    if web["openingScreen"] not in kit:
+        raise ValueError("Website opening screen missing from Seeker kit")
+    for screen in kit.values():
+        files.extend(screen[variant] for variant in ("flat", "phone", "texture"))
     outputs = set()
     for study in project["originalStudies"]:
         files.append(study["source"])
