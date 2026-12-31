@@ -1,4 +1,5 @@
-window.registerB('BMosaic', root => {
+const mosaicStyle = new URL('mosaic.css?v=reading', document.currentScript.src).href
+function mountBMosaic(root, onStory) {
   const stories = window.mosaicStories
   const $ = selector => root.querySelector(selector)
   // Emphasis is editorial styling of an exact phrase in this snapshot.
@@ -34,7 +35,7 @@ window.registerB('BMosaic', root => {
     </svg>`
 
   root.innerHTML = `
-    <link rel="stylesheet" href="mosaic.css?v=reading">
+    <link rel="stylesheet" href="${mosaicStyle}">
     <section aria-label="Stories">
       <ol></ol>
       <article hidden aria-labelledby="subject">
@@ -117,8 +118,9 @@ window.registerB('BMosaic', root => {
     } else copy.textContent = text
 
     button.append(subject, copy)
-    button.onclick = () => open(story, button)
+    button.onclick = () => (onStory || open)(story, button)
     item.append(button)
     list.append(item)
   })
-})
+}
+window.registerB?.('BMosaic', mountBMosaic)

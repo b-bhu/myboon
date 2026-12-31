@@ -1,13 +1,14 @@
 // Dec 22 feature with a Dec 18–31 update snapshot. The chart follows the selected market.
-window.registerB('BStory2', root => {
-  const { entity } = window.irisZcash
-  const assets = '../../../apps/web/public/wallet-mock/'
+const storyBase = new URL('.', document.currentScript.src)
+function mountStoryReader(root, edition) {
+  const entity = edition?.story || window.irisZcash.entity
+  const assets = new URL('../../../apps/web/public/wallet-mock/', storyBase).href
   const chevron = '<svg class="chevron" width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/></svg>'
   const $ = selector => root.querySelector(selector)
 
   // Verbatim opening paragraphs from atlas.latest_updates for Zcash, newest first by UTC publication day.
   root.innerHTML = `
-    <link rel="stylesheet" href="iris-story.css?v=scroll">
+    <link rel="stylesheet" href="${storyBase}iris-story.css?v=scroll">
     <div class="reader">
       <article aria-label="Zcash story and updates through December 31, 2026" tabindex="0">
         <header>
@@ -15,14 +16,14 @@ window.registerB('BStory2', root => {
             <circle cx="13" cy="13" r="13" fill="var(--gold)"/>
             <path d="M7.5 8H18L8 18h10.5M13 4v4m0 10v4" fill="none" stroke="var(--walletCore)" stroke-width="2.8"/>
           </svg>
-          <div>${entity.name}<time datetime="2026-12-22">22 December 2026</time></div>
+          <div><span class="entity"></span><time datetime="2026-12-22">22 December 2026</time></div>
           <strong id="price"></strong>
         </header>
         <h1>The rally slowed</h1>
         <p class="lead">On December 22, ZEC was up over 33% in 24 hours. By the final hour, Bitcoin nearly matched its pace.</p>
         <div class="story-chart"></div>
 
-        <section>
+        ${edition ? '' : `<section>
           <h2>Today <time datetime="2026-12-31">31 Dec</time></h2>
           <p>A whale withdrew roughly <strong>15,750 ZEC</strong>, worth more than $15 million, from Binance over a 14-hour window while ZEC trades above $1,000. That moves a large block of readily sellable supply off the exchange and extends the stretch of deep-pocketed accumulation running alongside the privacy coin's rally.</p>
           <p>The U.S. spot Zcash ETF took in a net <strong>$27.7 million</strong> on Dec. 30, a fresh show of demand for the vehicle while ZEC holds above $1,000.</p>
@@ -103,7 +104,7 @@ window.registerB('BStory2', root => {
         <section>
           <h2>Friday <time datetime="2026-12-18">18 Dec</time></h2>
           <p>ZEC broke below <strong>$650</strong> on Friday, December 18, extending its multi-week slide at a point where the coin's key moving averages are converging toward a death cross — a chart pattern traders typically read as a sign a downtrend is strengthening rather than stabilizing.</p>
-        </section>
+        </section>`}
       </article>
       <footer>
         <div class="coins" role="group" aria-label="Chart asset">
@@ -131,7 +132,7 @@ window.registerB('BStory2', root => {
           <button class="back" aria-label="Back to actions" hidden>${chevron}</button>
           <div>
             <h2 id="act-title"></h2>
-            <small>Example figures only</small>
+            <small class="quote-source">Example figures only</small>
           </div>
           <button class="dismiss" aria-label="Close actions"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
         </div>
@@ -140,6 +141,11 @@ window.registerB('BStory2', root => {
       </div>
     </div>`
 
+  $('.entity').textContent = entity.name
+  if (edition) {
+    edition.populate(root)
+    if (!$('.story-chart')) return
+  }
   // The story date is fixed. Only the selected market follows the clock.
   const period = 900_000
   const replayStart = Date.UTC(2026, 11, 22)
@@ -195,13 +201,16 @@ window.registerB('BStory2', root => {
     chart.setPriceCaption(live ? countdown(last.timeMs + period - Date.now()) : 'Replay')
   }
   function replay() {
-    show(window.irisReplay[symbol].map((close,i) => ({timeMs:replayStart+i*period, close})),false)
+    const snapshot = edition?.prices[symbol]
+    const start = snapshot?.start ?? replayStart
+    const closes = snapshot?.closes ?? window.irisReplay[symbol]
+    show(closes.map((close,i) => ({timeMs:start+i*period, close})),false)
   }
   async function refresh() {
     const controller = request = new AbortController()
     const timeout = setTimeout(() => controller.abort(), 9000)
     try {
-      const response = await fetch('https://api.myboon.tech/market/hyperliquid/candles?symbol=' + symbol + '&interval=15m&count=96',
+      const response = await fetch('https://api.myboon.tech/market/hyperliquid/candles?symbol=' + encodeURIComponent(symbol) + '&interval=15m&count=96',
         {signal:controller.signal,cache:'no-store',credentials:'omit'})
       if (!response.ok) throw Error('Price unavailable')
       const data = await response.json()
@@ -239,6 +248,13 @@ window.registerB('BStory2', root => {
     request?.abort()
     request = null
     symbol = next
+    // A comparison price belongs to the selected market, even while the story stays put.
+    if (edition) {
+      const price = $('#price')
+      if (symbol === edition.primarySymbol) delete price.dataset.ticker
+      else price.dataset.ticker = symbol.split(':').pop()
+    }
+    $('.act').hidden = !examples[symbol] && !edition?.venues[symbol]
     for (const b of coins) b.setAttribute('aria-pressed',String(b.dataset.symbol === symbol))
     chart?.destroy()
     chart = null
@@ -247,7 +263,6 @@ window.registerB('BStory2', root => {
     update()
   }
   for (const b of coins) b.onclick = () => choose(b.dataset.symbol)
-  choose('ZEC')
   const observer = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting
     clearInterval(tick)
@@ -276,7 +291,9 @@ window.registerB('BStory2', root => {
     BTC: { token:'cbBTC', pair:'cbBTC / USDC', impact:0.04, funding:0.006, fees:'$8,650', depth:'$7.4M', yes:37 },
     SOL: { token:'SOL', pair:'SOL / USDC', impact:0.02, funding:-0.009, fees:'$24,310', depth:'$18.6M', yes:45 }
   }
+  choose(coins[0].dataset.symbol)
   function actions() {
+    if (!examples[symbol]) return [edition.venues[symbol]]
     const { token, pair, impact, funding, fees, depth, yes } = examples[symbol]
     const asset = symbol === 'ZEC' ? 'bridged ZEC' : token
     const received = (100 / lastBar.close * (1 - impact / 100)).toPrecision(4)
@@ -315,7 +332,8 @@ window.registerB('BStory2', root => {
     : `<img alt="" src="${assets}${image}">`}</span>`
   function openActions() {
     const entries = actions()
-    $('#act-title').textContent = 'Act on ' + symbol
+    $('.quote-source').textContent = examples[symbol] ? 'Example figures only' : '31 Dec 2026 snapshot'
+    $('#act-title').textContent = 'Act on ' + symbol.split(':').pop()
     list.innerHTML = entries.map(row => `
       <button>${mark(row)}<span class="route">
         <b>${row.name}<span>${row.value}</span></b>
@@ -339,7 +357,7 @@ window.registerB('BStory2', root => {
   function returnToList() {
     back.hidden = handoff.hidden = true
     list.hidden = false
-    $('#act-title').textContent = 'Act on ' + symbol
+    $('#act-title').textContent = 'Act on ' + symbol.split(':').pop()
     selected?.focus({preventScroll:true})
   }
   function closeActions() {
@@ -394,4 +412,5 @@ window.registerB('BStory2', root => {
     request?.abort()
     chart?.destroy()
   }
-})
+}
+window.registerB?.('BStory2', root => mountStoryReader(root))

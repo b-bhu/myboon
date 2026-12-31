@@ -30,7 +30,17 @@ article::-webkit-scrollbar {display:none}
 h1,h2,p {margin:0}
 header,h1,h2 {font:800 1.3em/1.09 Display,var(--sans);letter-spacing:-.039em}
 header {display:flex;align-items:center;gap:9px;padding-top:12px}
-header svg {width:36px;height:36px;flex:none}
+header svg,header .emblem {width:36px;height:36px;flex:none}
+.emblem {
+  display:grid;place-items:center;background:var(--lift);border-radius:50%;
+  font:800 13px Display,var(--sans);color:var(--bone);letter-spacing:-.02em;
+}
+header img.emblem {object-fit:contain}
+header .entity {overflow-wrap:anywhere}
+article.read-only {--chart-size:0px}
+article.read-only .lead {margin-bottom:18px}
+.coins .emblem {width:29px;height:29px;font-size:11px}
+.coins img.emblem {padding:0}
 header time {
   display:block;
   margin-top:4px;
@@ -62,6 +72,15 @@ footer {
 .coins button[aria-pressed=true]::before {border-color:var(--gold)}
 .coins button:active {transform:scale(.94)}
 #price {font:800 clamp(22px,7.2cqw,30px)/1 Display,var(--sans);letter-spacing:-.035em;color:var(--bone);margin-left:auto;font-variant-numeric:tabular-nums}
+#price[data-ticker]::after {
+  content:attr(data-ticker);
+  display:block;
+  text-align:right;
+  color:var(--dim);
+  font:600 12px var(--sans);
+  letter-spacing:0;
+  margin-top:3px;
+}
 .story-chart {
   position:sticky;
   top:0;
@@ -162,7 +181,7 @@ section strong {font-weight:700;white-space:nowrap}
 .handoff small {margin-top:22px}
 @container(max-width:345px){
   .glass{padding-inline:9px}
-  header svg {width:29px;height:29px}
+  header svg,header .emblem {width:29px;height:29px;font-size:11px}
   header {gap:6px}
   header time {font-size:12px}
   .route b {font-size:15px}
