@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { readSectionCache, writeSectionCache } from './feed-section-cache';
+import { useCalendarMonth, type CalendarMonthOptions } from './calendar-month';
+import type { CalendarResult } from './calendar.types';
 
 export interface FeedSectionOptions {
+  calendar?: CalendarMonthOptions;
   /**
    * Versioned AsyncStorage key under which this section's last successful
    * payload is saved (issue #416). Persistence is opt-in: only the Feed Home
@@ -20,6 +23,8 @@ export interface FeedSectionOptions {
 // Every fetch applies on arrival; the five-minute polls are silent and the
 // only deferral is the press hold, applied on `release()` (#797).
 export function useFeedSection<T>(fetcher: (signal: AbortSignal) => Promise<T>, active = true, options: FeedSectionOptions = {}) {
+  const month = useCalendarMonth(fetcher as (signal: AbortSignal) => Promise<CalendarResult>, active, options.calendar);
+  const sectionActive = active && !options.calendar;
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,6 +64,7 @@ export function useFeedSection<T>(fetcher: (signal: AbortSignal) => Promise<T>, 
   }, [fetcher, storageKey, holdRef]);
 
   useEffect(() => {
+    if (options.calendar) return;
     if (storageKey && !hydrated.current) {
       hydrated.current = true;
       let alive = true;
@@ -70,14 +76,14 @@ export function useFeedSection<T>(fetcher: (signal: AbortSignal) => Promise<T>, 
           value.current = saved;
           setData(saved);
         }
-        if (active && !firstFetchStarted.current) {
+        if (sectionActive && !firstFetchStarted.current) {
           firstFetchStarted.current = true;
           void load();
         }
       });
       return () => { alive = false; request.current?.abort(); };
     }
-    if (active) {
+    if (sectionActive) {
       if (storageKey) {
         // A hydrated saved copy must not skip the first network fetch, and that
         // first fetch runs with silent=false so it swaps in. Later activations
@@ -90,9 +96,9 @@ export function useFeedSection<T>(fetcher: (signal: AbortSignal) => Promise<T>, 
         void load();
       }
     }
-    if (!active) setLoading(false);
+    if (!sectionActive) setLoading(false);
     return () => { request.current?.abort(); };
-  }, [active, load, storageKey]);
+  }, [sectionActive, load, storageKey, options.calendar]);
 
   /** Applies a fresh result that was held while a press was down in this section. */
   const release = useCallback(() => {
@@ -103,5 +109,6 @@ export function useFeedSection<T>(fetcher: (signal: AbortSignal) => Promise<T>, 
     setData(next);
   }, []);
 
-  return { data, loading, error, load, release };
+  if (options.calendar) return { ...month, data: month.data as T | null, release };
+  return { data, loading, error, load, release, calendar: undefined }; 
 }
