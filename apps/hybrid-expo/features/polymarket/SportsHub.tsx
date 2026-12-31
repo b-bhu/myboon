@@ -4,6 +4,8 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 import { semantic, tokens } from '@/theme';
 import { BrowseRows, type BrowseRow } from './PolymarketBrowseShell';
 import { DiscoverCard } from './DiscoverCards';
+import { useOddsFormat } from '@/hooks/useOddsFormat';
+import { formatPreviewOdds } from './previewOdds';
 import { CompetitionScreen } from './CompetitionScreen';
 import { confirmedFinish, fixtureStart } from './catalog/discoverHome';
 import { previewFor } from './catalog/feed';
@@ -32,6 +34,7 @@ function EventRow({ event, now, observed, remember, fresh }: {
   const trigger = useRef<View>(null);
   const [expanded, setExpanded] = useState(false);
   const links = useRef(new Map<string, View>());
+  const { format } = useOddsFormat();
   const item = previewFor(event, observed);
   const name = event.sports.sport?.name || eventSport(event);
   const match = event.markets.some(m => m.sports.sportsMarketType === 'moneyline');
@@ -64,13 +67,13 @@ function EventRow({ event, now, observed, remember, fresh }: {
       {(expanded ? lines : lines.slice(0, 3)).map(line => {
         const target = tournamentTarget(event, line);
         const side = target && line.outcomes[target.side];
-        const price = side?.price == null ? NaN : Number(side.price);
-        const value = price >= 0 && price <= 1 ? Math.round(price * 100) + '%' : 'Price unavailable';
+        const price = fresh && side?.price != null && String(side.price).trim() ? Number(side.price) : null;
+        const value = formatPreviewOdds(price, format, 0, 'Price unavailable');
         const text = (line.question || line.groupItemTitle || event.title) + '   '
           + (side ? side.label + ' ' + value : 'Unavailable');
         return (
           <Pressable key={line.id} ref={node => { if (node) links.current.set(line.id, node); else links.current.delete(line.id); }} accessibilityRole="button"
-            disabled={!target} accessibilityState={{ disabled: !target }} style={s.action}
+            disabled={!target} accessibilityState={{ disabled: !target }} accessibilityLabel={text} style={s.action}
             onPress={() => {
               if (!target) return;
               remember({ current: links.current.get(line.id) ?? null });

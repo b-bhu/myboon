@@ -3,6 +3,8 @@ import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
+import { useOddsFormat } from '@/hooks/useOddsFormat';
+import { formatPreviewOdds } from './previewOdds';
 import { semantic, tokens } from '@/theme';
 import { civicEvents, civicPage, type CivicEvent } from './catalog/civic';
 import type { Match } from './catalog/model';
@@ -90,7 +92,8 @@ export function Choice({ choice, remember, line, stale }: {
   const router = useRouter();
   const ref = useRef<View>(null);
   const { target, label, probability } = choice;
-  const price = stale || probability == null ? 'Unavailable' : Number((probability * 100).toFixed(2)) + '%';
+  const { format } = useOddsFormat();
+  const price = formatPreviewOdds(stale ? null : probability, format, 2);
   return <Pressable ref={ref} style={s.option} disabled={!target} accessibilityRole="button"
     accessibilityLabel={'Inspect ' + line.label + ', ' + label + ', ' + price}
     accessibilityState={{ disabled: !target }} onPress={() => {

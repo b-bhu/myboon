@@ -5,12 +5,17 @@ import React from 'react';
 import ts from 'typescript';
 import { semantic, tokens } from '@/theme';
 import * as legacy from './legacyDispatch';
+import * as oddsFormat from '../../hooks/oddsFormat';
+import * as previewOdds from './previewOdds';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Same VM boundary as ActionTray.test.tsx. Run the actual navigation components
 // against inert native hosts, with an Android last-registered-first Back stack.
-export function navigationFixture() {
+export function navigationFixture(storage: Parameters<typeof oddsFormat.createOddsFormatStore>[0] = {
+  getItem: async () => null,
+  setItem: async () => {},
+}) {
   const handlers = new Set<() => boolean>();
   const focused: string[] = [];
   const router = {
@@ -45,6 +50,9 @@ export function navigationFixture() {
   const modules: Record<string, unknown> = {
     react: React,
     './legacyDispatch': legacy,
+    './previewOdds': previewOdds,
+    './oddsFormat': oddsFormat,
+    '@react-native-async-storage/async-storage': storage,
     './SellReviewSheet': { SellReviewSheet: 'SellReviewSheet' },
     './position/OwnedPicks': { OwnedPicks: () => null },
     '@/components/ui/AmountInput': { AmountInput: 'AmountInput' },
@@ -148,5 +156,7 @@ export function navigationFixture() {
   }
 
   modules['@/components/AppTopBar'] = load('../../components/AppTopBar.tsx');
-  return fixture;
+  const odds = load('../../hooks/useOddsFormat.ts');
+  modules['@/hooks/useOddsFormat'] = odds;
+  return Object.assign(fixture, { odds });
 }
