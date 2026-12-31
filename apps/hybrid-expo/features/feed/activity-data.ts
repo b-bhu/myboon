@@ -1,4 +1,5 @@
 import { validMint } from '../token-detail/state';
+import type { ActivityPage } from '@myboon/shared/activity-engine';
 import type { HeatmapInterval, TokenHeatmapResult } from './token-heatmap.types';
 
 export type Item = {
@@ -49,6 +50,37 @@ export function isActivityPage(value: unknown, path: string): value is Data | Li
 }
 
 export const HEATMAP_FRESH_MS = 300_000;
+
+export type TimelineState = {
+  overview?: ActivityPage;
+  first?: ActivityPage;
+  page?: ActivityPage;
+  pending?: ActivityPage;
+  loading?: 'initial' | 'refresh' | 'more';
+  error?: 'legacy' | 'retry' | 'more' | 'expired';
+};
+
+// Keep the first page separate from appended history. A background refresh
+// must never compare a single page with all the pages the reader has loaded.
+export function acceptTimeline(old: TimelineState, page: ActivityPage, all: boolean, defer: boolean, cursor?: string): TimelineState {
+  const latest = old.pending ?? old.page ?? (all ? old.overview : undefined);
+  if (!cursor && latest && Date.parse(page.asOf) < Date.parse(latest.asOf)) {
+    return { ...old, loading: undefined, error: 'retry' };
+  }
+  const prior = cursor ? old.page : undefined;
+  if (cursor && prior?.nextCursor !== cursor) return { ...old, loading: undefined };
+  const rows = new Map(prior?.items.map(item => [item.id, item]));
+  for (const event of page.items) if (!rows.has(event.id)) rows.set(event.id, event);
+  const items = Array.from(rows.values()).sort((a,b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
+  const next = { ...page, asOf: prior?.asOf ?? page.asOf, items, partial: page.partial || !!prior?.partial };
+  if (prior) return { ...old, loading: undefined, error: undefined, page: next };
+  if (defer && old.first) {
+    const changed = old.first.partial !== page.partial || !!old.first.nextCursor !== !!page.nextCursor ||
+      JSON.stringify(items) !== JSON.stringify(old.first.items);
+    return { ...old, loading: undefined, error: undefined, pending: changed ? next : undefined };
+  }
+  return { page: next, first: next, overview: all ? next : old.overview };
+}
 
 export function heatmapDeadline(data: TokenHeatmapResult | null, interval: HeatmapInterval, error: string | null, now: number) {
   if (!data || error || data.error || data.status !== 'ready' || data.partial || data.stale
