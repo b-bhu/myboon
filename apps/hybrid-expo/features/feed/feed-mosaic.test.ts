@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { StoryMarket } from '@myboon/shared/stories';
 import {
-  compactTileLayout,
   formatSignedPercent,
+  compactTileLayout,
+  storyExcerpt,
   formatTileMove,
   isOfflineMessage,
   mosaicLayout,
@@ -42,37 +43,80 @@ const ranked = Array.from({ length: 61 }, (_, i) => story('slug-' + i, 61 - i, {
   score: i === 2 ? .87 : i === 3 ? .83 : .5,
 }));
 
+test('excerpts preserve abbreviated dates, titles and amounts without merging complete developments', () => {
+  for (const first of [
+    'The Jan. 2027 forecast did not include the $12 million payment.',
+    'The Sept. 3rd vote is still pending.',
+    'The bank did not approve Rs. 12.75 million in loans.',
+    'The bank did not approve USD. 12.75 million in loans.',
+    'Acme Inc. CEO denied the $12 million acquisition.',
+    'Inflation at 3.2% vs. 3% forecast.',
+    'Bitcoin beat ETH vs. SOL over 24 hours.',
+    'EPS rose to $3.60 vs. $3.20 expected.',
+    'SOL moved +2.5% vs. −4% for ETH.',
+    'The report compared $BTC vs. $SOL.',
+    'Sales rose in May.',
+    'The limit rose to 500 USD.',
+    'The board voted no.',
+    'Sales rose.',
+  ]) {
+    for (const second of ['200 workers were laid off.', 'Trading stopped.']) {
+      const item = story('Bank', 1, { latestDevelopment: first + ' ' + second });
+      assert.equal(storyExcerpt(item), first);
+    }
+  }
+});
+
+test('native tile height updates reposition the reading anchor and only apply to matching content, width and type', () => {
+  const rows = [story('Bank', 1, { latestDevelopment: 'Orders' + ' '.repeat(100) + 'fell.' }),
+    story('Trade', 1), story('Wide', 1, { latestDevelopment: 'Ｗ'.repeat(60) }), story('Later', 1)];
+  const initial = rankedMosaic(rows, 320, 2);
+  const lead = compactTileLayout(rows[0]!, 288, 2, true, true);
+  const measured = new Map([['Bank', { signature: lead.signature, height: lead.height + 71 }]]);
+  const after = rankedMosaic(rows, 320, 2, [], measured);
+  assert.equal(after[1]!.offset, initial[1]!.offset + 71);
+  assert.equal(restoreMosaicOffset(initial, after, initial[1]!.offset + 15, 'Wide'), after[1]!.offset + 15);
+  assert.deepEqual(rankedMosaic(rows, 390, 2, [], measured), rankedMosaic(rows, 390, 2));
+  assert.deepEqual(rankedMosaic(rows, 320, 1, [], measured), rankedMosaic(rows, 320, 1));
+  const updated = [story('Bank', 1), ...rows.slice(1)];
+  assert.deepEqual(rankedMosaic(updated, 320, 2, [], measured), rankedMosaic(updated, 320, 2));
+});
+
 test('compact metrics reserve room for the 24h change before allocating a chart', () => {
-  const slots = (width: number, scale: number) => rankedMosaic(ranked, width, scale).flatMap(b => b.placements);
-  const mobile = slots(390, 1);
-  const rows = mobile.slice(0, 5).map((slot, i) => compactTileLayout(slot, 1, i === 1 ? 'LONG' : 'ABC', '+12.34%'));
-  assert.deepEqual(rows.map(r => r.title), [20, 18, 18, 15, 15]);
-  assert.deepEqual(rows.map(r => r.padding), [12, 12, 8, 8, 8]);
-  assert.deepEqual(rows.map(r => r.ticker), [true, true, true, true, false]);
-  assert.equal(rows[0]!.sparkWidth, 65);
-  assert.equal(rows[1]!.sparkWidth, 0);
-  assert.ok(rows[2]!.sparkWidth > 0);
-  assert.equal(compactTileLayout(mobile[3]!, 1, 'XYZ', '-1.12%').sparkWidth > 0, true);
-  assert.equal(compactTileLayout(mobile[0]!, 1, 'XYZ', '').sparkWidth, 0);
-  assert.equal(compactTileLayout(slots(600, 1)[4]!, 1, 'XYZ', '+1.25%').sparkWidth, 0);
-  const narrow = compactTileLayout(slots(320, 1.3)[4]!, 1.3, 'XYZ', '-12.34%');
-  assert.equal(narrow.stackInterval, true);
-  assert.equal(narrow.ticker, false);
-  assert.equal(narrow.sparkWidth, 0);
+  const short = story('North', 1, { latestDevelopment: 'Sales rose.' });
+  const long = story('South', 1, { latestDevelopment: 'Regional lenders did not approve the $12.75 million infrastructure loan pending a final review.' });
+  const input = [story('Lead', 1), short, long, { ...long, storySlug: 'east' }, { ...short, storySlug: 'west' }, story('End', 1)];
+  const mobile = rankedMosaic(input, 390, 1);
+  const slots = mobile.flatMap(b => b.placements);
+  assert.deepEqual(mobile.map(b => b.items.length), [1, 2, 2, 1]);
+  assert.deepEqual(mobile.flatMap(b => b.items.map(s => s.storySlug)), ['Lead', 'North', 'South', 'east', 'west', 'End']);
+  assert.deepEqual(mobile.map(b => b.start), [0, 1, 3, 5]);
+  assert.equal(slots[0]!.width, 358);
+  assert.equal(slots[5]!.width, 358);
+  assert.ok(slots[2]!.width > slots[1]!.width);
+  assert.equal(slots[3]!.width > slots[4]!.width, true);
+  assert.equal(slots[1]!.left, 0);
+  assert.equal(slots[3]!.left, 0);
+  const narrow = rankedMosaic([long], 320, 2)[0]!.placements[0]!;
+  assert.equal(narrow.width, 288);
+  assert.ok(narrow.height > rankedMosaic([long], 320, 1)[0]!.placements[0]!.height);
+  assert.ok(narrow.height > rankedMosaic([short], 320, 2)[0]!.placements[0]!.height);
 });
 
 test('the 30-rank plan keeps the server order and uses only the two supplied score gaps', () => {
-  const bands = rankedMosaic(ranked.slice(0, 30), 390, 1);
-  const spans = bands.flatMap(band => band.placements.map(tile => tile.rowSpan === 2 ? -tile.colSpan : tile.colSpan));
-  assert.deepEqual(spans, [-7,-5,7,5,4,4,4,-7,5,5,6,6,8,4,4,4,4,7,5,5,7,4,4,4,6,6,4,4,4,12]);
-  assert.deepEqual(bands[0]!.placements.map(slot => Math.round(slot.width)), [207, 147]);
-  assert.deepEqual(bands[3]!.placements.map(slot => [slot.top, slot.height]), [[0, 126], [0, 61], [65, 61]]);
-  for (const [score, expected] of [[.5, 6], [.53, 6], [.531, 7], [.59, 7], [.591, 8], [undefined, 6]] as const) {
-    const rows = ranked.map((item, i) => ({ ...item, score: i === 10 ? score : .5 }));
-    assert.equal(rankedMosaic(rows, 390, 1)[4]!.placements[0]!.colSpan, expected);
+  const input = ranked.slice(0, 30).map(s => ({ ...s, name: 'Issuer', latestDevelopment: 'Orders rose.' }));
+  const bands = rankedMosaic(input, 390, 1);
+  assert.deepEqual(bands.flatMap(b => b.items.map(s => s.entityId)), input.map(s => s.entityId));
+  assert.deepEqual(bands.map(b => b.items.length), [1, ...Array(14).fill(2), 1]);
+  assert.deepEqual([bands[0]!.placements[0]!.width, bands.at(-1)!.placements[0]!.width], [358, 358]);
+  for (const score of [.5, .53, .531, .59, .591, undefined]) {
+    const rows = input.map((item, i) => ({ ...item, score: i === 1 ? score : .5 }));
+    const [left, right] = rankedMosaic(rows, 390, 1)[1]!.placements;
+    assert.ok(Math.abs(left!.width - right!.width) <= 2);
   }
-  for (const [width, height] of [[369, 68], [370, 61], [480, 61], [481, 68]] as const) {
-    assert.equal(rankedMosaic(ranked, width, 1)[1]!.placements[0]!.height, height);
+  for (const width of [369, 370, 480, 481]) {
+    const pair = rankedMosaic(input, width, 1)[1]!.placements;
+    assert.ok(pair[0]!.left === 0 && pair[0]!.width < pair[1]!.left && Math.abs(pair[1]!.left + pair[1]!.width - width + 32) < .01);
   }
 });
 
@@ -87,27 +131,20 @@ test('each partial page fills every cell once at phone, wide and enlarged text s
         for (const band of bands) {
           assert.equal(band.offset, y);
           assert.equal(band.start, start);
-          const step = Math.ceil((width === 390 ? 61 : 68) * scale) + 4;
-          const cells = new Set<number>();
-          const perRow = [0, 0];
+          let edge = 0;
           for (const [i, tile] of band.placements.entries()) {
             assert.equal(tile.index, i);
             assert.ok(tile.width > 0 && tile.left >= 0 && tile.left + tile.width <= width - 32 + 1e-8);
-            assert.ok(tile.height > 0 && tile.top >= 0 && tile.top + tile.height <= band.length - 4);
-            assert.equal(tile.height, tile.rowSpan * step - 4);
-            assert.equal(tile.top, tile.row * step);
-            assert.ok(Math.abs(tile.left - tile.col * (width - 28) / 12) < 1e-8);
-            assert.ok(Math.abs(tile.width + 4 - tile.colSpan * (width - 28) / 12) < 1e-8);
-            for (let r = tile.row; r < tile.row + tile.rowSpan; r++) {
-              perRow[r]!++;
-              for (let c = tile.col; c < tile.col + tile.colSpan; c++) {
-                assert.ok(c < 12 && !cells.has(12 * r + c));
-                cells.add(12 * r + c);
-              }
-            }
+            assert.ok(tile.height > 0 && tile.top >= 0 && tile.top + tile.height <= band.length + 1e-8);
+            assert.equal(Number.isFinite(tile.height), true);
+            assert.equal(tile.top, 0);
+            assert.ok(i === 0 ? tile.left === 0 : tile.left > edge);
+            assert.ok(tile.height >= 44);
+            assert.ok(band.items[i]!.entityId === rows[start + i]!.entityId);
+            edge = tile.left + tile.width;
           }
-          assert.ok(Math.max(...perRow) <= (scale >= 1.8 ? 1 : scale > 1.3 ? 2 : 3));
-          assert.equal(cells.size, 12 * band.length / step);
+          assert.ok(band.placements.length >= 1 && band.placements.length <= 2 && band.placements.length === band.items.length);
+          assert.equal(Math.abs(edge - (width - 32)) < .01, true);
           y += band.length;
           start += band.items.length;
         }
@@ -120,8 +157,8 @@ test('a partial stack shortens, a lone lead fills the width and appending leaves
   for (const n of [1, 2, 5, 6, 8, 9, 10, 20, 29, 30]) {
     const first = rankedMosaic(ranked.slice(0, n), 390, 1);
     assert.deepEqual(rankedMosaic(ranked, 390, 1, [n, n + 15]).slice(0, first.length), first);
-    if (n === 1) assert.equal(first[0]!.placements[0]!.colSpan, 12);
-    if (n === 8 || n === 9) assert.equal(first.at(-1)!.length, 65);
+    assert.equal(first[0]!.placements[0]!.width, 358);
+    assert.equal(first.at(-1)!.placements.length, n === 1 || n % 2 === 0 ? 1 : 2);
   }
 });
 
@@ -129,11 +166,13 @@ test('restoration follows entity identity into the lower companion and falls bac
   const source = ranked.slice(0, 15);
   const before = rankedMosaic(source, 390, 1);
   const after = source.slice();
-  [after[2], after[9]] = [after[9]!, { ...after[2]!, storySlug: 'renamed' }];
+  [after[1], after[10]] = [after[10]!, { ...after[1]!, storySlug: 'renamed' }];
   const y = before[1]!.offset + 17;
-  assert.equal(restoreMosaicOffset(before, rankedMosaic(after, 390, 1), y), 260 + 65 + 17);
-  const neighbor = rankedMosaic([source[5]!, source[1]!, source[3]!], 390, 1);
-  assert.equal(restoreMosaicOffset(before, neighbor, y), 130);
+  const moved = rankedMosaic(after, 390, 1);
+  const destination = moved.find(b => b.items.some(s => s.entityId === source[1]!.entityId))!;
+  assert.equal(restoreMosaicOffset(before, moved, y), destination.offset + 17);
+  const neighbor = rankedMosaic([source[0]!, source[5]!, source[2]!], 390, 1);
+  assert.equal(restoreMosaicOffset(before, neighbor, y), neighbor[1]!.offset);
   assert.equal(restoreMosaicOffset(before, rankedMosaic(ranked.slice(30), 390, 1), y), 0);
   assert.equal(restoreMosaicOffset(before, [], y), 0);
 });

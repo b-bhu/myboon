@@ -1,12 +1,12 @@
 import { MarketCredit } from '@/components/MarketCredit';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
 import { fetchStoryMarketCandles } from '../stories.api';
-import { closedWindow, createSparkQueue, sparkKey, type Spark } from '../story-chart-cache';
+import { closedWindow } from '../story-chart-cache';
 import { storyRanges } from '../story-markers';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import { storyAge, storyCountLabel, storyHref } from '../feed-stories';
@@ -14,7 +14,6 @@ import { dropStaleMarketPrices } from '../feed-section-cache';
 import {
   compactTileLayout,
   formatTileMove,
-  formatSignedPercent,
   mosaicLayout,
   mosaicPages,
   pageSparkSymbols,
@@ -25,6 +24,7 @@ import {
   type MosaicTileKind,
   type RankedBand,
   type RankedPlacement,
+  type RankedTileMeasurement,
   type TileMove,
 } from '../feed-mosaic';
 import { useReducedMotion } from '../use-reduced-motion';
@@ -40,6 +40,8 @@ interface TopicMosaicProps {
   fontScale?: number;
   revision?: number;
   onOpen?: (story: StorySummary) => void;
+  registerTile?: (key: string, node: View | null) => void;
+  measureTile?: (key: string, measurement: RankedTileMeasurement) => void;
   restore?: { key: string; position: (offset: number) => void };
 }
 
@@ -48,9 +50,7 @@ export function TopicMosaic(props: TopicMosaicProps) {
   return <LegacyMosaic {...props} />;
 }
 
-const subscribeSpark = createSparkQueue(fetchStoryMarketCandles);
-
-function CompactBand({ band, now, active, visibleTiles, fontScale = 1, revision = 0, onOpen }:
+function CompactBand({ band, now, fontScale = 1, onOpen, registerTile, measureTile }:
   TopicMosaicProps & { band: RankedBand }) {
   const router = useRouter();
   const time = Math.max(now.getTime(), Date.now());
@@ -59,87 +59,85 @@ function CompactBand({ band, now, active, visibleTiles, fontScale = 1, revision 
     const market = shownMarket(story);
     return market && market.price! > 0 && market.asOf && Date.parse(market.asOf) <= time ? market : null;
   });
-  return <>
-    <View style={{ height: band.length }}>
-      {band.placements.map(slot => {
-        const story = items[slot.index]!;
-        const shown = markets[slot.index] ?? null;
-        return <View key={slot.index} style={{ position: 'absolute',
-          left: slot.left, top: slot.top, width: slot.width, height: slot.height }}>
-          <CompactTile story={story} shown={shown} slot={slot} fontScale={fontScale}
-            active={!!active && !!visibleTiles?.has(band.start + slot.index)} time={time} revision={revision}
-            onPress={() => {
-              onOpen?.(story);
-              router.push(storyHref(story.storySlug, shown?.symbol ?? null, story.selectedItemId));
-            }} />
-        </View>;
-      })}
-    </View>
-    {markets.some(m => m?.symbol.startsWith('coin:')) &&
-      <MarketCredit style={compact.meta} sources="coingecko" />}
-  </>;
+  return <View style={{ height: band.length }}>
+    {band.placements.map(slot => {
+      const story = items[slot.index]!;
+      const shown = markets[slot.index] ?? null;
+      return <View key={story.entityId ?? story.storySlug} style={{ position: 'absolute',
+        left: slot.left, top: slot.top, width: slot.width, height: slot.height }}>
+        <CompactTile story={story} slot={slot} fontScale={fontScale} position={band.start + slot.index}
+          registerTile={registerTile} measureTile={measureTile} onPress={() => {
+            onOpen?.(story);
+            router.push(storyHref(story.storySlug, shown?.symbol ?? null, story.selectedItemId));
+          }} />
+      </View>;
+    })}
+  </View>;
 }
 
-function CompactTile({ story, shown, slot, fontScale, active, time, revision, onPress }: {
-  story: StorySummary; shown: StoryMarket | null; slot: RankedPlacement; fontScale: number;
-  active: boolean; time: number; revision: number; onPress: () => void;
+function PaperFan({ size }: { size: number }) {
+  const height = Math.ceil(size * 54 / 94);
+  const { border, textDim, screen, text } = FEED_TOKENS.colors;
+  return <View testID="story-paper-fan" accessible={false} pointerEvents="none"
+    accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+    style={{ width: size, height }}>
+    <Svg accessible={false} width={size} height={height} viewBox="0 0 94 54" fill="none">
+      <Path transform="rotate(-20 24 29)" d="M13 10h23q4 0 4 4v30q0 4-4 4H13q-4 0-4-4V14q0-4 4-4Z" fill={border} stroke={textDim} />
+      <Path transform="rotate(-20 24 29)" d="M15 17h18m-18 5h18m-18 5h14" stroke={textDim} strokeWidth={2} />
+      <Path transform="rotate(-6 43 26)" d="M31 6h24q4 0 4 4v32q0 4-4 4H31q-4 0-4-4V10q0-4 4-4Z" fill="#118AB2" stroke={screen} />
+      <Path transform="rotate(-6 43 26)" d="M33 13h20m-20 5h20m-20 5h15" stroke={text} strokeOpacity={.7} strokeWidth={2} />
+      <Path transform="rotate(14 64 26)" d="M51 4h26q4 0 4 4v35q0 4-4 4H51q-4 0-4-4V8q0-4 4-4Z" fill="#06D6A0" stroke={screen} />
+      <Path transform="rotate(14 64 26)" d="M53 12h22M53 17h22m-22 5h13M57 34h14m-5-5 5 5-5 5" stroke={screen} strokeWidth={2.3} />
+    </Svg>
+  </View>;
+}
+
+function emphasizedExcerpt(copy: string) {
+  const amount = /(?:[$€£¥₹]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:trillion|billion|million|thousand|bn|[KMBT]))?\b|\b\d[\d,]*(?:\.\d+)?\s+(?:trillion|billion|million|thousand)\b|[+−-]?\d+(?:\.\d+)?%|\$[A-Z]{2,8}\b)/u.exec(copy);
+  if (!amount) return copy;
+  return <>{copy.slice(0, amount.index)}<Text style={{ color: '#91F3CF', fontWeight: '700' }}>{amount[0]}</Text>{copy.slice(amount.index + amount[0].length)}</>;
+}
+
+function CompactTile({ story, slot, fontScale, position, registerTile, measureTile, onPress }: {
+  story: StorySummary; slot: RankedPlacement; fontScale: number; position: number;
+  registerTile?: TopicMosaicProps['registerTile']; measureTile?: TopicMosaicProps['measureTile']; onPress: () => void;
 }) {
-  const count = storyCountLabel(story.eventCount);
-  const timestamp = new Date(story.updatedAt).toISOString().slice(11, 16);
-  const ticker = shown?.displaySymbol ?? '';
-  const change = shown?.change24hPct;
-  const movement = change == null ? '' : formatSignedPercent(change);
-  const color = !change ? FEED_TOKENS.colors.textDim : change > 0 ? FEED_TOKENS.colors.up : FEED_TOKENS.colors.down;
-  const layout = compactTileLayout(slot, fontScale, ticker, movement);
-  const symbol = active && layout.sparkWidth ? shown?.symbol : undefined;
-  const key = symbol && sparkKey(symbol, revision, time);
-  const [spark, setSpark] = useState<Spark>();
-  useEffect(() => {
-    if (symbol && key) return subscribeSpark(symbol, revision, setSpark);
-  }, [symbol, key, revision]);
-  const closes = spark && spark.key === key && time <= spark.expires ? spark.closes : null;
-  const quote = shown && movement ? `, Related market ${shown.displayName} (${ticker}) ${movement} over 24 hours` : '';
-  const { lead, title, width, move, stackInterval } = layout;
-  return <Pressable accessible accessibilityRole="button" onPress={onPress}
-    accessibilityLabel={`${story.name}, ${story.latestDevelopment}, ${count}${quote}, ${timestamp} UTC`}
-    style={({ pressed }) => [compact.tile, { padding: layout.padding },
-      lead && compact.lead, slot.kind === 'large' && compact.first, pressed && compact.pressed]}>
-    <Text style={[compact.title, { fontSize: title, lineHeight: Math.ceil(title * 1.15) }]}
-      numberOfLines={1} textBreakStrategy="simple">{story.name}</Text>
-    {lead && <Text style={[compact.excerpt, width <= 142 && compact.smallExcerpt]}
-      numberOfLines={2}>{story.latestDevelopment}</Text>}
-    {movement ? <View style={stackInterval ? compact.stacked : compact.quote}>
-      {layout.ticker && <Text style={compact.meta} numberOfLines={1}>{ticker}</Text>}
-      <Text style={[compact.value, { color, fontSize: move, lineHeight: Math.ceil(move * 1.2) }]}
-        numberOfLines={1}>{movement}</Text>
-      <Text style={compact.interval}>24h</Text>
-      {closes && <View style={{ marginLeft: 'auto', width: layout.sparkWidth }}>
-        <LeadSpark closes={closes} height={lead ? 24 : 16} color={color} />
-      </View>}
-    </View> : <View style={compact.quote}>
-      <Text style={[compact.meta, compact.count, width <= 88 && compact.interval]} numberOfLines={1}>{count}</Text>
-      {width > 108 && <Text style={compact.interval}>{timestamp}</Text>}
-    </View>}
+  const feature = slot.kind === 'large';
+  const first = position === 0;
+  const layout = compactTileLayout(story, slot.width, fontScale, feature, first);
+  const key = story.entityId ?? story.storySlug;
+  const attach = useCallback((node: View | null) => registerTile?.(key, node), [key, registerTile]);
+  const development = story.latestDevelopment?.trim();
+  return <Pressable ref={attach} accessible accessibilityRole="button" onPress={onPress}
+    accessibilityLabel={development ? `${story.name}, ${development}` : story.name}
+    style={({ pressed }) => [compact.tile, { padding: layout.padding,
+      backgroundColor: [FEED_TOKENS.colors.lift, FEED_TOKENS.colors.card, '#083D50'][position % 3] },
+    pressed && compact.pressed]}>
+    <View key={layout.signature} style={{ flexShrink: 0, gap: layout.gap }}
+      onLayout={measureTile ? event => {
+        // Measure the natural content, independently of the shared row height.
+        const content = event.nativeEvent.layout.height;
+        if (!Number.isFinite(content) || content <= 0) return;
+        measureTile(key, {
+          signature: layout.signature,
+          height: Math.max(layout.minimum, Math.ceil(content) + 2 * layout.padding + 6),
+        });
+      } : undefined}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: layout.gap }}>
+        <Text textBreakStrategy="simple" style={{ flex: 1, color: FEED_TOKENS.colors.text, fontWeight: '800', letterSpacing: -.5,
+          fontSize: layout.title, lineHeight: layout.titleLine }}>{story.name}</Text>
+        {first && <PaperFan size={layout.fan} />}
+      </View>
+      {!!layout.excerpt && <Text textBreakStrategy="simple" style={{ color: FEED_TOKENS.colors.text, letterSpacing: -.2,
+        fontWeight: first ? '500' : '400',
+        fontSize: layout.body, lineHeight: layout.bodyLine }}>{emphasizedExcerpt(layout.excerpt)}</Text>}
+    </View>
   </Pressable>;
 }
 
 const compact = StyleSheet.create({
-  tile: {
-    flex: 1, justifyContent: 'space-between', overflow: 'hidden',
-    borderRadius: 8, borderWidth: 1, borderColor: FEED_TOKENS.colors.border, backgroundColor: FEED_TOKENS.colors.card,
-  },
-  lead: { backgroundColor: FEED_TOKENS.colors.ground },
-  first: { backgroundColor: FEED_TOKENS.colors.lift },
-  pressed: { borderColor: FEED_TOKENS.colors.textDim },
-  title: { color: FEED_TOKENS.colors.text, fontWeight: '700', letterSpacing: -.3 },
-  excerpt: { color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.body, lineHeight: 18 },
-  smallExcerpt: { fontSize: FEED_TOKENS.type.secondary, lineHeight: 17 },
-  quote: { flexDirection: 'row', gap: 4, alignItems: 'center' },
-  stacked: { alignItems: 'flex-start' },
-  value: { fontFamily: monoFontFamily(), fontWeight: '700' },
-  meta: { color: FEED_TOKENS.colors.textDim, fontFamily: monoFontFamily(), fontSize: 12, lineHeight: 15 },
-  interval: { color: FEED_TOKENS.colors.textDim, fontFamily: monoFontFamily(), fontSize: 11, lineHeight: 14 },
-  count: { flex: 1 },
+  tile: { flex: 1, borderRadius: 15 },
+  pressed: { opacity: .8 },
 });
 
 function LegacyMosaic({ stories, now, active = true, revision = 0, onOpen, restore }: TopicMosaicProps) {

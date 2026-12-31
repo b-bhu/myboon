@@ -283,14 +283,14 @@ test('only visible primary sparks refetch and only ranked tile presses carry the
   const band = mosaic.rankedMosaic([story], 390, 1)[0]!;
   await act(() => view.update(<loaded.TopicMosaic now={now} band={band} stories={band.items} />));
   const tile = view.root.findByType('Button' as never);
-  assert.match(tile.props.accessibilityLabel, /a, Development/);
+  assert.ok(tile.props.accessibilityLabel.includes(story.name) && tile.props.accessibilityLabel.includes(story.latestDevelopment));
   tile.props.onPress();
   assert.deepEqual(routes, ['/story/a?market=coin%3Abitcoin', '/story/a?market=coin%3Abitcoin&itemId=report']);
   await act(() => view.unmount());
 });
 
 test('compact tiles keep the selected headline and signed quote accessible across resize and late replies', async () => {
-  const { now, story, loaded, requests, candles, routes } = tileFixture();
+  const { now, story, loaded, requests, routes } = tileFixture();
   const name = 'A complete name too long for one line';
   const headline = 'The report selected for this edition, with the complete development';
   const render = (symbol: string, fontScale = 1, width = 390, visible = true) => {
@@ -304,31 +304,45 @@ test('compact tiles keep the selected headline and signed quote accessible acros
   let view!: ReactTestRenderer;
   await act(async () => { view = create(render('BTC')); });
   const first = () => view.root.findAllByType('Button' as never)[0]!;
-  const content = () => first().findAllByType('Text' as never).map(t => t.props.children);
-  const spark = () => first().findAllByType('Svg' as never);
+  type Node = import('react-test-renderer').ReactTestInstance;
+  const rendered = (node: Node | string): string => typeof node === 'string' ? node : node.children.map(rendered).join('');
+  const content = () => first().findAllByType('Text' as never).filter(t => {
+    for (let p = t.parent; p && p !== first(); p = p.parent) if (p.type === ('Text' as never)) return false;
+    return true;
+  }).map(t => rendered(t).trim().replace(/\s+/gu, ' '));
   assert.equal(first().props.accessibilityRole, 'button');
-  assert.ok(first().props.accessibilityLabel.startsWith(name + ', ' + headline));
-  assert.match(first().props.accessibilityLabel, /Market BTC \(BTC\) -2.54% over 24 hours/);
-  assert.deepEqual(content(), [name, headline, 'BTC', '-2.54%', '24h']);
+  assert.ok(first().props.accessibilityLabel.includes(name) && first().props.accessibilityLabel.includes(headline));
+  assert.doesNotMatch(first().props.accessibilityLabel, /Market BTC|24 hours|-2\.54%/);
+  assert.deepEqual(content(), [name, headline]);
   await act(async () => view.update(render('ETH')));
-  assert.equal(requests[0]!.signal.aborted, true);
-  await act(async () => requests[1]!.resolve(candles));
-  assert.equal(spark().length, 1);
+  assert.equal(requests.length, 0);
+  assert.deepEqual(content(), [name, headline]);
   await act(async () => view.update(render('SOL', 1, 320)));
-  assert.equal(spark().length, 0);
-  await act(async () => requests[0]!.resolve(candles));
-  assert.equal(spark().length, 0);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 0);
+  assert.ok(first().findAllByType('Text' as never).every(t => !t.props.numberOfLines));
+  assert.equal(first().props.accessible, true);
   await act(async () => view.update(render('SOL', 2, 390)));
-  assert.equal(requests[2]!.symbol, 'SOL');
-  await act(async () => requests[2]!.resolve([]));
-  assert.deepEqual(content(), [name, headline, 'SOL', '-2.54%', '24h']);
-  assert.equal(spark().length, 0);
+  assert.equal(requests.length, 0);
+  assert.deepEqual(content(), [name, headline]);
+  assert.ok(!first().props.disabled && !first().props.accessibilityState?.disabled);
   first().props.onPress();
   assert.deepEqual(routes, ['/story/a?market=SOL&itemId=report']);
   await act(async () => view.update(render('GPU', 2, 390, false)));
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 0);
   await act(() => view.unmount());
+});
+
+test('the ranked lead emphasizes a supplied amount without marking years or ordinary counts', async () => {
+  const { now, story, loaded } = tileFixture();
+  const item = { ...story, latestDevelopment: 'In 2026, 4 desks raised the cap to 95 million, pending review. More details follow.' };
+  const band = mosaic.rankedMosaic([item], 390, 1)[0]!;
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(<loaded.TopicMosaic now={now} band={band} stories={band.items} />); });
+  try {
+    const marked = view.root.findAllByType('Text' as never).filter(n => n.parent?.type === ('Text' as never));
+    assert.deepEqual(marked.map(n => n.children.join('')), ['95 million']);
+    assert.equal(view.root.findAllByType('Button' as never)[0]!.props.accessibilityLabel.includes(item.latestDevelopment), true);
+  } finally { await act(() => view.unmount()); }
 });
 
 test('missing, nonpositive, future or stale primary quotes render metadata and never enqueue a chart', async () => {
@@ -350,9 +364,9 @@ test('missing, nonpositive, future or stale primary quotes render metadata and n
   const tiles = view.root.findAllByType('Button' as never);
   assert.equal(tiles.length, items.length);
   for (const button of tiles) {
-    assert.match(button.props.accessibilityLabel, /1 update/);
-    assert.doesNotMatch(button.props.accessibilityLabel, /%/);
-    assert.ok(button.findByProps({ children: '1 update' }));
+    assert.match(button.props.accessibilityLabel, /Development/);
+    assert.doesNotMatch(button.props.accessibilityLabel, /%|1 update|24 hours/);
+    assert.ok(button.findByProps({ children: 'Development' }));
   }
   await act(() => view.unmount());
 });
@@ -376,7 +390,8 @@ function dataPreference(os: string, native: unknown, browser = {}) {
 
 test('native Stories await an explicit signal and stop chart work on Data Saver, Low Data Mode or blur', async () => {
   for (const os of ['ios', 'android']) {
-    const { now, story, loaded, requests, candles } = tileFixture();
+    const { now, story, loaded, requests } = tileFixture();
+    let preference: boolean | undefined;
     const changes: ((data: { reduced: boolean }) => void)[] = [];
     let removed = 0;
     const useReduced = dataPreference(os, {
@@ -390,33 +405,33 @@ test('native Stories await an explicit signal and stop chart work on Data Saver,
     const band = mosaic.rankedMosaic([story], 390, 1)[0]!;
     function Screen({ active }: { active: boolean }) {
       const reduced = useReduced(active);
+      preference = reduced;
       assert.equal(useMissing(active), true);
       return <loaded.TopicMosaic stories={[story]} band={band} visibleTiles={new Set([0])}
         active={active && !reduced} now={now} />;
     }
     let view!: ReactTestRenderer;
     await act(async () => { view = create(<Screen active />); });
-    assert.equal(requests.length, 0);
+    assert.deepEqual([preference, requests.length], [true, 0]);
     await act(async () => changes[0]!({ reduced: true }));
-    assert.equal(requests.length, 0);
+    assert.deepEqual([preference, requests.length], [true, 0]);
     await act(async () => changes[0]!({ reduced: false }));
-    assert.equal(requests.length, 1);
+    assert.deepEqual([preference, requests.length], [false, 0]);
     await act(async () => changes[0]!({ reduced: true }));
-    assert.equal(requests[0]!.signal.aborted, true);
-    await act(async () => requests[0]!.resolve(candles));
-    assert.equal(view.root.findAllByType('Svg' as never).length, 0);
-    assert.ok(view.root.findByProps({ children: '+1.00%' }));
+    assert.equal(preference, true);
+    assert.equal(requests.length, 0);
+    assert.ok(view.root.findByProps({ children: 'Development' }));
     await act(async () => changes[0]!({ reduced: false }));
     await act(async () => view.update(<Screen active={false} />));
-    assert.equal(requests[1]!.signal.aborted, true);
+    assert.equal(requests.length, 0);
     assert.equal(removed, 1);
     await act(async () => view.update(<Screen active />));
     await act(async () => changes[0]!({ reduced: false }));
-    assert.equal(requests.length, 2);
+    assert.deepEqual([preference, requests.length], [true, 0]);
     await act(async () => changes[1]!({ reduced: false }));
-    assert.equal(requests.length, 3);
+    assert.deepEqual([preference, requests.length], [false, 0]);
     await act(() => view.unmount());
-    assert.equal(requests[2]!.signal.aborted, true);
+    assert.equal(requests.length, 0);
     assert.equal(removed, 2);
   }
 });
@@ -476,11 +491,11 @@ test('visibility uses actual bounds for stacked tiles and resets on a hidden vie
   const height = (height: number) => act(() => list().onLayout({ nativeEvent: { layout: { width: 390, height } } }));
   const scroll = (y: number) => act(() => list().onScroll({ nativeEvent: { contentOffset: { y } } }));
   assert.deepEqual(visible(), []);
-  await height(61);
-  await scroll(260);
+  await height(1);
+  await scroll(list().data[3].offset + 1);
+  assert.deepEqual(visible(), [5, 6]);
+  await scroll(list().data[4].offset + 1);
   assert.deepEqual(visible(), [7, 8]);
-  await scroll(325);
-  assert.deepEqual(visible(), [7, 9]);
   await height(0);
   assert.deepEqual(visible(), []);
   await act(() => view.unmount());
@@ -522,7 +537,7 @@ test('ranked Stories retries in place, handles empty data and keeps the cached l
 test('the ranked list follows the first visible entity across refresh, resize and a detail return', async () => {
   const first = Array.from({ length: 30 }, (_, index) => row(String(index)));
   const next = first.slice();
-  [next[2], next[9]] = [next[9]!, { ...next[2]!, storySlug: 'renamed' }];
+  [next[1], next[9]] = [next[9]!, { ...next[1]!, storySlug: 'renamed' }];
   const pages = [first, next, first];
   const loaded = loadMosaic(async () => ({ stories: pages.shift()!, nextCursor: null }));
   const offsets: number[] = [];
@@ -533,31 +548,40 @@ test('the ranked list follows the first visible entity across refresh, resize an
     });
   });
   const list = () => view.root.findByType('List' as never).props;
-  assert.equal(list().data.length, 13);
-  assert.deepEqual({ ...list().getItemLayout([], 1) }, { index: 1, length: 65, offset: 130 });
-  list().onScroll({ nativeEvent: { contentOffset: { y: 147 } } });
+  assert.equal(list().data.length, 16);
+  assert.deepEqual({ ...list().getItemLayout([], 1) }, { index: 1, length: list().data[1].length, offset: list().data[0].length });
+  const top = (index: number) => list().data.slice(0, index).reduce((sum: number, b: mosaic.RankedBand) => sum + b.length, 0);
+  await act(() => list().onScroll({ nativeEvent: { contentOffset: { y: top(1) + 17 } } }));
   await act(async () => list().onRefresh());
-  assert.deepEqual(offsets, [342]);
-  // The tall tile is the first visible one at that offset, despite the
-  // neighboring second-row tile being the one we just restored.
+  const refreshed = top(5) + 17;
+  assert.deepEqual(offsets, [refreshed]);
   await act(() => list().onLayout({ nativeEvent: { layout: { width: 320 } } }));
-  assert.deepEqual(offsets, [342, 370]);
-  const group = list().renderItem({ item: list().data[3], index: 3 }).props;
-  group.onOpen(next[9]);
+  const resized = top(5) + 17;
+  const expected = resized === refreshed && offsets.length === 1 ? [refreshed] : [refreshed, resized];
+  assert.deepEqual(offsets, expected);
+  // Entity 1 leads the first visible row. Open entity 11 in the following row.
+  // Returning must preserve the reading anchor even though the opened entity stays at rank 12.
+  const group = list().renderItem({ item: list().data[6], index: 6 }).props;
+  group.onOpen(next[11]);
   await act(async () => view.update(<loaded.StoryMosaicList active={false} ranked />));
   await act(async () => view.update(<loaded.StoryMosaicList active ranked />));
-  assert.deepEqual(offsets, [342, 370, 370]);
+  assert.deepEqual(offsets, [...expected, top(1) + 17]);
   assert.equal(pages.length, 0);
   await act(() => view.unmount());
 });
 
 test('a reranked tile waits for enough trailing stories and native content height before scrolling', async () => {
-  for (const [rank, total, offset, drag] of [
-    [10, 30, 342, false], [30, 60, 927, false], [57, 90, 1837, false], [30, 60, 927, true],
+  for (const [rank, total, drag] of [
+    [10, 30, false], [30, 60, false], [60, 90, false], [30, 60, true],
   ] as const) {
     const initial = Array.from({ length: total }, (_, i) => row('story-' + (i + 1)));
     const updated = initial.slice();
-    [updated[2], updated[rank - 1]] = [updated[rank - 1]!, updated[2]!];
+    [updated[1], updated[rank - 1]] = [updated[rank - 1]!, updated[1]!];
+    const ends = Array.from({ length: total / 30 }, (_, i) => (i + 1) * 30);
+    const plan = mosaic.rankedMosaic(updated, 390, 1, ends);
+    const destination = plan.find(b => b.items.some(s => s.entityId === initial[1]!.entityId))!;
+    const offset = destination.offset + 17;
+    const viewport = destination.length + 40;
     const calls: (string | null)[] = [];
     const loaded = loadMosaic(async options => {
       const cursor = options?.cursor ?? null;
@@ -575,21 +599,23 @@ test('a reranked tile waits for enough trailing stories and native content heigh
       });
     });
     const list = () => view.root.findByType('List' as never).props;
-    await act(() => list().onLayout({ nativeEvent: { layout: { width: 390, height: 460 } } }));
-    list().onContentSizeChange(390, 1011);
-    list().onScroll({ nativeEvent: { contentOffset: { y: 147 } } });
-    list().renderItem({ item: list().data[2], index: 2 }).props.onOpen(initial[4]);
+    await act(() => list().onLayout({ nativeEvent: { layout: { width: 390, height: viewport } } }));
+    const last = list().data.at(-1);
+    list().onContentSizeChange(390, last.offset + last.length);
+    await act(() => list().onScroll({ nativeEvent: { contentOffset: { y: list().data[1].offset + 17 } } }));
+    list().renderItem({ item: list().data[1], index: 1 }).props.onOpen(initial[1]);
     await act(async () => view.update(<loaded.StoryMosaicList active={false} ranked />));
     await act(async () => view.update(<loaded.StoryMosaicList active ranked />));
     assert.deepEqual(calls, [null, null, '30', '60'].slice(0, total / 30 + 1));
     if (rank !== 10) {
       assert.deepEqual(offsets, []);
-      list().onContentSizeChange(390, offset + 459);
+      list().onContentSizeChange(390, offset + viewport - 1);
       assert.deepEqual(offsets, []);
     }
     if (drag) list().onScrollBeginDrag();
-    list().onContentSizeChange(390, 975 * (total / 30) + 36);
-    list().onContentSizeChange(390, 975 * (total / 30) + 72);
+    const tail = plan.at(-1)!;
+    list().onContentSizeChange(390, tail.offset + tail.length + 36);
+    list().onContentSizeChange(390, tail.offset + tail.length + 72);
     assert.deepEqual(offsets, drag ? [] : [offset]);
     await act(() => view.unmount());
   }
