@@ -2,14 +2,32 @@ import type { PolymarketInspectionTarget as Target } from '../polymarket.navigat
 import { questionDetail, type BinaryDetail } from './details';
 import { confirmedFinish } from './discoverHome';
 import { matchDetails } from './family';
-import { label, resolveSelection, sortMoneylines, type EventFamily, type Market, type Match } from './model';
+import { label, open, resolveSelection, sortMoneylines, type EventFamily, type Market, type Match } from './model';
 import { matchedSides, searchLabels, searchTerms } from './searchTerms';
 import { isFastRound } from './rounds';
 
 export type FixtureRequest = { slug?: string; id?: string; target?: Target };
+export type PublicStatus = 'Open' | 'Live' | 'Suspended' | 'Closed' | 'Resolved' | 'Unknown' | 'Upcoming';
 export type FixtureLine = {
   id: string; group: string; category: string; label: string; detail: BinaryDetail; market: Market; event: Match;
+  publicStatus: PublicStatus;
 };
+
+export function publicMarketStatus(root: Match, event: Match, market: Market, now: number, closeTime = NaN): PublicStatus {
+  const { state, resolution } = market;
+  const events = [root, event];
+  if (resolution.resolutionStatus === 'resolved' || ['resolved', 'settled'].includes(resolution.umaResolutionStatus ?? '')) {
+    return 'Resolved';
+  }
+  if (state.closed === true || state.closedTime || closeTime <= now ||
+      events.some(e => e.state.ended || e.state.closed === true || confirmedFinish(e, now))) return 'Closed';
+  if (state.acceptingOrders === false || state.active === false || state.archived ||
+      events.some(e => e.state.active === false || e.state.archived)) return 'Suspended';
+  if (state.acceptingOrders !== true || state.active !== true || state.closed !== false ||
+      events.some(e => e.state.active !== true || e.state.closed !== false) ||
+      !open(market) || resolution.umaResolutionStatus) return 'Unknown';
+  return root.state.live || event.state.live ? 'Live' : 'Open';
+}
 export type FixtureData = { family: EventFamily; lines: FixtureLine[]; selected?: FixtureLine; access?: 'restricted' | 'unknown' };
 
 export function sameContract(a: Target, b: Target) {
@@ -51,6 +69,7 @@ export function matchLine(data: FixtureData, target: Target) {
 export async function readFixture(
   request: FixtureRequest, signal?: AbortSignal, sdk?: Parameters<typeof matchDetails>[1],
   checkVenue?: () => Promise<{ venue: string; fresh: boolean }>,
+  onChecking?: (data: FixtureData) => void,
 ) {
   const { target, slug } = request;
   const id = target?.eventId ?? request.id;
@@ -67,8 +86,7 @@ export async function readFixture(
   // A geo-restricted event is not a decision about the current viewer.
   // Only a fresh, affirmative venue check enables its inert price preview.
   const restricted = events.some(e => e.state.restricted);
-  const proof = restricted ? await checkVenue?.().catch(() => null) : null;
-  const cleared = proof?.fresh && proof.venue === 'open';
+  signal?.throwIfAborted?.();
   const now = Date.now();
   const owners = new Map<Market, Match>();
   for (const event of events) for (const m of event.markets) owners.set(m, event);
@@ -82,8 +100,9 @@ export async function readFixture(
       // Sports endDate frequently means kickoff. Closure and acceptingOrders
       // are authoritative for in-play books, separately for every contract.
       detail.deadline = null;
-      detail.closed ||= confirmedFinish(root, now) || confirmedFinish(event, now);
-      detail.active &&= !detail.closed && (!!cleared || (!event.state.restricted && !root.state.restricted)) &&
+      const publicStatus = publicMarketStatus(root, event, market, now);
+      detail.closed ||= publicStatus === 'Closed';
+      detail.active &&= (publicStatus === 'Open' || publicStatus === 'Live') && !detail.closed && !detail.resolved &&
         !(root.version && market.version !== root.version);
       const labels = fixtureLabels(market);
       const name = label(market);
@@ -91,18 +110,25 @@ export async function readFixture(
         const text = labels[o.side === 'yes' ? 0 : 1];
         if (text) o.label = text;
       }
-      lines.push({ id: market.id, ...section(market, base), label: name, detail, market, event });
+      lines.push({ id: market.id, ...section(market, base), label: name, detail, market, event, publicStatus });
     }
   }
   const rank = (line: FixtureLine) => Number(!line.detail.active || line.detail.closed || line.detail.resolved) * 2 +
     Number(line.group !== 'Winner');
   lines.sort((a, b) => rank(a) - rank(b));
   const data: FixtureData = { family, lines };
-  if (restricted && !cleared) data.access = proof?.venue === 'restricted' ? 'restricted' : 'unknown';
   const selected = target ? matchLine(data, target) : source === root ? lines[0] : lines.find(l => l.event === source);
   if (!selected && (target || source !== root)) return null;
   data.selected = selected ?? undefined;
-  return data;
+  if (!restricted) return data;
+  const locked = lines.map(line => root.state.restricted || line.event.state.restricted
+    ? { ...line, detail: { ...line.detail, active: false } } : line);
+  const pending: FixtureData = { family, lines: locked, selected: locked.find(line => line.id === selected?.id) };
+  if (checkVenue) onChecking?.(pending);
+  const proof = await checkVenue?.().catch(() => null);
+  signal?.throwIfAborted?.();
+  if (proof?.fresh && proof.venue === 'open') return data;
+  return { ...pending, access: proof?.fresh && proof.venue === 'restricted' ? 'restricted' as const : 'unknown' as const };
 }
 
 export function filterFixture(data: FixtureData, query: string, category: string) {

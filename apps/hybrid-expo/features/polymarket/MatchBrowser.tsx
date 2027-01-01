@@ -54,7 +54,13 @@ function Ticket({ line, pick, close }: { line: FixtureLine; pick: Picked; close:
 }
 
 export function MatchBrowser({ request }: { request: FixtureRequest }) {
+  return <FixtureBrowser key={JSON.stringify(request)} request={request} />;
+}
+
+function FixtureBrowser({ request }: { request: FixtureRequest }) {
   const [data, setData] = useState<FixtureData | null>();
+  const [checkingAccess, setCheckingAccess] = useState(false);
+  const inspectedTarget = useRef<Target | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const [inspection, setInspection] = useState<string>();
@@ -82,10 +88,18 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
   const load = useCallback((verify?: Picked) => {
     pending.current?.abort();
     const controller = new AbortController();
+    pending.current?.abort();
     pending.current = controller;
     setChecking(!!verify);
-    void readFixture(JSON.parse(key), controller.signal, undefined, () => readVenueAccess(null, null)).then(next => {
-      if (controller.signal.aborted) return;
+    setCheckingAccess(true);
+    const input: FixtureRequest = inspectedTarget.current ? { target: inspectedTarget.current } : JSON.parse(key);
+    void readFixture(input, controller.signal, undefined, () => readVenueAccess(null, null), snapshot => {
+      if (controller.signal.aborted || pending.current !== controller) return;
+      setFailed(false);
+      setData(snapshot);
+    }).then(next => {
+      if (controller.signal.aborted || pending.current !== controller) return;
+      setCheckingAccess(false);
       setFailed(false);
       setData(next);
       const eligible = (target: Target) => {
@@ -115,6 +129,7 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
     return () => {
       clearInterval(timer);
       pending.current?.abort();
+      setCheckingAccess(false);
       // The active sheet distinguishes a Wallet trip from abandoning this
       // route. Only cancel a price lookup that hasn't opened a sheet yet.
       setChecking(false);
@@ -159,15 +174,31 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
     setOffset(0);
     dismissList();
   };
-  const row = (line: FixtureLine, inList: boolean) => (
-    <BinaryQuestion key={line.id + ':' + line.detail.outcomes.map(o => o.target?.assetId).join(',')} detail={line.detail}
+  const row = (line: FixtureLine, inList: boolean) => {
+    const restricted = root.state.restricted || line.event.state.restricted;
+    const accessState = restricted ? failed ? 'unknown' : checkingAccess ? 'checking' : data.access ?? 'eligible' : 'eligible';
+    const canPreview = accessState === 'eligible' && !failed && !checking && !pick &&
+      (line.publicStatus === 'Open' || line.publicStatus === 'Live') &&
+      !!line.detail.active && !line.detail.closed && !line.detail.resolved;
+    const availability = { publicStatus: line.publicStatus, accessState, canPreview };
+    return <BinaryQuestion key={line.id + ':' + line.detail.outcomes.map(o => o.target?.assetId).join(',')}
+      detail={canPreview || !line.detail.active ? line.detail : { ...line.detail, active: false }}
       attempt={attempt} retry={retry} read={failed ? 'failed' : checking || pick ? 'loading' : 'ready'}
-      row={{ label: line.label, selected: !inList && current === line, onInspect: () => inspect(line),
+      row={{ ...availability, label: line.label, selected: !inList && current === line, onInspect: () => {
+        inspect(line);
+        if (line === current) return;
+        const side = request.target?.side ?? line.detail.initial;
+        const target = line.detail.outcomes.find(o => o.side === side && o.target)?.target ??
+          line.detail.outcomes.find(o => o.target)?.target;
+        if (!target || matchLine(data, target) !== line) return;
+        inspectedTarget.current = target;
+        if (checkingAccess || data.access || failed || restricted) load();
+      },
         winners: winners.length >= 2 && winners.length <= 3 ? winners : undefined,
         onPreview: (target, expectedPrice) => {
-          if (!failed && !checking && !pick && matchLine(data, target) === line) load({ ...target, expectedPrice });
-        }, onReconnect: retry }} />
-  );
+          if (canPreview && matchLine(data, target) === line) load({ ...target, expectedPrice });
+        }, onReconnect: retry }} />;
+  };
   const pageRows = (items: FixtureLine[], from: number, move: (n: number) => void, list: boolean) => {
     const at = Math.min(from, Math.max(0, Math.floor((items.length - 1) / size)) * size);
     return <>
@@ -193,11 +224,15 @@ export function MatchBrowser({ request }: { request: FixtureRequest }) {
       ? <Text style={s.link}>{[finished ? 'Finished' : 'Live', root.sports.score, root.sports.period].filter(Boolean).join('  ')}</Text>
       : Number.isFinite(start) && <Text style={s.meta}>{new Date(start).toLocaleString()}</Text>}
     {failed && <Text style={s.meta}>Couldn’t refresh every market. Showing the last available lines.</Text>}
-    {data.access && <Text style={s.meta}>{data.access === 'restricted'
+    {current && <Text accessibilityLiveRegion="polite" style={s.meta}>{current.publicStatus}</Text>}
+    {checkingAccess && !failed && (root.state.restricted || current?.event.state.restricted) &&
+      <ActivityIndicator accessibilityLabel="Checking location eligibility" />}
+    {!checkingAccess && data.access && <Text style={s.meta}>{data.access === 'restricted'
       ? 'Some markets are view only in your location.' : 'Location eligibility unavailable for restricted markets.'}</Text>}
     {!lines.length && <Text style={s.meta}>No markets for this match.</Text>}
     <MarketOrders conditions={lines.map(line => line.detail.conditionId)} label="Your match orders" />
-    {(failed || !lines.length || !current || data.access === 'unknown') && <Action label="Try again" onPress={retry} />}
+    {(failed || !lines.length || !current || (!checkingAccess && (data.access === 'unknown' || current.publicStatus === 'Unknown'))) &&
+      <Action label="Try again" onPress={retry} />}
     {inspection && !current && <Text style={s.meta}>Selected line unavailable</Text>}
     {!!lines.length && <>
       <Pressable ref={all} accessibilityRole="button" accessibilityLabel="All markets" style={s.action}
