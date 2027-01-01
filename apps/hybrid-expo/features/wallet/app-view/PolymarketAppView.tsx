@@ -31,7 +31,7 @@ import { useRouter } from 'expo-router';
 import { AppTopBarIconButton } from '@/components/AppTopBar';
 import { CashOutConfirmModal } from '@/features/polymarket/components/CashOutConfirmModal';
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
-import { WithdrawModal } from '@/components/polymarket/WithdrawModal';
+import { WithdrawModal as DefaultWithdrawModal } from '@/components/polymarket/WithdrawModal';
 import { getPolymarketMarketHref } from '@/features/polymarket/polymarket.navigation';
 import { ownedPositionHref } from '@/features/polymarket/position/positionLink';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
@@ -78,6 +78,8 @@ import type {
 import { semantic } from '@/theme';
 
 export function PolymarketAppView({
+  settingsOverride,
+  withdrawalBoundary,
   compact = false,
   suspended = false,
   onCompactLoading,
@@ -93,6 +95,11 @@ export function PolymarketAppView({
   suspended?: boolean;
   onCompactLoading?: (loading: boolean) => void;
   onCompactRetry?: () => void;
+  settingsOverride?: ReturnType<typeof usePolymarketSettings>;
+  withdrawalBoundary?: {
+    readCashBalance: () => number | null;
+    Modal: React.ComponentType<React.ComponentProps<typeof DefaultWithdrawModal>>;
+  };
   cashButtonRef?: Ref<View>;
   initialTab?: PortfolioTabKey;
   onTabChange?: (tab: PortfolioTabKey) => void;
@@ -130,7 +137,9 @@ export function PolymarketAppView({
 
   // Settings-sheet state machine (#740): open/view, currency, quick amounts
   // and sign-out; the sheet is one copy under `features/portfolio/polymarket/`.
-  const settings = usePolymarketSettings({ privyDisconnect });
+  const localSettings = usePolymarketSettings({ privyDisconnect });
+  const settings = settingsOverride ?? localSettings;
+  const WithdrawModal = legacyActions && withdrawalBoundary ? withdrawalBoundary.Modal : DefaultWithdrawModal;
 
   // Data, setup and cash-out live in hooks (#738). The wallet-scope reset must
   // also clear cash-out state, so the screen bridges the two via a ref the
@@ -139,7 +148,7 @@ export function PolymarketAppView({
   const {
     portfolio: snapshot,
     positionsFresh,
-    cashBalance,
+    cashBalance: portfolioCashBalance,
     openOrders: orders,
     ordersKnown,
     ordersFresh,
@@ -188,6 +197,10 @@ export function PolymarketAppView({
     dismissSettings: settings.dismissSettings,
     openWithdrawModal,
   });
+
+  const cashBalance = legacyActions && withdrawalBoundary
+    ? withdrawalBoundary.readCashBalance()
+    : portfolioCashBalance;
 
   // #1065: the strip hands Deposit and Withdraw to Move instead of the app's
   // own sheets — the Wallet closes the app view and opens Move with
@@ -447,7 +460,7 @@ export function PolymarketAppView({
     [closedItems, portfolio],
   );
 
-  const { redeemableRows, positionRows } = buildPolymarketPositionsTab({
+  const { redeemableRows, positionRows: nativePositionRows } = buildPolymarketPositionsTab({
     redeemablePositions,
     positions,
     sellQuotes,
@@ -465,6 +478,16 @@ export function PolymarketAppView({
     } : undefined,
     lockedShares: preview ? account.lockedShares : undefined,
   });
+
+  const positionRows = useMemo(() => {
+    const money = settings.profileMoney;
+    if (!money || compact) return nativePositionRows;
+    return nativePositionRows.map((row, index) => {
+      const position = positions[index];
+      if (!position) return row;
+      return { ...row, value: money.amount(position.currentValue) };
+    });
+  }, [nativePositionRows, positions, settings.profileMoney, compact]);
 
   const labels = useOrderLabels(preview && activeTab === 'orders' ? sortedOrders : []);
   const { orderRows, reservedTotal } = buildPolymarketOrdersTab({
@@ -602,6 +625,7 @@ export function PolymarketAppView({
             the addresses arrive from AppView with #774. #1065: the strip's
             taps open Move prefilled instead of the app's own sheets. */}
         {preview ? <PolymarketAccountTop
+          profileMoney={settings.profileMoney}
           account={account}
           state={accountState}
           pending={pending}
@@ -689,6 +713,7 @@ export function PolymarketAppView({
           close={() => selectOrder(undefined)} changed={() => void loadPortfolio()} />}
       {preview && portfolioVisible && !suspended && (
         <AccountBreakdown
+          profileMoney={settings.profileMoney}
           account={account} trigger={breakdownTrigger} visible={breakdownOpen}
           warning={pending ? 'Refreshing account…' : accountWarning}
           onDismiss={() => setBreakdownOpen(false)}
@@ -727,6 +752,7 @@ export function PolymarketAppView({
         solanaAddress={solanaAddress}
         currencyFormat={settings.currencyFormat}
         usdToInrRate={settings.usdToInrRate}
+        rateVerified={settings.rateVerified}
         selectCurrencyFormat={settings.selectCurrencyFormat}
         oddsFormat={oddsFormat}
         setOddsFormat={setOddsFormat}

@@ -13,10 +13,10 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
-  fetchUsdToInrRate,
+  formatProfileCurrency,
   POLYMARKET_PROFILE_CURRENCY_KEY,
   POLYMARKET_PROFILE_FALLBACK_USD_TO_INR,
   type PolymarketProfileCurrency,
@@ -25,6 +25,21 @@ import {
 import { usePolymarketQuickAmounts } from '@/features/polymarket/usePolymarketQuickAmounts';
 import type { PrivyWalletState } from '@/hooks/usePrivyWallet';
 
+const RATE_REFRESH_MS = 6 * 60 * 60 * 1000;
+const USD_INR_RATE_URL = 'https://open.er-api.com/v6/latest/USD';
+
+async function fetchVerifiedUsdToInrRate(): Promise<number | null> {
+  try {
+    const response = await fetch(USD_INR_RATE_URL);
+    if (!response.ok) return null;
+    const data = await response.json();
+    const rate: unknown = data?.rates?.INR;
+    return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : null;
+  } catch {
+    return null;
+  }
+}
+
 interface UsePolymarketSettingsOptions {
   privyDisconnect: PrivyWalletState['disconnect'];
 }
@@ -32,7 +47,9 @@ interface UsePolymarketSettingsOptions {
 export function usePolymarketSettings({ privyDisconnect }: UsePolymarketSettingsOptions) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsView, setSettingsView] = useState<PolymarketSettingsView>('menu');
-  const [usdToInrRate, setUsdToInrRate] = useState(POLYMARKET_PROFILE_FALLBACK_USD_TO_INR);
+  const [quote, setQuote] = useState<{ rate: number; expiresAt: number } | null>(null);
+  const verifiedRate = quote && Date.now() < quote.expiresAt ? quote.rate : null;
+  const usdToInrRate = verifiedRate ?? POLYMARKET_PROFILE_FALLBACK_USD_TO_INR;
   const [currencyFormat, setCurrencyFormat] = useState<PolymarketProfileCurrency>('INR');
   const { quickAmounts, setQuickAmounts } = usePolymarketQuickAmounts();
   const [quickAmountDraft, setQuickAmountDraft] = useState(() => quickAmounts.map(String));
@@ -105,20 +122,43 @@ export function usePolymarketSettings({ privyDisconnect }: UsePolymarketSettings
   }, [quickAmountDraft, setQuickAmounts]);
 
   useEffect(() => {
-    let cancelled = false;
+    let generation = 0;
     async function refreshRate() {
-      const rate = await fetchUsdToInrRate();
-      if (!cancelled && rate !== null) setUsdToInrRate(rate);
+      const request = ++generation;
+      const expiresAt = Date.now() + RATE_REFRESH_MS;
+      setQuote(null);
+      const rate = await fetchVerifiedUsdToInrRate();
+      if (request !== generation || Date.now() >= expiresAt) return;
+      if (rate !== null && Number.isFinite(rate) && rate > 0) {
+        setQuote({ rate, expiresAt });
+      }
     }
     void refreshRate();
-    const interval = setInterval(() => void refreshRate(), 6 * 60 * 60 * 1000);
+    const interval = setInterval(() => void refreshRate(), RATE_REFRESH_MS);
     return () => {
-      cancelled = true;
+      generation += 1;
       clearInterval(interval);
     };
   }, []);
 
+  const profileMoney = useMemo(() => {
+    function format(value: number | null | undefined, signed: boolean): string {
+      if (value == null || !Number.isFinite(value)) return '--';
+      const prefix = signed && value > 0 ? '+' : '';
+      const native = `${prefix}${formatProfileCurrency(value, 'USD')} pUSD`;
+      if (currencyFormat !== 'INR' || !quote || Date.now() >= quote.expiresAt ||
+          !Number.isFinite(value * quote.rate)) return native;
+      return `${native} · ${prefix}${formatProfileCurrency(value, 'INR', quote.rate)}`;
+    }
+    return {
+      amount: (value: number | null | undefined) => format(value, false),
+      signed: (value: number | null | undefined) => format(value, true),
+    };
+  }, [currencyFormat, quote]);
+
   return {
+    profileMoney,
+    rateVerified: verifiedRate !== null,
     open: settingsOpen,
     /** Raw setter — the identity header's gear tap opens the sheet directly. */
     setSettingsOpen,

@@ -33,6 +33,9 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensio
 import { useWalletSummary } from '@/features/wallet/useWalletSummary';
 import { ActionTray } from '@/components/ui/ActionTray';
 import type { AccountOverview } from '@/features/polymarket/accountOverview';
+import type { usePolymarketSettings } from '@/features/portfolio/polymarket/usePolymarketSettings';
+
+type ProfileMoney = ReturnType<typeof usePolymarketSettings>['profileMoney'];
 import { getPolymarketProfileSetupCopy, type PolymarketProfileAccountState } from '@/features/polymarket/portfolio/profile-state';
 import { semantic, tokens } from '@/theme';
 import { NO_DATA } from '@/lib/format';
@@ -49,8 +52,9 @@ const pnl = (value: number | null) => value === null ? NO_DATA : signedUsd(value
 /** The preview uses the same SDK read as the tabs, even during a refresh. */
 export function PolymarketAccountTop({
   account, state, suspended, pending, warning, trigger, onBreakdown,
-  onConnect, onRetry, onDeposit, onWithdraw,
+  onConnect, onRetry, onDeposit, onWithdraw, profileMoney,
 }: {
+  profileMoney?: ProfileMoney;
   account: AccountOverview;
   state: PolymarketProfileAccountState;
   suspended: boolean;
@@ -99,12 +103,12 @@ export function PolymarketAccountTop({
             <View style={[styles.line, narrow && styles.stack]}>
               <View style={styles.root}>
                 <Text style={styles.copy}>Account value in pUSD  ›</Text>
-                <Text style={styles.total}>{money(total)}</Text>
+                <Text style={styles.total}>{profileMoney?.amount(total) ?? money(total)}</Text>
               </View>
               <View style={[styles.root, !narrow && styles.alignEnd]}>
                 <Text style={styles.copy}>{account.partial ? 'Partial held P&L' : 'Held P&L'}</Text>
                 <Text style={[styles.value, !heldPnl ? null : heldPnl < 0 ? styles.valueDown : styles.valueUp]}>
-                  {pnl(heldPnl)}
+                  {profileMoney?.signed(heldPnl) ?? pnl(heldPnl)}
                 </Text>
               </View>
             </View>
@@ -117,7 +121,7 @@ export function PolymarketAccountTop({
               {cells.map(cell => (
                 <View key={cell.label} style={narrow ? styles.line : styles.root}>
                   <Text style={styles.copy}>{cell.label}</Text>
-                  <Text style={styles.value}>{money(cell.value)}</Text>
+                  <Text style={styles.value}>{profileMoney?.amount(cell.value) ?? money(cell.value)}</Text>
                 </View>
               ))}
             </View>
@@ -139,25 +143,28 @@ export function PolymarketAccountTop({
 }
 
 export function AccountBreakdown({
-  account, visible, trigger, onDismiss, warning,
+  account, visible, trigger, onDismiss, warning, profileMoney,
 }: {
+  profileMoney?: ProfileMoney;
   account: AccountOverview;
   visible: boolean;
   trigger: RefObject<View | null>;
   onDismiss: () => void;
   warning: string | null;
 }) {
+  const amount = profileMoney?.amount ?? money;
+  const signed = profileMoney?.signed ?? pnl;
   return (
     <ActionTray title="Account value in pUSD" visible={visible} onDismiss={onDismiss} restoreFocusRef={trigger} scrollable>
       <View style={styles.breakdown}>
         {warning && <Text accessibilityLiveRegion="polite" style={styles.copy}>{warning}</Text>}
         {[
-          ['Cash balance', money(account.grossCash)],
-          ['Available cash', money(account.availableCash)],
-          ['Reserved for buy orders', money(account.reservedCash)],
-          ['Estimated position value', money(account.heldValue)],
+          ['Cash balance', amount(account.grossCash)],
+          ['Available cash', amount(account.availableCash)],
+          ['Reserved for buy orders', amount(account.reservedCash)],
+          ['Estimated position value', amount(account.heldValue)],
           ['Ready to collect', money(account.readyToCollect)],
-          ['Account value', money(account.total)],
+          ['Account value', amount(account.total)],
         ].map(([label, value]) => (
           <View key={label} style={styles.line}>
             <Text style={styles.copy}>{label}</Text>
@@ -171,11 +178,11 @@ export function AccountBreakdown({
         <Text style={styles.title}>Trading P&amp;L</Text>
         <View style={styles.line}>
           <Text style={styles.copy}>{account.partial ? 'Partial held P&L' : 'Held positions'}</Text>
-          <Text style={styles.value}>{pnl(account.heldPnl)}</Text>
+          <Text style={styles.value}>{signed(account.heldPnl)}</Text>
         </View>
         {account.realizedPnl !== null && <View style={styles.line}>
           <Text style={styles.copy}>Realized on recent closed positions</Text>
-          <Text style={styles.value}>{pnl(account.realizedPnl)}</Text>
+          <Text style={styles.value}>{signed(account.realizedPnl)}</Text>
         </View>}
         <Text style={styles.copy}>
           Held P&amp;L covers unrealized changes on positions still in this account.
