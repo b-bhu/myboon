@@ -20,7 +20,7 @@ export const counters = ['disclosures', 'orders', 'signatures', 'duplicateNotifi
   'reducedDataSparks', 'obsoleteCompletions'] as const;
 export const modes = ['legacy', 'clientOnly', 'rankedOnly', 'both'] as const;
 
-type Measurement = { usableMs: number; droppedFraction: number };
+type Measurement = { environment: string; fixture: string; usableMs: number; droppedFraction: number };
 type Pair = { sample: number; legacy: Measurement; candidate: Measurement };
 type Run = Record<typeof checks[number], boolean> & Record<typeof counters[number], number> & {
   peakSparks: number; chartRequests: number; listFailures: number; staleFallbacks: number;
@@ -31,8 +31,8 @@ export type Evidence = {
   pairs: Record<string, Pair[]>;
 };
 
-function valid(m: Measurement) {
-  return m && Number.isFinite(m.usableMs) && m.usableMs >= 0 &&
+function valid(m: Measurement, input: Evidence) {
+  return m && m.environment === input.environment && m.fixture === input.fixture && Number.isFinite(m.usableMs) && m.usableMs >= 0 &&
     Number.isFinite(m.droppedFraction) && m.droppedFraction >= 0 && m.droppedFraction <= 1;
 }
 function p95(values: number[]) {
@@ -60,7 +60,7 @@ export function assess(input: Evidence) {
     const rows = input?.pairs?.[key];
     if (!Array.isArray(rows) || rows.length < 30 || new Set(rows.map(row => row?.sample)).size !== rows.length ||
         !rows.every(row => row && Number.isSafeInteger(row.sample) && row.sample >= 0 &&
-          valid(row.legacy) && valid(row.candidate))) {
+          valid(row.legacy, input) && valid(row.candidate, input))) {
       failures.push(key);
       continue;
     }

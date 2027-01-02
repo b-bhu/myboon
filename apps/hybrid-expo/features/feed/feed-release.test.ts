@@ -18,7 +18,7 @@ function passing(): Evidence {
   }
   for (const path of paths) for (const profile of profiles) {
     input.pairs[path + '.' + profile] = Array.from({ length: 30 }, (_, sample) => ({
-      sample, legacy: { usableMs: 100, droppedFraction: 0 }, candidate: { usableMs: 110, droppedFraction: 0 },
+      sample, legacy: { environment: 'synthetic', fixture: 'offline', usableMs: 100, droppedFraction: 0 }, candidate: { environment: 'synthetic', fixture: 'offline', usableMs: 110, droppedFraction: 0 },
     }));
   }
   return input;
@@ -40,6 +40,9 @@ test('matched release report uses nearest-rank p95 per path and connection, incl
 test('missing, repeated, invalid, unsafe and incomplete measurements block promotion', () => {
   const input = passing();
   const rows = input.pairs['refresh.warm-throttled']!;
+  rows[0]!.candidate.environment = 'different hardware';
+  assert.equal(assess(input).passed, false);
+  rows[0]!.candidate.environment = input.environment;
   rows[0]!.sample = 1;
   assert.equal(assess(input).passed, false);
   rows[0]!.sample = 0;
