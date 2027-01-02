@@ -1,3 +1,4 @@
+import * as availability from '../../../lib/app-availability';
 import { URL } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -90,6 +91,7 @@ test('Wallet Profile route selects once, survives refresh and isolates late acco
     '../trade/draft': draft,
   });
   const { default: Screen } = load('Screen.tsx', {
+    '@/lib/app-availability': availability,
     ...routes,
     './ui': ui,
     './model': model,
