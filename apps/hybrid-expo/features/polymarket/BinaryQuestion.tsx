@@ -12,6 +12,7 @@ import { formatUsdCompact } from '@/lib/format';
 import { useOddsFormat } from '@/hooks/useOddsFormat';
 import { formatPreviewOdds } from './previewOdds';
 import { semantic, tokens } from '@/theme';
+import type { PublicStatus } from './catalog/matchBrowser';
 import type { BinaryDetail } from './catalog/details';
 import { binarySelection } from './catalog/selection';
 import type { OddsRange } from './catalog/oddsAdapter';
@@ -30,6 +31,8 @@ type Props = {
   retry: () => void;
   attempt: number;
   row?: { label: string; selected: boolean; onInspect: () => void;
+    publicStatus?: PublicStatus;
+    canPreview?: boolean;
     winners?: OddsAsset[];
     onPreview?: (target: PolymarketInspectionTarget, price: number | null) => void; onReconnect?: () => void };
 };
@@ -80,6 +83,12 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
   const evidence = useRuleEvidence(detail.rules, expanded && (!row || row.selected));
   const { status: bookStatus, verified, outcomes } = binarySelection(detail, stream, now);
   const status = evidence.status === 'Open' ? bookStatus : evidence.status;
+  // A locked preview makes the order book inactive, but says nothing
+  // about the public market. Never override a newer close or resolution.
+  const displayStatus = row?.publicStatus && (
+    (evidence.status === 'Open' && (bookStatus === 'Open' || bookStatus === 'Suspended')) ||
+    (row.publicStatus === 'Unknown' && status === 'Suspended' && !detail.rules.active)
+  ) ? row.publicStatus : status;
   const rulesLabel = row ? 'Market rules' : 'How this settles';
   const inspected = outcomes.find(o => o.side === side)!;
   const expandedRow = !row || row.selected;
@@ -119,7 +128,8 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
   const odds = outcomes.map(o => formatPreviewOdds(available ? o.probability : null, format, 2, ''));
   const descriptions = odds.map(value => value
     ? value + (format === 'probability' ? ' chance' : '') : 'Chance unavailable');
-  const rowStatus = status === 'Open' && odds[0] ? odds[0] + ' ' + outcomes[0].label : status;
+  const rowStatus = status === 'Open' && row?.canPreview !== false && odds[0]
+    ? odds[0] + ' ' + outcomes[0].label : displayStatus;
   return (
     <View style={[styles.body, row && styles.ladder]}>
       {row && (
@@ -145,7 +155,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
             </View>}
         <View style={styles.flex}>
           <Text style={styles.meta}>{detail.category || 'Category unavailable'}</Text>
-          <Text style={styles.status} accessibilityLiveRegion="polite">{status}</Text>
+          <Text style={styles.status} accessibilityLiveRegion="polite">{displayStatus}</Text>
         </View>
         {inspected.target && <SaveButton selection={{
           target: inspected.target, label: inspected.label, title: detail.eventTitle || detail.question,
@@ -207,7 +217,7 @@ export function BinaryQuestion({ detail, read, retry, attempt, row }: Props) {
         accessibilityLabel="Retry resolution" onPress={evidence.retry}>
         <Text style={styles.status}>Couldn’t verify resolution. Retry</Text>
       </Pressable>}
-      {status === 'Open' && <View style={styles.row}>
+      {status === 'Open' && row?.canPreview !== false && <View style={styles.row}>
         {outcomes.map((o, i) => {
           const limitOnly = o.resting && !!(row?.onPreview || openDraft);
           const eligible = read === 'ready' && evidence.allow(now) && (o.price != null || limitOnly) && !!o.target;

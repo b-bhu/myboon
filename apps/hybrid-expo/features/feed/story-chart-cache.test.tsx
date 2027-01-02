@@ -459,6 +459,8 @@ test('reader chart uses the exact instrument cadence and supports inspection and
   t.mock.timers.enable({ apis: ['Date'], now });
   const calls: string[] = [];
   const selected: string[] = [];
+  const readerCharts: cache.ReaderCharts = { windows: new Map() };
+  const pendingReads: { resolve: (data: MarketCandle[]) => void; reject: () => void; signal: AbortSignal }[] = [];
   const { StoryMarketsSection } = loadMarkets({
     react: React,
     'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: (x: unknown) => x } },
@@ -467,23 +469,26 @@ test('reader chart uses the exact instrument cadence and supports inspection and
     './StoryChartEvent': { ReportChartEvent: 'Reports' }, '../feed-design': { FEED_TOKENS: { colors: {} } },
     '../story-chart-cache': cache, '../story-markers': markers, '../feed-mosaic': mosaic,
     '../stories.api': {
-      fetchStoryMarketCandles: async (symbol: string, { interval }: { interval: string }) => {
+      fetchStoryMarketCandles: async (symbol: string, { interval, signal }: { interval: string; signal: AbortSignal }) => {
         calls.push(symbol + ' ' + interval);
+        if (calls.length > 2) return pending(pendingReads, signal);
         const step = interval === '15m' ? hour / 4 : hour;
         return [2, 1].map(n => ({ ...candle(n), timeMs: Math.floor(now / step) * step - n * step }));
       },
     },
     './feed-section-state': { FeedSectionState: 'State' },
-    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: (tick: () => void, _: number, options: { runImmediately: boolean }) => {
+      React.useEffect(() => { if (options.runImmediately) tick(); }, []);
+    } },
   });
-  const render = (spot: boolean) => {
+  const render = (spot: boolean, refreshRevision = 0) => {
     const symbol = spot ? 'coin:bitcoin' : 'BTC';
     const market = { symbol, displaySymbol: 'BTC', displayName: 'Bitcoin', rank: 1, price: 101, asOf: new Date(now).toISOString() };
     const instrument = { assetId: 'bitcoin-id', instrumentId: spot ? 'bitcoin' : 'BTC', provider: spot ? 'coingecko' : 'hyperliquid' };
     const step = spot ? hour : hour / 4;
     const eventAt = new Date(Math.floor(now / step) * step - step + 1000).toISOString();
     return React.createElement(StoryMarketsSection, {
-      key: symbol, readerMode: true, active: true, publish: () => {}, market, story: { storySlug: 'bitcoin', markets: [market] },
+      key: symbol, readerCharts, refreshRevision, readerMode: true, active: true, publish: () => {}, market, story: { storySlug: 'bitcoin', markets: [market] },
       reports: { entityId: 'entity', instrument, events: [{ id: 'report-a', itemId: 'report-a', eventAt, text: 'Headline' }],
         selectionRevision: 1, hasMore: false, open: async (id: string, at: string) => {
           assert.equal(at, eventAt);
@@ -515,5 +520,48 @@ test('reader chart uses the exact instrument cadence and supports inspection and
     }
     assert.deepEqual(calls, ['BTC 15m', 'coin:bitcoin 1h']);
     assert.deepEqual(selected, ['report-a', 'report-a']);
+    await act(async () => view.update(render(false)));
+    assert.equal(plot().candles.length, 2);
+    assert.equal(plot().step, hour / 4);
+    assert.equal(pendingReads.length, 1);
+    await act(async () => view.update(render(false, 1)));
+    assert.equal(pendingReads[0]!.signal.aborted, true);
+    assert.equal(pendingReads.length, 2);
+    const step = hour / 4;
+    const full = Array.from({ length: 96 }, (_, i) => ({ ...candle(1), timeMs: Math.floor(now / step) * step - (96 - i) * step }));
+    await act(async () => pendingReads[1]!.resolve(full));
+    await act(async () => pendingReads[0]!.resolve(full.slice(-3)));
+    assert.equal(plot().candles.length, 96);
+    // A lagging but displayable spot window must not double-fetch on the immediate focus tick.
+    t.mock.timers.tick(hour / 2);
+    await act(async () => view.update(render(true, 1)));
+    assert.equal(plot().candles.length, 2);
+    assert.equal(pendingReads.length, 3);
+    t.mock.timers.setTime(now);
+    await act(async () => view.update(render(false, 1)));
+    assert.equal(plot().candles.length, 96);
+    assert.equal(pendingReads.length, 4, 'completed windows still check for corrections');
+    assert.equal(pendingReads[2]!.signal.aborted, true);
   } finally { if (view) await act(async () => view.unmount()); }
+});
+
+test('only identical pending candle requests in one reader share a transport', async () => {
+  const session: cache.ReaderCharts = { windows: new Map() };
+  const reads: { resolve: (data: MarketCandle[]) => void; reject: () => void; signal: AbortSignal }[] = [];
+  const read = (signal: AbortSignal) => pending(reads, signal);
+  const first = cache.acquireCandles(session, 'key', read);
+  first.release();
+  const second = cache.acquireCandles(session, 'key', read);
+  await Promise.resolve();
+  assert.equal(first.result, second.result);
+  assert.equal(second.signal.aborted, false);
+  assert.equal(reads.length, 1);
+  reads[0]!.resolve([]);
+  await second.result;
+  second.release();
+  const replacement = cache.acquireCandles(session, 'key', read);
+  assert.equal(reads.length, 2);
+  replacement.release();
+  await Promise.resolve();
+  assert.equal(replacement.signal.aborted, true);
 });

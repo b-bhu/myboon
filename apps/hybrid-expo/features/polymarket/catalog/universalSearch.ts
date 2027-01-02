@@ -1,7 +1,9 @@
 import { parseInspectionTarget, type PolymarketInspectionTarget } from '../polymarket.navigation';
 import { listCatalogEvents, searchCatalog, type CatalogSearchOptions } from './catalog';
 import { matchDetails } from './family';
-import { assetId, kickoff, open, type Match, type Market } from './model';
+import { publicMarketStatus } from './matchBrowser';
+import { marketTiming } from './marketRules';
+import { assetId, kickoff, type Match, type Market } from './model';
 import { isCurrentRound, isFastRound } from './rounds';
 import { matchedSides, searchLabels, searchTerms } from './searchTerms';
 import { findMarkets, marketFormat, type Finder } from './marketFinder';
@@ -27,7 +29,7 @@ export type SearchLine = {
   closeTime: number;
   source?: { id: string; title: string };
   release: boolean;
-  status: 'Open' | 'Live' | 'Suspended' | 'Closed' | 'Settled' | 'Upcoming';
+  status: 'Open' | 'Live' | 'Suspended' | 'Closed' | 'Settled' | 'Upcoming' | 'Unknown';
   choices: { label: string; target: PolymarketInspectionTarget | null; probability: number | null;
     quote?: { depth: number; ask: number; spread: number | null } }[];
 };
@@ -66,16 +68,12 @@ export function inScope(event: Match, scope: SearchScope, topic?: string) {
 }
 
 function status(root: Match, event: Match, m: Market, now: Date, closeTime: number): SearchLine['status'] {
-  const resolution = m.resolution;
-  if (resolution.resolutionStatus === 'resolved' || ['resolved', 'settled'].includes(resolution.umaResolutionStatus ?? '')) {
-    return 'Settled';
+  const state = publicMarketStatus(root, event, m, now.getTime(), closeTime);
+  if (state === 'Resolved') return 'Settled';
+  if ((state === 'Open' || state === 'Live') && isFastRound(event)) {
+    return isCurrentRound(event, now) ? 'Live' : 'Upcoming';
   }
-  if ([root, event].some(e => e.state.ended || e.state.closed)
-    || m.state.closed || m.state.closedTime || closeTime <= now.getTime()) return 'Closed';
-  if (!open(m) || m.resolution.umaResolutionStatus ||
-    [root, event].some(e => !e.state.active || e.state.closed !== false || e.state.archived)) return 'Suspended';
-  if (isFastRound(event)) return isCurrentRound(event, now) ? 'Live' : 'Upcoming';
-  return root.state.live || event.state.live ? 'Live' : 'Open';
+  return state;
 }
 
 // Reject partial dates and local timestamps: neither identifies a UTC instant.
@@ -91,14 +89,9 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
     for (const m of event.markets) {
       const sides = matchedSides(terms, root, event, m);
       if (!sides.length) continue;
-      const eventTime = [m.sports.gameStartTime, event.schedule.startTime, root.schedule.startTime]
-        .map(instant).find(Number.isFinite) ?? NaN;
-      // Some live sports contracts repeat kickoff as endDate. A separate
-      // deadline or an explicit closure still wins over a live event flag.
-      const playing = fixture && (event.state.live || root.state.live) && open(m);
-      const ends = [m.state.endDate, event.schedule.endDate, root.schedule.endDate]
-        .map(instant).filter(at => Number.isFinite(at) && !(playing && at === eventTime));
-      const closeTime = ends.length ? Math.min(...ends) : NaN;
+      const timing = marketTiming(m, event, root);
+      const eventTime = timing.start ?? NaN;
+      const closeTime = timing.cutoff ?? NaN;
       const state = status(root, event, m, now, closeTime);
       if (criteria.shortcut === 'Settled' && state !== 'Settled') continue;
       if (criteria.shortcut === 'Live' && state !== 'Live') continue;

@@ -466,7 +466,7 @@ function loadMosaic(read: typeof import('./stories.api').fetchStoriesPage) {
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
     './components/TopicMosaic': { TopicMosaic: 'Group', TopicMosaicSkeleton: 'Skeleton' },
     './components/feed-section-state': { FeedSectionState: 'State' },
-    './feed-design': { FEED_TOKENS: { colors: {}, type: {} } },
+    './feed-design': { FEED_TOKENS: { colors: {}, type: {} } }, '@/lib/token-catalog-schedule': { requestCatalog: () => {} },
     './feed-mosaic': mosaic,
     './feed-section-cache': { dropStaleMarketPrices: (rows: StorySummary[]) => rows },
     './use-story-data-preference': { useStoryDataPreference: () => false },

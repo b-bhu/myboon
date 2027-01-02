@@ -40,6 +40,7 @@ export interface PolymarketSettingsSheetProps {
   /** Profile currency display choice and its live USD→INR rate. */
   currencyFormat: PolymarketProfileCurrency;
   usdToInrRate: number;
+  rateVerified?: boolean;
   selectCurrencyFormat: (next: PolymarketProfileCurrency) => void;
   /** Order-composer odds display, owned by useOddsFormat on the screen. */
   oddsFormat: OddsFormat;
@@ -75,6 +76,7 @@ export interface PolymarketSettingsSheetProps {
 
 export function PolymarketSettingsSheet({
   visible,
+  rateVerified = false,
   settingsView,
   setSettingsView,
   setSettingsOpen,
@@ -307,6 +309,9 @@ export function PolymarketSettingsSheet({
             <>
               <Text style={styles.settingsTitle}>Currency display</Text>
               <Text style={styles.settingsCopy}>Choose how money shows on your Polymarket profile.</Text>
+              {!rateVerified && (
+                <Text style={styles.settingsFinePrint}>The INR rate shown is an example. Profile amounts stay in pUSD until a current rate is available.</Text>
+              )}
               {(['USD', 'INR'] as const).map((currency) => {
                 const selected = currencyFormat === currency;
                 return (
