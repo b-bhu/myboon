@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
+import { URL as NodeURL } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
@@ -83,7 +84,7 @@ async function missingEvidence(feed: ReturnType<typeof catalog>) {
   return missing.raw;
 }
 function evaluate(file: string, imports: Record<string, unknown>, globals: Record<string, unknown> = {}) {
-  const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+  const source = readFileSync(new NodeURL(file, import.meta.url), 'utf8');
   const code = ts.transpileModule(source, { fileName: file, compilerOptions: {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX,
   } }).outputText;

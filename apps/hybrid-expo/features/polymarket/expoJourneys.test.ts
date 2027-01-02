@@ -202,14 +202,15 @@ for (const [price, cents, cap, rate] of [
       '@/features/polymarket/minimumOrderSize': minimum,
       '@/features/polymarket/formatPolymarketMoney': { truncateUsd: String },
       '@/features/polymarket/usePolymarketQuickAmounts': { usePolymarketQuickAmounts: () => ({ quickAmounts: [1, 3] }) },
-    });
+    }) as typeof import('./components/OrderComposerSheet');
     function Sheet() {
       const [value, edit] = React.useState('0');
       return React.createElement(OrderComposerSheet, {
         buy: context, selectedDepth: { ...target, book, expectedPrice: price }, visible: true,
         side: 'no', pickLabel: 'Under 2.5', question: context.question, amount: value, onAmountChange: edit,
-        currentPrice: price, minimumOrderSize: 5, availableCash: 3, onClose() {}, onConfirm() {},
-        access: { mode: 'market', label: 'Review', confirm: (quote: unknown) => React.createElement('Confirm', { quote }) },
+        currentPrice: price, executableAvgPrice: null, minimumOrderSize: 5, availableCash: 3, onClose() {}, onConfirm() {},
+        access: { mode: 'market', label: 'Review', message: '', limitPriceCents: 0, edit() {},
+          confirm: (quote: unknown) => React.createElement('Confirm', { quote }) },
       });
     }
     let tree!: ReactTestRenderer;

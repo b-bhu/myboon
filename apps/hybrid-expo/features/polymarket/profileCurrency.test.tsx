@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { URL as NodeURL } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import React from 'react';
@@ -67,7 +68,7 @@ function environment(initial: Currency = 'USD') {
     }],
   ]);
   const load = (file: string) => {
-    const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+    const source = readFileSync(new NodeURL(file, import.meta.url), 'utf8');
     const js = ts.transpileModule(source, { fileName: file, compilerOptions: {
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true,
     } }).outputText;
