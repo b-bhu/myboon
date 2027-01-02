@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { coinIdentity, editorialIdentities, eligibleActionKinds, type TimelineAsset } from '@myboon/shared/latest-updates';
 import type { MarketAction } from '@myboon/shared/market-data';
 import type { StoryAssetInstrument, StoryAssetLink, StoryMarket } from '@myboon/shared/stories';
@@ -66,6 +67,7 @@ export function storyTargets(asset: TimelineAsset | undefined, data: Destination
   const actions = data.actions.filter(action => neutral(action) &&
     data.actions.filter(row => row?.kind === action.kind).length === 1);
   return shortcuts(asset, { ...data, actions }).flatMap(target => {
+    if (!allowsEntry(target.app)) return [];
     if (!catalog.some(entry => entry.id === target.app) || data.failed.includes(target.group)) return [];
     if (target.app === 'polymarket') {
       if (!access.polygon) return [];

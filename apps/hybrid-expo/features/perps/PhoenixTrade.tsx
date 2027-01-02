@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -54,7 +55,8 @@ export function PhoenixTrade({ market, trading, setTrading, back, context, fx, o
   const [notice, setNotice] = useState('');
   const session = JSON.stringify([wallet.sessionKey, wallet.address, market.venueSymbol]);
   // V2 signs the reviewed versioned transaction and submits it through RPC.
-  const canTrade =
+  const discoveryOnly = !allowsEntry('phoenix');
+  const canTrade = !discoveryOnly &&
     focused &&
     wallet.connected &&
     !!wallet.address &&
@@ -71,7 +73,7 @@ export function PhoenixTrade({ market, trading, setTrading, back, context, fx, o
     const timer = setTimeout(retry, Math.max(0, at + (data?.pending ? 5000 : 30000) - Date.now()));
     return () => clearTimeout(timer);
   }, [enabled, at, failed, loading, retry, data]);
-  const action = wallet.isPreparing
+  const action = discoveryOnly ? 'View only' : wallet.isPreparing
     ? 'Restoring wallet…'
     : !canTrade
       ? 'Connect wallet'
@@ -80,7 +82,7 @@ export function PhoenixTrade({ market, trading, setTrading, back, context, fx, o
         : loading || !data
           ? 'Checking account…'
           : accountAction(data);
-  const disabled =
+  const disabled = discoveryOnly ||
     !active ||
     !market.tradeable ||
     wallet.isPreparing ||

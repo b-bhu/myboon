@@ -1,3 +1,4 @@
+import { allowsEntry, requireEntry } from '@/lib/app-availability';
 import HoldToConfirm from '@/components/ui/HoldToConfirm';
 import { rememberPreview, resumePreview, forgetPreview, sol } from './registrationPreview';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -15,6 +16,7 @@ import type { Account } from './profile/contract';
 import type { Sign } from './trade/execution';
 
 async function request(authority: string, transaction?: string) {
+  requireEntry('phoenix');
   const response = await fetchWithTimeout(
     resolveApiBaseUrl() + PHOENIX_API_PATH + '/v2/' + (transaction ? 'submit' : 'registration'),
     {
@@ -29,6 +31,10 @@ async function request(authority: string, transaction?: string) {
 }
 
 export function AccountSetup({ data, onClose }: { data: Account; onClose: () => void }) {
+  return allowsEntry('phoenix') ? <SetupForm data={data} onClose={onClose} /> : null;
+}
+
+function SetupForm({ data, onClose }: { data: Account; onClose: () => void }) {
   const wallet = useWallet(),
     owner = data.authority;
   const insets = useSafeAreaInsets();
@@ -76,6 +82,7 @@ export function AccountSetup({ data, onClose }: { data: Account; onClose: () => 
         const rpc = tradeConnection(wallet.connection);
         if ((await rpc.getBlockHeight('confirmed')) >= plan.expiry) throw Error('expired');
         if (!live.current) return;
+        requireEntry('phoenix');
         const wire = await signRegistration(tx, wallet.signTransaction as Sign);
         if ((await rpc.getBlockHeight('confirmed')) >= plan.expiry) throw Error('expired');
         if (!live.current) return;

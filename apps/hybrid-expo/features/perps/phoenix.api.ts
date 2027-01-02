@@ -1,3 +1,4 @@
+import { requireEntry } from '@/lib/app-availability';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import type { PerpsCandleInterval } from '@/features/perps/perps.contract';
 
@@ -612,11 +613,13 @@ export async function fetchPhoenixCollateralHistory(
 }
 
 export async function activatePhoenixInvite(input: PhoenixInviteActivationInput): Promise<PhoenixActivationResult> {
+  requireEntry('phoenix');
   const payload = await phoenixPost('/invite/activate', input);
   return payload as PhoenixActivationResult;
 }
 
 export async function activatePhoenixReferral(input: PhoenixReferralActivationInput): Promise<PhoenixActivationResult> {
+  requireEntry('phoenix');
   const payload = await phoenixPost('/invite/activate-with-referral', input);
   return payload as PhoenixActivationResult;
 }
@@ -624,6 +627,7 @@ export async function activatePhoenixReferral(input: PhoenixReferralActivationIn
 export async function buildPhoenixMarketOrder(
   input: PhoenixMarketOrderBuilderInput,
 ): Promise<PhoenixInstructionBuilderResult> {
+  if (input.isReduceOnly !== true) requireEntry('phoenix');
   const payload = await phoenixPost('/tx/market-order', normalizePhoenixBuilderSide(input));
   return normalizeInstructionBuilderResult(payload, 'place_isolated_market_order', '/tx/market-order');
 }
@@ -631,6 +635,7 @@ export async function buildPhoenixMarketOrder(
 export async function buildPhoenixLimitOrder(
   input: PhoenixLimitOrderBuilderInput,
 ): Promise<PhoenixInstructionBuilderResult> {
+  if (input.isReduceOnly !== true) requireEntry('phoenix');
   const payload = await phoenixPost('/tx/limit-order', normalizePhoenixBuilderSide(input));
   return normalizeInstructionBuilderResult(payload, 'place_isolated_limit_order', '/tx/limit-order');
 }
@@ -660,6 +665,7 @@ export async function buildPhoenixPositionConditionalOrder(
 }
 
 export async function buildPhoenixDeposit(input: PhoenixTransferBuilderInput): Promise<PhoenixInstructionBuilderResult> {
+  requireEntry('phoenix');
   const payload = await phoenixPost('/tx/deposit', input);
   return normalizeInstructionBuilderResult(payload, 'deposit', '/tx/deposit');
 }

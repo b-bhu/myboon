@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { editorialIdentities, type TimelineAsset } from '@myboon/shared/latest-updates';
 import type { MarketAction } from '@myboon/shared/market-data';
 import { appGroups, type CatalogEntry } from '../home/apps-catalog';
@@ -50,7 +51,7 @@ export function shortcuts(asset: TimelineAsset | undefined, data: Destinations |
   const targets = (data?.actions ?? []).flatMap(action => {
     if (typeof action.label !== 'string') return [];
     const [target] = resolveActions(asset, [action]);
-    if (!target) return [];
+    if (!target || !allowsEntry(appIds[action.kind])) return [];
     const identity = JSON.stringify([target.route, target.label, action.conditionId, action.endDate, action.pairMint]);
     return [{ ...target, identity, app: appIds[action.kind], group: group(action) }];
   });

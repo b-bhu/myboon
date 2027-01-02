@@ -1,3 +1,4 @@
+import { visibleApp } from '@/lib/app-availability';
 export const catalog = [
   { task: 'Trade', id: 'spot', name: 'Spot', purpose: 'Explore tokens and prices', route: '/spot' },
   { task: 'Trade', id: 'swap', name: 'Wallet Swap', purpose: 'Exchange tokens on Solana', route: 'swap' },
@@ -13,12 +14,13 @@ export type CatalogEntry = typeof catalog[number];
 
 export function appGroups(enabled: (entry: CatalogEntry) => boolean = () => true) {
   return ['Trade', 'Predict', 'Earn'].map(task => ({
-    task, entries: catalog.filter(entry => entry.task === task && enabled(entry)),
+    task, entries: catalog.filter(entry => entry.task === task && visibleApp(entry.id) && enabled(entry)),
   })).filter(group => group.entries.length);
 }
 
 export function launchApp(entry: CatalogEntry, navigate: (route: CatalogEntry['route']) => void) {
   try {
+    if (!visibleApp(entry.id)) return entry.id;
     navigate(entry.route);
     return null;
   } catch {

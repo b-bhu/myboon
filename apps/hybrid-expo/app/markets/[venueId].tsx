@@ -1,3 +1,4 @@
+import { visibleApp } from '@/lib/app-availability';
 import { Redirect, useLocalSearchParams } from 'expo-router';
 
 import { VenueMarketListScreen } from '@/features/markets/VenueMarketListScreen';
@@ -15,7 +16,7 @@ import { venueRegistry } from '@/features/markets/venue.registry';
 export default function VenueRoute() {
   const { venueId } = useLocalSearchParams<{ venueId: string }>();
 
-  if (!venueRegistry.isVenueId(venueId)) {
+  if (!venueRegistry.isVenueId(venueId) || (venueId !== 'pacifica' && !visibleApp(venueId))) {
     return <Redirect href="/" />;
   }
 

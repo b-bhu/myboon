@@ -1,3 +1,4 @@
+import { canExecutePosition } from '@/lib/app-availability';
 import {
   Keypair,
   PublicKey,
@@ -256,6 +257,9 @@ function emitProgress(
 }
 
 function validateRequest(request: NativeMeteoraExecutionRequest): PublicKey {
+  if (!canExecutePosition(request.action)) {
+    throw new MeteoraExecutionFailure('INVALID_REQUEST', 'This operation is unavailable in this build.');
+  }
   if (!request.intentId.trim() || request.intentId.length > 160) {
     throw new MeteoraExecutionFailure('INVALID_REQUEST', 'A valid execution intent ID is required.');
   }

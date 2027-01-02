@@ -1,3 +1,4 @@
+import { requireEntry } from '@/lib/app-availability';
 /**
  * Move step: run a Solana swap as one leg of a Move run (docs/specs/
  * wallet-move-flow.md section 2 "swap"). The same pieces and the same safety
@@ -116,6 +117,7 @@ export async function runSwapStep(
   // swap.errors.ts and the one stage where a wallet popup close is a cancel.
   let stage: 'build' | 'sign' | 'send' = 'build';
   try {
+    requireEntry('swap');
     const orderRequest: SwapOrderRequest = {
       inputMint,
       outputMint,
