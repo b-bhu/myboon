@@ -77,13 +77,15 @@ export function StoryMarketsSection({ readerCharts, readerMode, story, market, o
   const markers = useMemo(() => secondaryPerp && complete
     ? complete.filter(item => !!item.updateId) : complete ?? noMarkers, [secondaryPerp, complete]);
   const from = chart?.from, to = chart?.to;
+  const attempted = useRef<string | null>(null);
+  const requestId = JSON.stringify([key, period, readerCharts ? refreshRevision : 0]);
   useFocusedAppStateInterval(current => {
     tick(n => n + 1);
     if (spot && (!market.asOf || Date.now() - Date.parse(market.asOf) >= 120_000)) onRetryQuote?.(true, current);
     // Keep the prior closed window visible while the provider publishes the last bar.
-    if (spot && to && Date.parse(to) < period * step) reload(n => n + 1);
+    if (spot && to && Date.parse(to) < period * step &&
+        (!readerCharts || (attempted.current === requestId && !readerCharts.pending))) reload(n => n + 1);
   }, 60_000, { enabled: active && compatible, runImmediately: true });
-  const candleRevision = readerCharts ? refreshRevision : 0;
   const windowKey = JSON.stringify([key, from, to, refreshRevision]);
   const partial = !complete && active && preview?.key === windowKey && failedWindow !== windowKey;
   const visibleMarkers = partial ? (secondaryPerp ? preview.items.filter(item => !!item.updateId) : preview.items) : markers;
@@ -97,8 +99,8 @@ export function StoryMarketsSection({ readerCharts, readerMode, story, market, o
     // Neither transport guarantees finality at close. A warm window can
     // render immediately, but only an identical pending read can skip I/O.
     const controller = new AbortController();
-    const job = readerCharts && acquireCandles(readerCharts,
-      JSON.stringify([key, period, candleRevision, retry]), read);
+    attempted.current = requestId;
+    const job = readerCharts && acquireCandles(readerCharts, JSON.stringify([requestId, retry]), read);
     let current = true;
     void (job?.result ?? read(controller.signal))
       .then(series => {
@@ -110,10 +112,11 @@ export function StoryMarketsSection({ readerCharts, readerMode, story, market, o
       }).catch(() => { if (current && !job?.signal.aborted) fail(key); });
     return () => {
       current = false;
+      attempted.current = null;
       if (job) job.release();
       else controller.abort();
     };
-  }, [active, compatible, key, market.symbol, range, retry, period, spot, step, readerCharts, candleRevision]);
+  }, [active, compatible, key, market.symbol, range, retry, period, spot, step, readerCharts, requestId]);
 
   // Refresh warm windows in parallel. An advancing candle boundary cancels the old marker request.
   useEffect(() => {

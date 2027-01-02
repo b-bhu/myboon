@@ -477,7 +477,9 @@ test('reader chart uses the exact instrument cadence and supports inspection and
       },
     },
     './feed-section-state': { FeedSectionState: 'State' },
-    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: (tick: () => void, _: number, options: { runImmediately: boolean }) => {
+      React.useEffect(() => { if (options.runImmediately) tick(); }, []);
+    } },
   });
   const render = (spot: boolean, refreshRevision = 0) => {
     const symbol = spot ? 'coin:bitcoin' : 'BTC';
@@ -530,7 +532,12 @@ test('reader chart uses the exact instrument cadence and supports inspection and
     await act(async () => pendingReads[1]!.resolve(full));
     await act(async () => pendingReads[0]!.resolve(full.slice(-3)));
     assert.equal(plot().candles.length, 96);
+    // A lagging but displayable spot window must not double-fetch on the immediate focus tick.
+    t.mock.timers.tick(hour / 2);
     await act(async () => view.update(render(true, 1)));
+    assert.equal(plot().candles.length, 2);
+    assert.equal(pendingReads.length, 3);
+    t.mock.timers.setTime(now);
     await act(async () => view.update(render(false, 1)));
     assert.equal(plot().candles.length, 96);
     assert.equal(pendingReads.length, 4, 'completed windows still check for corrections');
