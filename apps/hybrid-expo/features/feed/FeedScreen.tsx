@@ -1,3 +1,4 @@
+import { requestCatalog } from '@/lib/token-catalog-schedule';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View, type ScrollViewProps } from 'react-native';
@@ -183,6 +184,9 @@ function FeedSession({ feedV5, storageKey, params, active, bottomPadding, onScro
     });
     return () => { current = false; };
   }, [selected, entry, storageKey, feedV5]);
+  useEffect(() => {
+    if (!active || !feedV5 || (selected && selected !== 'Stories')) requestCatalog();
+  }, [active, feedV5, selected]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => setForeground(state === 'active'));
     return () => listener.remove();

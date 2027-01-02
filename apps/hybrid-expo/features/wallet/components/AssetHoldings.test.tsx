@@ -227,6 +227,7 @@ function load(initial: Input = {}, protocol = false, withCharts = false, fontSca
       'expo-image': { Image: 'RemoteImage' },
       '@/theme': { semantic: { background: {}, text: {} }, tokens: { fontSize: {} } },
       '@/lib/api': { resolveApiBaseUrl: () => 'https://api.invalid' },
+      './token-catalog-schedule': { requestCatalog: () => {} },
       '@/lib/token-identity.core': {},
       '@/lib/token-identity.store': { TokenIdentityStore: class {} },
     });
