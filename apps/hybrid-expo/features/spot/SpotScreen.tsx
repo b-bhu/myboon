@@ -118,6 +118,7 @@ function Profile({ walletAddress }: { walletAddress: string | null }) {
     try {
       if (refresh) spotClient.clearCache();
       const balances = await spotClient.getWalletBalances(walletAddress);
+      if (balances.data.wallet !== walletAddress) throw new Error('Profile unavailable');
       setData(balances.data); setBalanceFreshness(balances.freshness.state);
       try {
         const priced = await fetchSpotPrices(balances.data.tokens.map((token) => token.mint));
@@ -259,7 +260,7 @@ export function SpotScreen() {
     if (!owner) return;
     spotClient.clearCache();
     void spotClient.getWalletBalances(owner).then(result => {
-      if (!current || result.data.owner !== owner) return;
+      if (!current || result.data.wallet !== owner) return;
       setSpotBalances(Object.fromEntries(result.data.tokens.map(token => [token.mint, token])));
       setBalanceOwner(owner);
     }).catch(() => {});

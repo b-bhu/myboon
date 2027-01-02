@@ -1,3 +1,4 @@
+import { URL as NodeURL } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ const second: Pair = { solana: 'SyntheticSolB', evm: '0x222222222222222222222222
 const guest: Pair = { solana: null, evm: null };
 
 function loadLocal(name: string, imports: Record<string, unknown>): Record<string, any> {
-  const source = readFileSync(new URL(name, import.meta.url), 'utf8');
+  const source = readFileSync(new NodeURL(name, import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source, {
     fileName: name,
     compilerOptions: {
@@ -115,13 +116,13 @@ function harness() {
       current = result;
       commits.push({
         owner: { solana: props.solana, evm: props.evm },
-        total: result.summary?.totals.totalUsd ?? null,
+        total: result.summary?.apps.spot.valueUsd ?? null,
         solana: result.summary?.solana ?? null,
         evm: result.summary?.evm ?? null,
       });
     });
     return React.createElement('summary-output', {
-      total: result.summary?.totals.totalUsd ?? null,
+      total: result.summary?.apps.spot.valueUsd ?? null,
       loading: result.loading,
       error: result.error,
       status: result.errorStatus,
@@ -164,7 +165,7 @@ function harness() {
   }
   async function answer(index: number, pair: Pair, total: number) {
     const call = request(index, pair);
-    await step(() => call.resolve(new Response(JSON.stringify({ ...pair, totals: { totalUsd: total } }), { status: 200 })));
+    await step(() => call.resolve(new Response(JSON.stringify({ ...pair, apps: { spot: { status: 'ok', valueUsd: total, summary: { tokenCount: 0, tokens: [] } } } }), { status: 200 })));
   }
   async function fail(index: number, pair: Pair) {
     const call = request(index, pair);

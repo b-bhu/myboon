@@ -138,7 +138,7 @@ export function useVenueReturn({
         function finish(node: View | null) {
           if (!current()) return;
           visit.current = null;
-          if (opening.kind === 'cash' && node !== origin.link?.current) node = null;
+          if (opening.kind === 'cash' && node !== origin?.link?.current) node = null;
           focusOrigin(node ?? controller.profile.heading.current);
         }
         const button = origin.link?.current;

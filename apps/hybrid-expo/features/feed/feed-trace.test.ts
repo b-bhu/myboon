@@ -246,7 +246,7 @@ test('Edition evidence partitions ranked opens while ordinary reads stay silent'
   const f = environment(t, false); const plain = api.fetchStoriesPage({ ranked: true });
   await f.response(0, 1); await f.parse(0, 2, { stories: [], editionId: 'edition-private' });
   assert.equal((await plain).editionId, 'edition-private'); f.capture?.end();
-  assert.equal(f.calls.length, 1); assert.deepEqual(f.sink, []);
+  assert.equal(f.calls.length, 1); assert.equal(f.sink.length, 0);
   const active = trace.beginFeedTrace?.({ enabled: true, mode: 'benchmark', now: f.now, sink: s => f.sink.push(s), limit: 32 });
   t.after(() => { active?.end(); });
   for (const [i, ranked, edition] of [[1, true, true], [2, true, false], [3, false, true]] as const) {
