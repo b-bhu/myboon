@@ -6,14 +6,13 @@
  * the background USD→INR rate and its 6-hour refresh), the quick-amounts
  * draft and the MyBoon sign-out flow. The screen and
  * `PolymarketSettingsSheet` both read it, so the pasted sheet JSX is one
- * copy. Pure move — no behaviour change: every callback keeps its original
- * dependency array, and `dismissSettings` stays a stable `() => void` for
+ * copy. `dismissSettings` stays a stable `() => void` for
  * `usePolymarketAccountSetup` (it closes the sheet without clearing errors;
  * `closeSettings` is the user-facing close that does).
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   formatProfileCurrency,
@@ -26,15 +25,26 @@ import { usePolymarketQuickAmounts } from '@/features/polymarket/usePolymarketQu
 import type { PrivyWalletState } from '@/hooks/usePrivyWallet';
 
 const RATE_REFRESH_MS = 6 * 60 * 60 * 1000;
+const MAX_PROVIDER_AGE_MS = 24 * 60 * 60 * 1000;
 const USD_INR_RATE_URL = 'https://open.er-api.com/v6/latest/USD';
 
-async function fetchVerifiedUsdToInrRate(): Promise<number | null> {
+type RateQuote = { rate: number; expiresAt: number };
+
+async function fetchVerifiedUsdToInrRate(): Promise<RateQuote | null> {
   try {
     const response = await fetch(USD_INR_RATE_URL);
     if (!response.ok) return null;
     const data = await response.json();
     const rate: unknown = data?.rates?.INR;
-    return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : null;
+    const updated = data?.time_last_update_unix;
+    const next = data?.time_next_update_unix;
+    const now = Date.now();
+    // The provider updates daily. Fetching a cached response must never renew its lifetime.
+    if (data?.result !== 'success' || data.base_code !== 'USD' ||
+        typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0 ||
+        !Number.isSafeInteger(updated) || !Number.isSafeInteger(next) ||
+        updated * 1000 > now || next * 1000 <= now || now - updated * 1000 >= MAX_PROVIDER_AGE_MS) return null;
+    return { rate, expiresAt: Math.min(next * 1000, updated * 1000 + MAX_PROVIDER_AGE_MS) };
   } catch {
     return null;
   }
@@ -47,7 +57,7 @@ interface UsePolymarketSettingsOptions {
 export function usePolymarketSettings({ privyDisconnect }: UsePolymarketSettingsOptions) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsView, setSettingsView] = useState<PolymarketSettingsView>('menu');
-  const [quote, setQuote] = useState<{ rate: number; expiresAt: number } | null>(null);
+  const [quote, setQuote] = useState<RateQuote | null>(null);
   const verifiedRate = quote && Date.now() < quote.expiresAt ? quote.rate : null;
   const usdToInrRate = verifiedRate ?? POLYMARKET_PROFILE_FALLBACK_USD_TO_INR;
   const [currencyFormat, setCurrencyFormat] = useState<PolymarketProfileCurrency>('INR');
@@ -65,15 +75,19 @@ export function usePolymarketSettings({ privyDisconnect }: UsePolymarketSettings
     setSettingsOpen(true);
   }, []);
 
+  const userSelected = useRef(false);
   useEffect(() => {
+    let mounted = true;
     AsyncStorage.getItem(POLYMARKET_PROFILE_CURRENCY_KEY)
       .then((stored) => {
-        if (stored === 'USD' || stored === 'INR') setCurrencyFormat(stored);
+        if (mounted && !userSelected.current && (stored === 'USD' || stored === 'INR')) setCurrencyFormat(stored);
       })
       .catch(() => {});
+    return () => { mounted = false; };
   }, []);
 
   const selectCurrencyFormat = useCallback((next: PolymarketProfileCurrency) => {
+    userSelected.current = true;
     setCurrencyFormat(next);
     setSettingsOpen(false);
     setSettingsView('menu');
@@ -123,21 +137,26 @@ export function usePolymarketSettings({ privyDisconnect }: UsePolymarketSettings
 
   useEffect(() => {
     let generation = 0;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
     async function refreshRate() {
       const request = ++generation;
       const expiresAt = Date.now() + RATE_REFRESH_MS;
       setQuote(null);
-      const rate = await fetchVerifiedUsdToInrRate();
-      if (request !== generation || Date.now() >= expiresAt) return;
-      if (rate !== null && Number.isFinite(rate) && rate > 0) {
-        setQuote({ rate, expiresAt });
-      }
+      clearTimeout(expiry);
+      const result = await fetchVerifiedUsdToInrRate();
+      if (request !== generation || !result) return;
+      const until = Math.min(expiresAt, result.expiresAt);
+      const remaining = until - Date.now();
+      if (remaining <= 0) return;
+      setQuote({ rate: result.rate, expiresAt: until });
+      if (until < expiresAt) expiry = setTimeout(() => void refreshRate(), remaining);
     }
     void refreshRate();
     const interval = setInterval(() => void refreshRate(), RATE_REFRESH_MS);
     return () => {
       generation += 1;
       clearInterval(interval);
+      clearTimeout(expiry);
     };
   }, []);
 

@@ -127,11 +127,15 @@ function environment(initial: Currency = 'USD') {
     assert.equal(typeof current.profileMoney.signed, 'function');
     return current.profileMoney;
   };
-  const answer = async (index: number, rate: unknown, ok = true) => {
+  const answer = async (index: number, rate: unknown, ok = true, metadata: Record<string, unknown> = {}) => {
     assert.ok(requests[index], `Missing provider request ${index}`);
     assert.equal(urls[index], 'https://open.er-api.com/v6/latest/USD');
     await act(async () => {
-      requests[index].resolve({ ok, json: async () => ({ rates: { INR: rate } }) });
+      requests[index].resolve({ ok, json: async () => ({
+        rates: { INR: rate }, result: 'success', base_code: 'USD',
+        time_last_update_unix: Math.floor(now / 1000), time_next_update_unix: Math.floor(now / 1000) + 86400,
+        ...metadata,
+      }) });
     });
   };
   const fail = async (index: number) => {
@@ -155,7 +159,7 @@ function environment(initial: Currency = 'USD') {
     now = end;
   };
   return { mount, close, select, display, answer, fail, advance, store, reads, requests, timers,
-    settings: () => current };
+    settings: () => current, storage, now: () => Math.floor(now / 1000) };
 }
 
 function native(text: string, amount: string) {
@@ -281,9 +285,43 @@ test('Profile expires quotes, rejects failed and late reads and recovers from th
   } finally { await h.close(); }
 });
 
+test('A delayed stored preference cannot replace a more recent user selection', async () => {
+  const h = environment();
+  const stored = deferred<string>();
+  h.storage.getItem = async () => stored.promise;
+  try {
+    await h.mount();
+    await h.select('USD');
+    await act(async () => stored.resolve('INR'));
+    assert.equal(h.settings().currencyFormat, 'USD');
+  } finally { await h.close(); }
+});
+
+test('Profile respects provider freshness and recovers on receipt of a valid quote', async () => {
+  const h = environment('INR');
+  try {
+    await h.mount();
+    for (const invalid of [
+      { result: 'error' }, { base_code: 'EUR' }, { time_last_update_unix: undefined },
+      { time_next_update_unix: null }, { time_last_update_unix: h.now() + 10 * 86400 },
+      { time_next_update_unix: h.now() - 1 }, { time_last_update_unix: h.now() - 86400 },
+    ]) {
+      await h.answer(h.requests.length - 1, 80, true, invalid);
+      nativeOnly(h.display().amount(1), '$1.00');
+      await h.advance(SIX_HOURS);
+    }
+    await h.answer(h.requests.length - 1, 80, true, { time_next_update_unix: h.now() + 5 });
+    equivalent(h.display().amount(1), '$1.00', '₹80');
+    await h.advance(5000);
+    nativeOnly(h.display().amount(1), '$1.00');
+    await h.answer(h.requests.length - 1, 90);
+    equivalent(h.display().amount(1), '$1.00', '₹90');
+  } finally { await h.close(); }
+});
+
 test('Changing Profile units leaves the live sale review and native position precision intact', async () => {
   const h = environment();
-  const app = polymarketView(true, false, false);
+  const app = polymarketView(true, false, false, undefined, h.settings);
   const cash = 7.119375;
   const position: PortfolioPosition = {
     asset: '101', conditionId: 'one', proxyWallet: 'deposit', title: 'Live', outcome: 'Yes',
@@ -299,17 +337,18 @@ test('Changing Profile units leaves the live sale review and native position pre
       collectibleCount: 1, openValue: 2, readyToCollect: 4, cashOutNow: 6 },
   };
   app.data.readPositions = async () => portfolio;
-  const readCashBalance = () => cash;
-  function WithdrawalBoundary(_props: { cashBalance: number | null }) { return null; }
-  const withdrawalBoundary = { readCashBalance, Modal: WithdrawalBoundary };
+  app.data.readCash = async () => ({ balance: cash });
   try {
-    const tree = await h.mount(settings => React.createElement(app.PolymarketAppView as React.ComponentType<any>, {
-      compact: false, suspended: false, evm: 'deposit', solana: 'solana', settingsOverride: settings, withdrawalBoundary,
+    const tree = await h.mount(() => React.createElement(app.PolymarketAppView, {
+      compact: false, suspended: false, evm: 'deposit', solana: 'solana',
     }));
+    const text = () => tree.root.findAllByType('Text' as never).map(n => n.props.children).join('|');
+    assert.match(text(), /\$1\.60/);
+    assert.doesNotMatch(text(), /\$2\.00/);
     await h.answer(0, 80);
     nativeOnly(h.display().amount(portfolio.portfolioValue), '$6.00');
     const withdrawal = () => {
-      const nodes = tree.root.findAllByType(WithdrawalBoundary);
+      const nodes = tree.root.findAllByType('Withdraw' as never);
       assert.equal(nodes.length, 1, 'Expected the actual withdrawal component boundary');
       assert.equal(nodes[0].props.cashBalance, 7.119375);
     };
@@ -326,6 +365,7 @@ test('Changing Profile units leaves the live sale review and native position pre
     const shortcuts = [...h.settings().quickAmounts];
     const unchanged = () => {
       withdrawal();
+      assert.match(text(), /\$1\.60/);
       assert.equal(review().visible, true);
       assert.deepEqual(review().position, original);
       assert.equal(JSON.stringify(review().orderbook), book);
@@ -360,5 +400,42 @@ test('Changing Profile units leaves the live sale review and native position pre
     nativeOnly(h.display().amount(portfolio.portfolioValue), '$6.00');
     nativeOnly(h.display().amount(cash), '$7.11');
     unchanged();
+  } finally { await h.close(); }
+});
+test('Preview renders native cash, mark and signed P&L with current INR equivalents only', async () => {
+  const h = environment();
+  const app = polymarketView(true, false, true, undefined, h.settings);
+  const position: PortfolioPosition = {
+    asset: '101', conditionId: 'one', proxyWallet: 'deposit', title: 'Live', outcome: 'Yes',
+    outcomeIndex: 0, negativeRisk: false, avgPrice: 0.75, currentValue: 2, size: 4, curPrice: 0.5,
+    cashPnl: -1, percentPnl: -33, icon: null, slug: 'live', eventSlug: '', endDate: null,
+  };
+  app.data.orders = [];
+  app.data.readPositions = async () => ({
+    address: 'deposit', portfolioValue: 2, positions: [position], openOutcomes: [position],
+    redeemablePositions: [], activity: [], recentTrades: [], profile: null, closedPositions: [],
+    summary: { openPositions: 1, totalPnl: -1, totalsPartial: false, totalPositionCount: 1,
+      collectibleCount: 0, openValue: 2, readyToCollect: 0, cashOutNow: 2 },
+  });
+  try {
+    const tree = await h.mount(() => React.createElement(app.PolymarketAppView, {
+      compact: false, suspended: false, evm: 'deposit', solana: 'solana',
+    }));
+    const amounts = () => tree.root.findAllByType('Text' as never).map(n => n.props.children);
+    await h.answer(0, 80);
+    assert.ok(amounts().includes('$5.00 pUSD'), amounts().join('|'));
+    assert.doesNotMatch(amounts().join('|'), /₹/);
+    await h.select('INR');
+    for (const expected of ['$5.00 pUSD · ₹400', '$3.00 pUSD · ₹240', '-$1.00 pUSD · -₹80']) {
+      assert.ok(amounts().includes(expected), amounts().join('|'));
+    }
+    assert.equal(amounts().filter(t => t === '$2.00 pUSD · ₹160').length, 2);
+    await h.advance(SIX_HOURS);
+    assert.doesNotMatch(amounts().join('|'), /₹/);
+    await h.answer(1, 90);
+    assert.ok(amounts().includes('$5.00 pUSD · ₹450'));
+    await h.select('USD');
+    assert.doesNotMatch(amounts().join('|'), /₹/);
+    assert.deepEqual(app.operations, []);
   } finally { await h.close(); }
 });
