@@ -13,7 +13,7 @@ export type FixtureLine = {
   publicStatus: PublicStatus;
 };
 
-export function publicMarketStatus(root: Match, event: Match, market: Market, now: number, closeTime = NaN): PublicStatus {
+export function publicMarketStatus(root: Match, event: Match, market: Market, now: number, closeTime: number): PublicStatus {
   const { state, resolution } = market;
   const events = [root, event];
   if (resolution.resolutionStatus === 'resolved' || ['resolved', 'settled'].includes(resolution.umaResolutionStatus ?? '')) {
@@ -97,10 +97,7 @@ export async function readFixture(
       const event = owners.get(market)!;
       const detail = questionDetail(market, event, root, target?.marketId === market.id ? target.side : undefined);
       if (!detail || !market.id) continue;
-      // Sports endDate frequently means kickoff. Closure and acceptingOrders
-      // are authoritative for in-play books, separately for every contract.
-      detail.deadline = null;
-      const publicStatus = publicMarketStatus(root, event, market, now);
+      const publicStatus = publicMarketStatus(root, event, market, now, detail.deadline ?? NaN);
       detail.closed ||= publicStatus === 'Closed';
       detail.active &&= (publicStatus === 'Open' || publicStatus === 'Live') && !detail.closed && !detail.resolved &&
         !(root.version && market.version !== root.version);

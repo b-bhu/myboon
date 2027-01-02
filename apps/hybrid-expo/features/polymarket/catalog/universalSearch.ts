@@ -2,7 +2,8 @@ import { parseInspectionTarget, type PolymarketInspectionTarget } from '../polym
 import { listCatalogEvents, searchCatalog, type CatalogSearchOptions } from './catalog';
 import { matchDetails } from './family';
 import { publicMarketStatus } from './matchBrowser';
-import { assetId, kickoff, open, type Match, type Market } from './model';
+import { marketTiming } from './marketRules';
+import { assetId, kickoff, type Match, type Market } from './model';
 import { isCurrentRound, isFastRound } from './rounds';
 import { matchedSides, searchLabels, searchTerms } from './searchTerms';
 import { findMarkets, marketFormat, type Finder } from './marketFinder';
@@ -88,14 +89,9 @@ function groupLines(source: Source, criteria: SearchCriteria, terms: Terms, now:
     for (const m of event.markets) {
       const sides = matchedSides(terms, root, event, m);
       if (!sides.length) continue;
-      const eventTime = [m.sports.gameStartTime, event.schedule.startTime, root.schedule.startTime]
-        .map(instant).find(Number.isFinite) ?? NaN;
-      // Some live sports contracts repeat kickoff as endDate. A separate
-      // deadline or an explicit closure still wins over a live event flag.
-      const playing = fixture && (event.state.live || root.state.live) && open(m);
-      const ends = [m.state.endDate, event.schedule.endDate, root.schedule.endDate]
-        .map(instant).filter(at => Number.isFinite(at) && !(playing && at === eventTime));
-      const closeTime = ends.length ? Math.min(...ends) : NaN;
+      const timing = marketTiming(m, event, root);
+      const eventTime = timing.start ?? NaN;
+      const closeTime = timing.cutoff ?? NaN;
       const state = status(root, event, m, now, closeTime);
       if (criteria.shortcut === 'Settled' && state !== 'Settled') continue;
       if (criteria.shortcut === 'Live' && state !== 'Live') continue;

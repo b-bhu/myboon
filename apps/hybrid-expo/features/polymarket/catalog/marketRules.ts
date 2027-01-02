@@ -33,6 +33,19 @@ function timestamp(raw?: string | null) {
   return Number.isFinite(t) ? t : null;
 }
 
+// Sports providers often repeat kickoff as the end date. Match detail,
+// search and saved outcomes must agree on any distinct closing deadline.
+export function marketTiming(m: Market, event: Match | null, root = event) {
+  const sports = !!(m.sports.sportsMarketType || m.sports.gameId || root?.sports.gameId || root?.sports.sportsradarMatchId);
+  const start = timestamp(m.sports.gameStartTime) ?? timestamp(event?.schedule.startTime) ?? timestamp(root?.schedule.startTime);
+  const end = timestamp(event?.schedule.endDate);
+  const live = event?.state.live || root?.state.live;
+  const repeatedKickoff = (at: number) => sports && (start == null ? live : at === start && (!live || open(m)));
+  const ends = [timestamp(m.state.endDate), end, timestamp(root?.schedule.endDate)]
+    .filter((t): t is number => t != null && !repeatedKickoff(t));
+  return { start, end, sports, cutoff: ends.length ? Math.min(...ends) : null };
+}
+
 export function contractRules(m: Market, event: Match | null, root = event) {
   const condition = m.conditionId?.toLowerCase();
   const labels = [m.outcomes.yes.label, m.outcomes.no.label];
@@ -43,11 +56,7 @@ export function contractRules(m: Market, event: Match | null, root = event) {
   const terms = m.description?.trim();
   const source = m.resolution.source?.trim();
   const fast = !!event && isFastRound(event);
-  const sports = !!(m.sports.sportsMarketType || m.sports.gameId || root?.sports.gameId || root?.sports.sportsradarMatchId);
-  const start = timestamp(m.sports.gameStartTime) ?? timestamp(event?.schedule.startTime) ?? timestamp(root?.schedule.startTime);
-  const end = timestamp(event?.schedule.endDate);
-  const ends = [timestamp(m.state.endDate), end, timestamp(root?.schedule.endDate)]
-    .filter((t): t is number => t != null && !(sports && (start === t || (start == null && root?.state.live && open(m)))));
+  const { start, cutoff, end, sports } = marketTiming(m, event, root);
   const target = fast ? Number(event.metadata?.priceToBeat) : NaN;
   const key = JSON.stringify([root?.id, event?.id, m.id, condition, m.version, ids, labels, fast && event.slug]);
   return {
@@ -55,7 +64,7 @@ export function contractRules(m: Market, event: Match | null, root = event) {
     question: m.question?.trim() || event?.title || 'Question unavailable',
     terms: terms || parent?.description?.trim(), parentTerms: !terms && !!parent?.description?.trim(),
     source: publicSource(source || parent?.resolution.source), parentSource: !source && !!parent?.resolution.source,
-    start, cutoff: ends.length ? Math.min(...ends) : null,
+    start, cutoff,
     windowEnd: fast ? end : null, target: Number.isFinite(target) && target > 0 ? target : null,
     fast, sports, gameFinished: sports && !!root && (confirmedFinish(root, Date.now()) || !!event && confirmedFinish(event, Date.now())),
     active: !!event && !!root && [event, root].every(e => e.state.active && e.state.closed === false && !e.state.archived)

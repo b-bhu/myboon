@@ -11,6 +11,7 @@ import { createPublicClient } from '@polymarket/client';
 import { client } from './catalog/client';
 import * as browser from './catalog/matchBrowser';
 import * as sports from './catalog/discoverHome';
+import { lifecycle } from './catalog/marketRules';
 import * as selection from './catalog/selection';
 import * as search from './catalog/universalSearch';
 import * as watch from './watchlistState';
@@ -129,6 +130,28 @@ async function mounted(t: TestContext, initial: Target = under) {
   const timers = new Map<number, () => void>();
   let timer = 0, tickets = 0;
   const forbidden = () => { tickets++; assert.fail('Unexpected ticket or trading operation'); };
+  const { BinaryQuestion } = evaluate('./BinaryQuestion.tsx', {
+    react: React, 'react/jsx-runtime': jsx,
+    'expo-image': { Image: 'Image' }, 'expo-router': { useFocusEffect: (fn: React.EffectCallback) => React.useEffect(fn, [fn]) },
+    '@expo/vector-icons/MaterialIcons': { default: 'Icon' },
+    'react-native': { View: 'View', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: (v: unknown) => v } },
+    '@/theme': { tokens: { colors: {}, spacing: {}, fontSize: {}, radius: {} },
+      semantic: { text: {}, background: {}, border: {}, sentiment: {} } },
+    '@/lib/format': { formatUsdCompact: String }, '@/hooks/useOddsFormat': { useOddsFormat: () => ({ format: 'probability' }) },
+    './previewOdds': { formatPreviewOdds: (p: number) => p == null ? '' : p * 100 + '%' },
+    './WatchSave': { SaveButton: 'Save' }, './AccessDraftSheet': { useAccessDraft: () => forbidden },
+    './MarketRules': { useRuleEvidence: (rules: Question['detail']['rules']) => ({
+      status: lifecycle(rules, null, now), allow: () => true, read: 'ready',
+    }) },
+    './catalog/selection': selection, './position/OwnedPicks': { OwnedPicks: 'Owned' },
+    './components/OddsHistory': { OddsHistory: 'History' }, './components/OrderbookView': {},
+    './components/OrderComposerSheet': { OrderComposerSheet: forbidden }, './orderbookQuote': {},
+    './usePolymarketMarketStream': { usePolymarketMarketStream: (ids: string[], options: { conditionId: string }) => ({
+      status: 'live', closed: [], prices: {}, books: Object.fromEntries(ids.map(assetId => [assetId, {
+        conditionId: options.conditionId, assetId, asks: [{ price: .335, size: 50 }], bids: [],
+      }])),
+    }) },
+  }, { setTimeout, clearTimeout });
   const { MatchBrowser } = evaluate('./MatchBrowser.tsx', {
     react: React, 'react/jsx-runtime': jsx,
     'expo-image': { Image: 'Image' }, 'expo-router': { useFocusEffect: (fn: React.EffectCallback) => React.useEffect(fn, [fn]) },
@@ -136,7 +159,7 @@ async function mounted(t: TestContext, initial: Target = under) {
       Pressable: 'Pressable', ActivityIndicator: 'ActivityIndicator', StyleSheet: { create: (v: unknown) => v } },
     '@/components/ui/ActionTray': { ActionTray: 'ActionTray' },
     '@/theme': { tokens: { colors: {}, spacing: {}, fontSize: {}, radius: {} }, semantic: { text: {}, background: {} } },
-    './accessReads': access, './BinaryQuestion': { BinaryQuestion: 'Question' },
+    './accessReads': access, './BinaryQuestion': { BinaryQuestion },
     './MarketRules': { useRuleEvidence: forbidden }, './catalog/discoverHome': sports,
     './catalog/matchBrowser': browser, './catalog/selection': selection,
     './AccessDraftSheet': { AccessDraftSheet: forbidden }, './OrderManager': { MarketOrders: 'Orders' },
@@ -153,7 +176,7 @@ async function mounted(t: TestContext, initial: Target = under) {
   await act(async () => { tree = create(element(initial)); });
   t.after(dispose);
   function question(wanted: Target): Question {
-    const found = tree.root.findAll(node => String(node.type) === 'Question' &&
+    const found = tree.root.findAll(node => node.type === BinaryQuestion &&
       node.props.detail.conditionId === wanted.conditionId);
     assert.equal(found.length, 1, 'The inspected line remains visible while access is checked');
     const props = found[0].props as Question;
@@ -166,6 +189,13 @@ async function mounted(t: TestContext, initial: Target = under) {
     assert.equal(row.publicStatus, status);
     assert.equal(row.accessState, viewer);
     assert.equal(row.canPreview, allowed);
+    const rendered = tree.root.find(n => n.type === BinaryQuestion && n.props.row.selected);
+    const heading = rendered.find(n => n.props.accessibilityLabel === 'Inspect ' + detail.question);
+    assert.ok(rendered.findAll(n => String(n.type) === 'Text' && n.children.join('') === status).length,
+      'Expanded row shows the public state');
+    if (!allowed) assert.equal(heading.props.accessibilityValue.text, status);
+    const buys = rendered.findAll(n => /^Buy /.test(n.props.accessibilityLabel ?? '') && !n.props.disabled);
+    assert.equal(buys.length, allowed ? 2 : 0, 'An executable book cannot bypass viewer eligibility');
     assert.equal(detail.active, allowed);
     assert.equal(detail.outcomes.find(o => o.target?.assetId === wanted.assetId)?.label,
       wanted.marketId === '21' ? 'Under 2.5' : 'Under 3.5');
@@ -264,6 +294,32 @@ test('Affirmative pauses and closures override clearance while missing venue evi
     assert.equal(line.publicStatus, expected);
     assert.equal(line.detail.closed, expected === 'Closed');
   }
+});
+
+test('A live fixture ignores repeated kickoff but closes at a separate elapsed line deadline', async t => {
+  const feed = catalog(t);
+  const startTime = '2027-01-10T11:00:00Z';
+  for (const endDate of [startTime, '2027-01-10T11:45:00Z']) {
+    const playing = endDate === startTime;
+    const fixture = { ...snapshot({ gameStartTime: startTime, endDate }), live: true, startTime };
+    feed.set(fixture);
+    const { hit, saved, line } = await projections(feed.sdk, async () => ({ venue: 'open', fresh: true }));
+    assert.equal(hit.status, playing ? 'Live' : 'Closed');
+    assert.equal(saved.status, playing ? 'Open' : 'Awaiting result');
+    assert.equal(line.publicStatus, hit.status);
+    assert.equal(line.detail.active, playing);
+    assert.equal(line.detail.deadline, playing ? null : Date.parse(endDate));
+  }
+});
+
+test('Unknown public evidence never renders as a suspension, even with viewer clearance', async t => {
+  const ui = await mounted(t);
+  const missing = await missingEvidence(ui.feed);
+  ui.feed.set(snapshot(missing));
+  await ui.refresh();
+  await ui.answer(1, Response.json({ blocked: false }));
+  ui.check(under, 'Unknown', 'eligible', false);
+  await ui.blocked(under);
 });
 
 test('Pending denied and unavailable location checks leave open lines inspectable with preview locked', async t => {

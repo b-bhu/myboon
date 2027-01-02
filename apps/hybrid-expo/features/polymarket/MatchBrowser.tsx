@@ -88,7 +88,6 @@ function FixtureBrowser({ request }: { request: FixtureRequest }) {
   const load = useCallback((verify?: Picked) => {
     pending.current?.abort();
     const controller = new AbortController();
-    pending.current?.abort();
     pending.current = controller;
     setChecking(!!verify);
     setCheckingAccess(true);
@@ -224,7 +223,6 @@ function FixtureBrowser({ request }: { request: FixtureRequest }) {
       ? <Text style={s.link}>{[finished ? 'Finished' : 'Live', root.sports.score, root.sports.period].filter(Boolean).join('  ')}</Text>
       : Number.isFinite(start) && <Text style={s.meta}>{new Date(start).toLocaleString()}</Text>}
     {failed && <Text style={s.meta}>Couldn’t refresh every market. Showing the last available lines.</Text>}
-    {current && <Text accessibilityLiveRegion="polite" style={s.meta}>{current.publicStatus}</Text>}
     {checkingAccess && !failed && (root.state.restricted || current?.event.state.restricted) &&
       <ActivityIndicator accessibilityLabel="Checking location eligibility" />}
     {!checkingAccess && data.access && <Text style={s.meta}>{data.access === 'restricted'

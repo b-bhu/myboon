@@ -156,7 +156,7 @@ async function project(save: Fixed, family: EventFamily, now: number, reads: Wat
     const phase = lifecycle(rules, evidence, now);
     if (phase === 'Resolved') return phase;
     const { e, m } = lines[index];
-    const venue = publicMarketStatus(family.root, e, m, now);
+    const venue = publicMarketStatus(family.root, e, m, now, rules.cutoff ?? NaN);
     if (venue === 'Closed' || venue === 'Resolved') return 'Awaiting result';
     if (venue === 'Unknown' || venue === 'Suspended') return venue;
     return phase;
