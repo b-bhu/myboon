@@ -1,3 +1,4 @@
+import { requestCatalog } from '@/lib/token-catalog-schedule';
 import { MarketCreditScope, MarketCreditSummary } from '@/components/MarketCredit';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, AppState, findNodeHandle, FlatList, Pressable, Text, useWindowDimensions, View, type ViewToken } from 'react-native';
@@ -183,6 +184,10 @@ export function StoryMosaicList({ active, ranked = false, traceSelected = active
   }, [pending, rows]);
 
   const unavailable = ranked && failed === 'head';
+  const terminal = !!failed || (!loading && !next && !stories.length && revision > 0);
+  useEffect(() => {
+    if (traceSelected && (terminal || (stories.length && visibleTiles.size))) requestCatalog();
+  }, [traceSelected, terminal, stories.length, visibleTiles.size]);
   feedTrace?.useFeedTraceVisit?.({
     route: 'stories', selected: traceSelected, foreground: traceForeground, loading, failed: !!failed,
     empty: !loading && !failed && !next && !stories.length && revision > 0,

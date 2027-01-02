@@ -1,3 +1,4 @@
+import { requestCatalog } from './token-catalog-schedule';
 /**
  * Client for the token identity service (`GET/POST /tokens/resolve`).
  *
@@ -121,8 +122,12 @@ export async function warmTokenIdentityCatalog(): Promise<number> {
     try {
       const payload = (await response.json()) as { identities?: TokenIdentity[] };
       feedRead?.parsed();
-      identities = payload.identities ?? [];
-      if (!Array.isArray(identities)) {
+      identities = payload.identities!;
+      // Validate the entire response before mutating the shared store.
+      if (!Array.isArray(identities) || identities.some(item => !item ||
+        typeof item.key !== 'string' || !item.key || typeof item.symbol !== 'string' ||
+        typeof item.name !== 'string' || typeof item.fallbackLetter !== 'string' ||
+        (item.iconUrl !== null && typeof item.iconUrl !== 'string'))) {
         feedRead?.finish('invalid');
         return 0;
       }
@@ -151,6 +156,7 @@ export async function resolveTokenIdentities(
   refs: readonly string[],
   options: { force?: boolean } = {},
 ): Promise<ReadonlyMap<string, TokenIdentity>> {
+  if (refs.some(ref => ref.trim())) requestCatalog();
   return identityStore.resolve(refs, options);
 }
 
