@@ -296,7 +296,9 @@ test('Suspended release survives foreground races without reviving a disposed ro
 });
 
 test('Rejected and corrupt catalogs preserve mounted labels and allow independent icon recovery', async () => {
-  for (const failure of [new Error('offline'), { wrong: true }, [identity(ref, '/wrong'), null]]) {
+  for (const failure of [new Error('offline'), { wrong: true }, [identity(ref, '/wrong'), null],
+    ...[{ decimals: -1 }, { verified: 'false' }, { source: 'third-party' }, { category: 1 },
+      { mint: 42 }, { assetId: {} }].map(invalid => [{ ...identity(ref, '/wrong'), ...invalid }])]) {
     const f = fixture();
     try {
       await f.mount(); await f.demand(); assert.equal(f.bulk.length, 1); assert.equal(f.reads.length, 1);

@@ -126,6 +126,12 @@ export async function warmTokenIdentityCatalog(): Promise<number> {
       // Validate the entire response before mutating the shared store.
       if (!Array.isArray(identities) || identities.some(item => !item ||
         typeof item.key !== 'string' || !item.key || typeof item.symbol !== 'string' ||
+        (item.assetId !== null && typeof item.assetId !== 'string') ||
+        (item.mint !== null && typeof item.mint !== 'string') ||
+        (item.decimals !== null && (!Number.isSafeInteger(item.decimals) || item.decimals < 0)) ||
+        typeof item.verified !== 'boolean' ||
+        !['snapshot', 'venue', 'helius', 'static'].includes(item.source) ||
+        !['crypto', 'stablecoin', 'equity', 'commodity', 'unknown'].includes(item.category) ||
         typeof item.name !== 'string' || typeof item.fallbackLetter !== 'string' ||
         (item.iconUrl !== null && typeof item.iconUrl !== 'string'))) {
         feedRead?.finish('invalid');
