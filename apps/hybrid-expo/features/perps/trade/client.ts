@@ -1,3 +1,4 @@
+import { requireEntry } from '@/lib/app-availability';
 import { Connection } from '@solana/web3.js';
 import { SOLANA_RPC } from '../pacific.config';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -28,6 +29,7 @@ const explanations: Record<string, string> = {
   LEVERAGE_TIER: 'Reduce leverage or size. Resting orders count toward the tier.',
 };
 export async function call<T>(path: string, body?: Intent | Record<string, unknown>): Promise<T> {
+  if ((path === 'order' || path === 'preview') && !(body?.reduceOnly === true && body.close)) requireEntry('phoenix');
   const response = await fetchWithTimeout(
     resolveApiBaseUrl() + PHOENIX_API_PATH + '/v2/' + path,
     body

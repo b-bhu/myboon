@@ -1,9 +1,13 @@
+import { visibleApp } from '@/lib/app-availability';
 import { catalog, type CatalogEntry } from '../apps-catalog';
 import type { ShortcutOption, ShortcutSection } from './types';
 
 export type AppId = CatalogEntry['id'];
-export const launcherOrder: AppId[] = ['spot','swap','phoenix','meteora','orca','raydium','kamino','polymarket'];
-export const marketOrder: AppId[] = ['phoenix','meteora','polymarket','swap','spot','orca','raydium','kamino'];
+const allLaunchers: AppId[] = ['spot','swap','phoenix','meteora','orca','raydium','kamino','polymarket'];
+const allMarkets: AppId[] = ['phoenix','meteora','polymarket','swap','spot','orca','raydium','kamino'];
+export const launcherOrder = allLaunchers.filter(visibleApp);
+export const marketOrder = allMarkets.filter(visibleApp);
+export const comparisonAvailable = ['meteora', 'orca', 'raydium'].every(visibleApp);
 export const byId = Object.fromEntries(catalog.map(entry => [entry.id, entry])) as Record<AppId, CatalogEntry>;
 export type Preferences = { list: boolean; comparePools?: boolean; pins: Partial<Record<AppId, ShortcutOption[]>> };
 export const initial: Preferences = { list: false, pins: {} };
@@ -13,7 +17,7 @@ export function readPreferences(value: string | null): Preferences {
   try {
     const saved = JSON.parse(value);
     const pins: Preferences['pins'] = {};
-    for (const app of marketOrder) {
+    for (const app of allMarkets) {
       const rows = saved?.pins?.[app];
       if (!Array.isArray(rows)) continue;
       const valid = rows.filter(item => typeof item?.id === 'string' && item.id.startsWith(app + ':')
@@ -28,6 +32,7 @@ export function readPreferences(value: string | null): Preferences {
 // A saved venue or an explicit opt-out predates the comparison. Never replace
 // a user's pool tier or silently add back a hidden venue.
 export function comparePools(prefs: Preferences) {
+  if (!comparisonAvailable) return false;
   return prefs.comparePools ?? (prefs.pins.meteora === undefined &&
     prefs.pins.orca === undefined && prefs.pins.raydium === undefined);
 }
@@ -47,5 +52,5 @@ export function selection(prefs: Preferences, app: AppId, section: Source) {
 export function changePin(prefs: Preferences, app: AppId, section: Source, id: string): Preferences {
   const { options, ids } = selection(prefs, app, section);
   const next = options.filter(item => ids.includes(item.id) !== (item.id === id));
-  return { ...prefs, comparePools: comparePools(prefs), pins: { ...prefs.pins, [app]: next } };
+  return { ...prefs, comparePools: comparisonAvailable ? comparePools(prefs) : prefs.comparePools, pins: { ...prefs.pins, [app]: next } };
 }

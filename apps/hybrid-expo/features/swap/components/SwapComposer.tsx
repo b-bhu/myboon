@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { SwapChecks } from '@/features/swap/components/SwapChecks';
 import { disclosedNetworkCost, impactLabel, routeReady } from '@/features/swap/swap.checks';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -353,7 +354,7 @@ export function SwapComposer({
   );
   const frozen = inWallet && c.solDollars !== undefined && !!c.priceIssue;
   const recoverPrice = frozen && !c.interactionBusy && phase !== 'confirmed';
-  const canSwipe =
+  const canSwipe = allowsEntry('swap') &&
     !frozen &&
     (!inWallet || (!sizing && !c.quoteRefreshing && !c.quoteError && !c.wallet.isPreparing)) &&
     active &&
@@ -619,7 +620,7 @@ export function SwapComposer({
           </View>
         </View>
       ) : showSwipe && (!inWallet || !pickerOpen || (!!order && c.quoteCurrent)) ? (
-        inWallet ? (
+        !allowsEntry('swap') ? <Text style={{ color: color.dim }}>Preview only. Swaps are unavailable in this build.</Text> : inWallet ? (
           <WalletSwapHold
             key={canSwipe ? intentKey : 'disabled'}
             walletHeight={primaryHeight}

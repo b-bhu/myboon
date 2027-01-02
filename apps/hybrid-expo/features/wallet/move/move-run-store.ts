@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 /**
  * Move run store (issue #1050): the module-level machine that takes the Move
  * panel's swipe and runs the planned steps one by one. Not React state: a run
@@ -656,6 +657,11 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
         if (run.steps.slice(index).some(step => step.kind === 'deposit' && step.app === 'pacifica')) {
           throw new MoveStepFailed('deposit', 'Pacifica is exit only. Dismiss and choose a different destination.');
         }
+        // Check before *any* new leg. Do not withdraw into a blocked swap or
+        // deposit. Previously broadcast steps still reconcile above.
+        const blocked = run.steps.slice(index).find(leg =>
+          leg.kind === 'deposit' ? !allowsEntry(leg.app) : leg.kind === 'swap' && !allowsEntry('swap'));
+        if (blocked) throw new MoveStepFailed(blocked.kind, 'This move is unavailable. Check your current balances.');
         // The step's 'before' read is part of the step (#1059): a failed read
         // fails the run before anything was signed, while after a send the
         // arrival reads inside executeStep turn a failed read — or a withdraw
@@ -935,6 +941,7 @@ async function executeStep(
       return { key: result.signature, held: held ?? (await balancedDiffHeld(output, before, context, result.signature)), outputAtomic: result.outputAmountAtomic };
     }
     case 'deposit': {
+      if (!allowsEntry(step.app)) throw new MoveStepFailed('deposit', 'Deposits are unavailable in this build.');
       if ((arrivedAtomic !== null && BigInt(arrivedAtomic) <= 0n) || (arrivedAtomic === null && run.heldAmountUi <= 0)) {
         throw new MoveStepFailed('deposit', NOTHING_ARRIVED);
       }

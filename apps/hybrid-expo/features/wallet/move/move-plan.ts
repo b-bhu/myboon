@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 /**
  * Move planner (issue #1044): given what the user holds and a From/To pick,
  * answer either the ordered steps of the move or the reason it cannot run,
@@ -102,7 +103,7 @@ export function moveSourcesFrom(summary: WalletSummary | null, heldTokens: SwapT
  * `heldTokens` already carries SOL and USDC; see move-token-rows.ts.)
  */
 export function moveDestinations(heldTokens: SwapToken[]): MoveOption[] {
-  const appOptions: MoveOption[] = MOVE_APPS.filter(app => app !== 'pacifica').map((app) => ({
+  const appOptions: MoveOption[] = MOVE_APPS.filter(app => app !== 'pacifica' && allowsEntry(app)).map((app) => ({
     id: app,
     name: APP_NAMES[app],
     place: { kind: 'app', app },
@@ -200,6 +201,9 @@ export function planMove(input: MovePlanInput): MovePlan {
     return { ok: false, reason: { line: 'Pacifica is exit only', strong: 'Choose another To' } };
   }
   const steps = buildSteps(input.from, input.to);
+  if (steps.some(step => step.kind === 'deposit' ? !allowsEntry(step.app) : step.kind === 'swap' && !allowsEntry('swap'))) {
+    return { ok: false, reason: { line: 'This move is unavailable', strong: 'Choose another To' } };
+  }
   if (steps.length === 0) {
     // Same symbol on both sides (two tokens that share one, or nothing to
     // change): moving it nowhere — the same-place line is the honest answer.

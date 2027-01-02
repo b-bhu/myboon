@@ -10,7 +10,7 @@ import { useMeteoraShortcuts } from '../shortcuts/meteora';
 import { usePolymarketShortcuts } from '../shortcuts/polymarket';
 import { useReference } from '../shortcuts/reference-cards';
 import { PoolComparison } from '../shortcuts/PoolComparison';
-import { byId, comparePools, changePin, initial, launcherOrder, marketOrder, readPreferences, selection,
+import { byId, comparisonAvailable, comparePools, changePin, initial, launcherOrder, marketOrder, readPreferences, selection,
   type AppId, type Preferences } from '../shortcuts/preferences';
 import type { ShortcutSection } from '../shortcuts/types';
 import { LauncherMark } from './LauncherMark';
@@ -228,13 +228,13 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
           accessibilityLabel="App or activity" placeholder="App or activity" placeholderTextColor={c.textDim} />
         {filtered.length ? filtered.map(appRow) : <Text style={styles.dim}>No matching apps</Text>}
       </> : edit ? <>
-        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: compare }}
+        {comparisonAvailable && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: compare }}
           onPress={() => save({ ...prefs, comparePools: !compare })} style={state => [styles.entry, pressed(state)]}>
           <MaterialIcons name="bar-chart" size={24} color={c.viridian} />
           <View style={styles.grow}><Text style={styles.option}>Compare SOL / USDC</Text>
             <Text style={styles.dim}>Liquidity and volume across three apps</Text></View>
           <MaterialIcons name={compare ? 'check' : 'add'} color={compare ? c.accent : c.textDim} size={20} />
-        </Pressable>
+        </Pressable>}
         {marketOrder.map(id => {
           const section = sections[id];
           const source = id === 'meteora' ? { ...section, defaults: [] } : section;
@@ -255,8 +255,12 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
               : !!section.error && <Retry section={section} />}
           </View>;
         })}
-        {(Object.keys(prefs.pins).length > 0 || !compare) && <Pressable accessibilityRole="button" style={styles.edit}
-          onPress={() => save({ list: prefs.list, pins: {} })}><Text style={styles.action}>Restore default shortcuts</Text></Pressable>}
+        {(marketOrder.some(id => prefs.pins[id]) || (comparisonAvailable && !compare)) && <Pressable accessibilityRole="button" style={styles.edit}
+          onPress={() => save({
+            list: prefs.list,
+            pins: Object.fromEntries(Object.entries(prefs.pins).filter(([id]) => !marketOrder.includes(id as AppId))),
+            comparePools: comparisonAvailable ? undefined : prefs.comparePools,
+          })}><Text style={styles.action}>Restore default shortcuts</Text></Pressable>}
         <Pressable style={styles.done} accessibilityRole="button" onPress={close}><Text style={styles.action}>Done</Text></Pressable>
       </> : null}
     </WalletSecondarySheet>

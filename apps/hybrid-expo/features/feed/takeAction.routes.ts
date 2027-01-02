@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import bs58 from 'bs58';
 import { editorialIdentities, reviewedPhoenixSymbol, type TimelineAsset } from '@myboon/shared/latest-updates';
 import type { MarketAction } from '@myboon/shared/market-data';
@@ -53,7 +54,7 @@ export function tokenTradeRoutes(token: { address: string; symbol: string }): To
       route: { pathname: '/markets/phoenix/[symbol]', params: { symbol: `${symbol.toUpperCase()}-PERP` } },
     });
   }
-  return routes;
+  return routes.filter(item => item.label === 'Spot' || allowsEntry(item.label === 'Swap' ? 'swap' : 'phoenix'));
 }
 
 type ExactRoute = TokenTradeRoute['route']

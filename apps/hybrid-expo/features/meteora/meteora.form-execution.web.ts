@@ -1,3 +1,4 @@
+import { canExecutePosition } from '@/lib/app-availability';
 import { executionWallet, isExecutionConnection, executionUpdate, normalizeExecutionResult } from './meteora.execution-adapter';
 import { presetBounds } from './meteora.position-range';
 import { readPoolDepth } from './meteora.pool-depth';
@@ -245,6 +246,9 @@ async function normalizePreview(
   const costEstimate = prepared?.estimate;
   const strategyAllocation = source.poolState.activeBinId === draft.poolState.activeBinId ? allocation : null;
   const warnings: MeteoraPhaseTwoPreview['warnings'] = [];
+  if (!canExecutePosition(actionFor(source))) {
+    warnings.push({ code: 'PREVIEW_ONLY', message: 'Preview only. New deposits are unavailable in this build.', blocking: true });
+  }
   const required = requiredAtomic(source);
   const displayed = displayedAtomic(source, required);
   const nativeReserveLamports = costEstimate && costEstimate.complete && costEstimate.maximumNetworkFeeLamports !== null

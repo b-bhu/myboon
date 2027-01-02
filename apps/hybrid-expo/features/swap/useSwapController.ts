@@ -1,3 +1,4 @@
+import { requireEntry } from '@/lib/app-availability';
 import { dollarsToSol, useSwapPrices, type DollarDraft, type PriceIssue } from './swap.usd';
 import { disclosedNetworkCost, routeReady, termsChanged, validateWalletFees, walletFeeNotice, type WalletFeeNotice } from '@/features/swap/swap.checks';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -1754,6 +1755,7 @@ export function useSwapController({
       const built = prepared;
       // The reviewed order is the execution's record of both sides.
       order = built;
+      requireEntry('swap');
       executionOrder = built;
       step = 'sign';
       movePhase('awaiting_signature');
