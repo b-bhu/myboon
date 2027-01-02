@@ -14,10 +14,13 @@ export function groupStoryDays(events: readonly StoryEvent[], selected: StoryEve
   const groups = new Map<number, { id: string; text: string }[]>();
   let reachedStart = false;
   for (const event of events) {
+    // A marker can open a later page without fetching the intervening rows.
+    // Keep that item in Reports until normal paging reaches it.
+    if (detachedId && event.id === detachedId) continue;
     const time = Date.parse(event.eventAt);
     if (!Number.isFinite(time) || time >= today + DAY) continue;
     if (time < start) {
-      if (!detachedId || event.id !== detachedId) reachedStart = true;
+      reachedStart = true;
       continue;
     }
     const id = developmentKey(event);

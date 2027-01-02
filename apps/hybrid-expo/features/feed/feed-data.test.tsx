@@ -5,7 +5,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { useFeedSection } from './use-feed-section';
 import { useReportPages } from './use-report-pages';
 import { fetchCalendar } from './calendar.api';
-import { useStoryDays } from './use-story-days';
+import { groupStoryDays, useStoryDays } from './use-story-days';
 import { useStoryDetail } from './use-story-detail';
 import { FEED_HOME_STORAGE_KEYS } from './feed-section-cache';
 
@@ -1081,6 +1081,18 @@ test('Story refresh across the server limit commits only a complete current wind
   }
 });
 
+
+test('Story days stay contiguous after switching away from a direct historical selection', () => {
+  const today = Date.parse('2026-12-31T00:00:00Z');
+  const lead = { id: 'lead', text: 'Lead', eventAt: '2026-12-31T00:00:00Z',
+    imageUrl: null, imageAttribution: null, imageKind: null };
+  const older = { ...lead, id: 'older', text: 'Older', eventAt: '2026-12-20T00:00:00Z' };
+  for (const detached of [older, { ...older, eventAt: '2026-11-30T00:00:00Z' }]) {
+    assert.deepEqual(groupStoryDays([lead, detached], lead, detached.id, today), { days: [], reachedStart: false });
+  }
+  const loaded = groupStoryDays([lead, older], lead, undefined, today);
+  assert.deepEqual(loaded.days.map(day => day.rows[0]?.text), ['Older']);
+});
 
 test('Story days share entity reads, retain copy on page failure, and refresh to original text after withdrawal', async t => {
   const now = Date.parse('2026-12-31T23:59:50Z');
