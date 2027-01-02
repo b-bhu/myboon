@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { clearPositionEditor, walletEditorPosition } from '../../wallet/app-view/phoenix-tpsl';
 import { useCancelLimit } from './useCancelLimit';
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
@@ -482,7 +483,7 @@ function Profile({
                 ? 'Checking accountâ€¦'
                 : pending
                   ? 'Registration pending'
-                  : deposit
+                  : !allowsEntry('phoenix') ? 'Phoenix · View only' : deposit
                     ? 'Your account is ready'
                     : activation
                       ? 'Activate your Phoenix account'
@@ -494,14 +495,14 @@ function Profile({
             >
               {pending
                 ? 'Check your account status before trying again.'
-                : deposit
+                : !allowsEntry('phoenix') ? 'New accounts and deposits are unavailable in this build.' : deposit
                   ? 'Deposit USDC from your Solana wallet to place your first trade.'
                   : activation
                     ? 'Activate your account to start trading perpetuals.'
                     : 'Open a Phoenix account to start trading perpetuals.'}
             </Text>
           )}
-          {(!!data || read.failed) && (
+          {((!!data && (pending || allowsEntry('phoenix'))) || read.failed) && (
             <Pressable
               accessibilityRole="button"
               disabled={disabled}
@@ -527,6 +528,7 @@ function Profile({
                   Date.now() < read.at
                 )
                   return retry();
+                if (!allowsEntry('phoenix')) return;
                 if (deposit) open({ to: 'phoenix' });
                 else setSetup(true);
               }}
@@ -537,7 +539,7 @@ function Profile({
             </Pressable>
           )}
         </ScrollView>
-        {focused && setup && data && <AccountSetup data={data} onClose={() => setSetup(false)} />}
+        {focused && setup && data && allowsEntry('phoenix') && <AccountSetup data={data} onClose={() => setSetup(false)} />}
         {move && (
           <Move
             owner={owner}
@@ -594,6 +596,7 @@ function Profile({
             </View>
             <View style={[s.row, { gap: small ? 6 : 12 }]}>
               {['Deposit', 'Withdraw'].map((label, i) => {
+                if (!i && !allowsEntry('phoenix')) return null;
                 const disabled = hidden || blocked || !!(i && reason);
                 return (
                   <Pressable

@@ -28,6 +28,7 @@ test('release discovery excludes hidden venues, including saved pins and stale l
 test('release blocks new exposure while retaining existing positions, exits and Wallet sources', async () => {
   const { canExecutePosition, requireEntry, availability } = await import('../../lib/app-availability');
   const { moveDestinations, moveSourcesFrom, planMove } = await import('../wallet/move/move-plan');
+  const { applyMovePrefill } = await import('../wallet/move-prefill');
   const { tokenTradeRoutes } = await import('./takeAction.routes');
   for (const id of ['phoenix', 'polymarket', 'meteora', 'swap', 'unknown']) {
     assert.throws(() => requireEntry(id), /unavailable/);
@@ -45,6 +46,8 @@ test('release blocks new exposure while retaining existing positions, exits and 
   assert.deepEqual(moveDestinations([token]).map(option => option.id), [token.address]);
   for (const app of ['phoenix', 'polymarket'] as const) {
     const place = { kind: 'app', app } as const;
+    assert.equal(applyMovePrefill({ to: app }).to, null);
+    assert.deepEqual(applyMovePrefill({ from: app }).from?.place, place);
     assert.ok(moveSourcesFrom(null, []).some(row => row.id === app));
     assert.equal(planMove({ ...values, from: cash, to: place }).ok, false);
     const exit = planMove({ ...values, from: place, to: cash });

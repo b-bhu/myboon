@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 /**
  * The Move panel's prefill input (issue #1049; the #820 launch-chain shape
  * died with the chain dials).
@@ -56,7 +57,7 @@ export interface MovePrefillState {
  * so a bad caller string can never select an app row.
  */
 export function applyMovePrefill(prefill: MovePrefill | undefined): MovePrefillState {
-  return { from: prefilledSide(prefill?.from), to: prefill?.to === 'pacifica' ? null : prefilledSide(prefill?.to) };
+  return { from: prefilledSide(prefill?.from), to: prefill?.to && allowsEntry(prefill.to) ? prefilledSide(prefill.to) : null };
 }
 
 function prefilledSide(app: string | undefined): MovePrefillSide | null {

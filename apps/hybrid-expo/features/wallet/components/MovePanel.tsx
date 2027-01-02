@@ -459,10 +459,12 @@ function MoveComposer({
     if (run) return { place: run.to, prefilled: false };
     if (picks.to) {
       const fresh = destinations.find((row) => samePlace(row.place, picks.to!.place));
-      return fresh ? { ...picks.to, place: fresh.place } : picks.to;
+      if (fresh) return { ...picks.to, place: fresh.place };
+      if (picks.to.place.kind === 'token') return picks.to;
     }
+    const phoenix = destinations.find(row => row.id === 'phoenix');
     return {
-      place: idOf(fromPick.place) === USDC.address ? { kind: 'app', app: 'phoenix' } : usdcPlace,
+      place: idOf(fromPick.place) === USDC.address && phoenix ? phoenix.place : usdcPlace,
       prefilled: false,
     };
   }, [run, picks.to, destinations, fromPick, usdcPlace]);
