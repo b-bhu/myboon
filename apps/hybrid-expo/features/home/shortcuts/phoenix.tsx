@@ -44,6 +44,7 @@ export function usePhoenixShortcuts(active: boolean, decorate = active): Shortcu
   }, [active, attempt]);
 
   return {
+    pickerIcons: Object.fromEntries((markets ?? []).map(market => ['phoenix:' + market.symbol, market.iconPath ?? undefined])),
     options,
     defaults,
     loading: active && !markets,

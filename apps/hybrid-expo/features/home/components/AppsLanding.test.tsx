@@ -12,6 +12,7 @@ import * as preferences from '../shortcuts/preferences';
 import * as reference from '../shortcuts/reference';
 import * as pools from '../shortcuts/meteora-pools';
 import * as chart from '@/features/perps/phoenix.chart-adapter';
+import { availability } from '@/lib/app-availability';
 import * as format from '@/lib/format';
 import { tokens } from '@/theme/tokens';
 
@@ -64,7 +65,7 @@ const pool = { id: 'meteora:' + poolAddress, label: 'SOL / USDC', pool: { addres
 const poolPin = { id: pool.id, label: pool.label };
 const empty = { phoenix: [], meteora: [], polymarket: [], swap: [] };
 
-async function mount(fontScale = 1) {
+async function mount(fontScale = 1, release = false) {
   const time = clock(), storage = deferred<string | null>();
   const reads: string[] = [], writes: string[] = [], routes: string[] = [];
   const listeners = new Set<(state: string) => void>();
@@ -90,7 +91,11 @@ async function mount(fontScale = 1) {
     'react-native-svg': { __esModule: true, default: 'Svg', Rect: 'Rect', Path: 'Path', Defs: 'Defs',
       LinearGradient: 'Gradient', Stop: 'Stop', Polygon: 'Polygon', Polyline: 'Line' },
     'expo-router': { useRouter: () => ({ push: (r: any) => routes.push(r.pathname) }) },
-    '@/features/wallet/WalletSecondarySheet': { WalletSecondarySheet: 'Sheet' },
+    '@/features/wallet/WalletSecondarySheet': {
+      WalletSecondarySheet: ({ visible, headingAside, children, footer }: {
+        visible: boolean; headingAside?: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode;
+      }) => React.createElement('Sheet', { visible }, visible && headingAside, visible && children, visible && footer),
+    },
     '@/theme': { tokens }, '@/lib/format': format, '@/components/TokenIcon': { TokenIcon: 'Token' },
     '@/components/MarketCredit': { MarketCredit: 'Credit' }, '@/features/perps/phoenix.chart-adapter': chart,
     '@/features/perps/phoenix.api': { fetchPhoenixMarkets: (...a: any[]) => request('markets', ...a),
@@ -110,6 +115,10 @@ async function mount(fontScale = 1) {
     runInNewContext(compile(file), { exports, React, AbortController, ...time.globals,
       require: (id: string) => { assert.ok(Object.hasOwn(mocks, id), 'Unexpected import ' + id); return mocks[id]; } });
     return exports;
+  }
+  if (release) {
+    mocks['@/lib/app-availability'] = { visibleApp: (id: string) => availability(id, true) !== 'hidden' };
+    mocks['./preferences'] = mocks['../shortcuts/preferences'] = load('../shortcuts/preferences.ts');
   }
   mocks['../shortcuts/PoolComparison'] = load('../shortcuts/PoolComparison.tsx');
   for (const name of ['phoenix','meteora','polymarket','reference-cards']) {
@@ -193,6 +202,7 @@ test('Pending storage permits public navigation and search while restored choice
   const ui = await mount();
   try {
     assert.deepEqual(ui.reads, ['apps.shortcuts.v1']);
+    assert.equal(ui.label('Edit shortcuts').props.disabled, true);
     assert.equal(ui.label('Grid view').props.accessibilityState.selected, true);
     await ui.press(ui.label('Orca')); await ui.update(true, true);
     const input = ui.nodes('Input'); assert.equal(input.length, 1);
@@ -231,6 +241,51 @@ test('Pending storage permits public navigation and search while restored choice
   }
 });
 
+test('the release picker shows market values, saves only pins and restores defaults without touching hidden venues', async () => {
+  const ui = await mount(1, true);
+  const sheet = () => ui.nodes('Sheet')[0];
+  const hidden = { orca: [{ id: 'orca:sol-usdc', label: 'SOL / USDC' }] };
+  try {
+    await ui.restore({ pins: { ...empty, ...hidden }, comparePools: true });
+    assert.doesNotMatch(ui.body(), /Market shortcuts|Orca|Raydium|Kamino/);
+    assert.match(ui.body(), /Choose your first market/);
+    assert.deepEqual(ui.scroll().findAllByType('Button' as never).slice(0, 8).map(n => n.props.accessibilityLabel),
+      ['Grid view', 'List view', 'Edit shortcuts', 'Spot', 'Wallet Swap', 'Phoenix', 'Meteora', 'Polymarket']);
+    await ui.press(ui.label('Edit shortcuts'));
+    await ui.reply('pools', { rows: [pool], defaults: [pool.id] });
+    await ui.reply('predictions', { markets: [prediction] });
+    assert.doesNotMatch(ui.text(sheet()), /Orca|Raydium|Kamino|Compare pools/);
+    assert.match(ui.text(sheet()), /0 pinned/);
+    assert.match(ui.text(sheet()), /24h volume/);
+    assert.match(ui.text(sheet()), /Yes price/);
+    const choices = ['Phoenix SOL-PERP', 'Meteora SOL / USDC, $12 24h volume', 'Polymarket Rain tomorrow?, Yes 60¢'];
+    assert.match(ui.text(ui.label(choices[1])), /\$12/);
+    assert.match(ui.text(ui.label(choices[2])), /60¢/);
+    for (const label of choices) {
+      assert.equal(ui.label(label).props.accessibilityRole, 'checkbox');
+      assert.equal(ui.label(label).props.accessibilityState.checked, false);
+      await ui.press(ui.label(label));
+      assert.equal(ui.label(label).props.accessibilityState.checked, true);
+    }
+    assert.match(ui.text(sheet()), /3 pinned/);
+    await ui.press(ui.button('Done', sheet()));
+    assert.equal(sheet().props.visible, false);
+    assert.deepEqual(JSON.parse(ui.writes.at(-1)!), { list: false, comparePools: true, pins: {
+      ...empty, ...hidden, phoenix: [pin('SOL-PERP')], meteora: [poolPin], polymarket: [{ id: prediction.id, label: prediction.label }],
+    } });
+    assert.doesNotMatch(ui.body(), /Choose your first market/);
+    await ui.press(ui.label('Edit shortcuts'));
+    await ui.press(ui.button('Restore defaults', sheet()));
+    assert.deepEqual(JSON.parse(ui.writes.at(-1)!), { list: false, comparePools: true, pins: hidden });
+    assert.match(ui.text(sheet()), /6 pinned/);
+    assert.equal(ui.button('Restore defaults', sheet()).props.disabled, true);
+    await ui.press(ui.button('Done', sheet()));
+    assert.ok(ui.card('All pools'));
+    assert.ok(ui.card('Open swap'));
+    assert.deepEqual([...new Set(ui.kinds())].sort(), ['pools', 'predictions']);
+  } finally { await ui.close(); }
+});
+
 test('Large text intersections share primary reads and editor options never activate hidden pool depth', async () => {
   const ui = await mount(1.5);
   try {
@@ -266,7 +321,7 @@ test('Large text intersections share primary reads and editor options never acti
     assert.equal(editor.of('pools').length, 1);
     await editor.reply('pools', { rows: [pool], defaults: [pool.id] });
     const choices = editor.nodes('Sheet')[0].findAllByType('Button' as never).filter(n =>
-      n.props.accessibilityRole === 'checkbox' && editor.text(n).includes('Meteora') && editor.text(n).includes(pool.label));
+      n.props.accessibilityRole === 'checkbox' && n.props.accessibilityLabel?.includes('Meteora') && editor.text(n).includes(pool.label));
     assert.equal(choices.length, 1); assert.equal(choices[0].props.accessibilityState.checked, true);
     assert.equal(editor.of('depth').length, 0); assert.equal(editor.of('candles').length, 0);
     await editor.press(editor.button('Done', editor.nodes('Sheet')[0])); await editor.time.tick(180000);
@@ -291,7 +346,7 @@ test('Immediate return and editor changes isolate late answers and retire disabl
     assert.match(ui.body(), /Rain tomorrow/); assert.equal(ui.of('candles').length, 1);
     await ui.press(ui.label('Edit shortcuts')); assert.ok(ui.of('candles')[0].args[3].signal.aborted);
     const check = (s: string) => ui.button(s, ui.nodes('Sheet')[0]);
-    await ui.press(check('SOL-PERP')); await ui.press(check('BTC-PERP')); await ui.press(check('Rain tomorrow'));
+    await ui.press(ui.label('Phoenix SOL-PERP')); await ui.press(ui.label('Phoenix BTC-PERP')); await ui.press(check('Rain tomorrow'));
     assert.equal(ui.of('candles').length, 1); assert.equal(ui.of('depth').length, 0);
     const predictions = ui.of('predictions').length;
     await ui.press(check('Done')); await measure();

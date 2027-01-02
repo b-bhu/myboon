@@ -2,8 +2,8 @@
   --mint:color-mix(in srgb,var(--viridian) 70%,var(--bone));--pink:color-mix(in srgb,var(--vermillion) 65%,var(--bone))}
 *{box-sizing:border-box;margin:0;min-width:0;scrollbar-width:none}
 [hidden]{display:none!important}
-.frame{height:var(--apps-height,var(--activity-height,620px));background:var(--walletCore);overflow:hidden}
-main,.page{height:100%}
+.frame{position:relative;height:var(--apps-height,var(--activity-height,620px));background:var(--walletCore);overflow:hidden}
+main{height:100%}
 main,.content{padding:8px 16px 30px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
 button{display:flex;align-items:center;gap:6px;min-height:44px;background:none;color:inherit;cursor:pointer;border:0;
   padding:0;text-align:left;font:inherit;letter-spacing:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
@@ -12,7 +12,7 @@ button:disabled{opacity:.55}
 button svg{flex:none}
 :focus-visible{outline:2px solid var(--gold);outline-offset:-2px;border-radius:6px}
 small,time{display:block;color:var(--dim);font:400 13px/1.4 var(--sans);letter-spacing:0}
-.row,.venue,.ticker,h2,h3,.pair{display:flex;align-items:center}
+.row,.ticker,h2,h3,.pair{display:flex;align-items:center}
 .row{min-height:44px}
 .row button{min-width:44px;justify-content:center;color:var(--dim)}
 .row button:last-child{margin-right:-8px}
@@ -29,35 +29,22 @@ h3{font-size:19px;gap:6px}
 .grid .mark{--tile:min(76px,round(nearest,calc((100cqw - 20px)*.185),1px));width:var(--tile);height:var(--tile)}
 nav .mark{background:var(--ground)}
 nav .mark:is([data-app="Spot"],[data-app="Wallet Swap"]){background:var(--lift)}
-.mark[data-app=Kamino]{background:#051d38}
 .mark[data-app=Polymarket]{background:var(--bone)}
-.rows button,.option{width:100%;min-height:60px;gap:10px;font-size:18px;font-weight:600;letter-spacing:-.35px}
+.rows button{width:100%;min-height:60px;gap:10px;font-size:18px;font-weight:600;letter-spacing:-.35px}
 .rows button{border-top:1px solid var(--border)}
-.rows button>span:nth-child(2),.option>span:nth-child(2){flex:1}
+.rows button>span:nth-child(2){flex:1}
 .rows small{font-size:12px}
-.shortcuts{margin:16px 0 6px}
+#pins{margin-top:16px}
+#pins section{margin-top:12px}
+[data-edit]{margin-left:6px}
+.row [data-edit]{position:relative;color:var(--bone)}
+.row [data-edit]::before{content:"";position:absolute;left:-3px;height:18px;width:1px;background:var(--border)}
 .action{font-weight:600;font-size:15px;padding-inline:8px}
 .coin{width:22px;border-radius:50%;aspect-ratio:1}
 .coin+.coin{margin-left:-11px;outline:2px solid var(--ground)}
-.compare{background:var(--ground);border-radius:20px;padding:8px 14px 14px;margin:0 -4px 12px}
-.compare .row{flex-wrap:wrap}
-.compare h3{min-height:36px}
-.compare time{font-size:12px}
-.metrics{display:flex;align-items:center;justify-content:space-between;margin:0 -5px}
-.metrics button{color:var(--dim);position:relative;font-size:14px;font-weight:600;justify-content:center;padding:0 6px}
-.metrics [aria-pressed=true]{color:var(--mint)}
-.metrics [aria-pressed=true]::after{content:'';position:absolute;bottom:2px;height:2px;background:currentColor;left:6px;right:6px}
 .columns{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
 .columns button{flex-direction:column;gap:0;align-items:stretch;text-align:center;border-radius:10px}
 .columns strong{font-size:clamp(16px,4.7cqw,19px);font-weight:700;letter-spacing:-.45px}
-.venues{margin:5px -5px -4px}
-.chart{height:103px;padding:28px 0 0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}
-.chart strong{padding-bottom:4px;line-height:1.1}
-.chart i{flex:none;width:66%;border-radius:7px 7px 0 0;
-  background:linear-gradient(to bottom,var(--mint),var(--viridian) 3px,#06d6a033)}
-.venue{justify-content:center;gap:4px;font-size:14px;font-weight:600;min-height:44px;letter-spacing:-.35px}
-.venue svg{color:var(--dim);width:12px}
-.explain{margin-top:7px}
 .heading{display:inline-flex;font-size:18px;font-weight:650;letter-spacing:-.45px;gap:7px}
 .heading+small{float:right;line-height:44px}
 .heading>svg,.simple>svg,.rows button>svg{color:var(--dim)}
@@ -77,14 +64,45 @@ nav .mark:is([data-app="Spot"],[data-app="Wallet Swap"]){background:var(--lift)}
 .simple>span:nth-child(3){margin-left:auto;text-align:right}
 .simple small{margin-top:3px}
 .foot{margin-top:20px}
-.page{display:flex;flex-direction:column;background:var(--walletCore)}
+.pool{width:100%;min-height:56px;display:grid;grid-template-columns:1.25fr 1fr 1fr;font-size:16px;
+  font-weight:650;letter-spacing:-.4px;margin:0 0 4px}
+.pool>span:not(.pair){text-align:right}
+.pair .coin{width:20px;outline-color:var(--walletCore)}
+.pair .coin+.coin{margin-left:-6px;margin-right:7px}
+.page{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--walletCore)}
 header{padding:4px 16px 4px 4px}
 .content{flex:1}
-.option{font-size:16px}
-.option::after{content:'+';font-size:21px;color:var(--dim);padding:0 6px}
-.option[aria-checked=true]::after{content:'✓';color:var(--gold)}
-.pair .coin{width:17px}
-.pair .coin+.coin{margin-left:-8px;outline-color:var(--walletCore)}
+.picker{top:6%;border-radius:24px 24px 0 0;border-top:1px solid var(--border);
+  box-shadow:0 -20px 0 100vh rgb(0 15 22/.64)}
+.picker header{padding:6px 16px 3px}
+.picker h2{font-size:22px;gap:10px}
+.picker .content{padding:0 16px 14px}
+.picker section+section,.references{margin-top:10px}
+.picker h3{font-size:17px;gap:8px;letter-spacing:-.4px}
+.pick{display:grid;gap:8px}
+.contracts{grid-template-columns:repeat(3,1fr)}
+.pools,.references{grid-template-columns:repeat(2,1fr)}
+.option{width:100%;padding:8px 10px;min-height:50px;gap:6px;border-radius:14px;
+  font-size:15px;font-weight:550;letter-spacing:-.25px;background:var(--ground);border:1px solid transparent}
+.option b{font-weight:650}
+.option small{margin-top:2px}
+.toggle{flex:none;width:18px;height:18px;display:grid;place-items:center;
+  border-radius:50%;color:var(--dim);margin-left:auto}
+.toggle svg+svg,.option[aria-checked=true] .toggle svg:first-child{display:none}
+.option[aria-checked=true] .toggle svg+svg{display:block;stroke-width:2.8}
+.option[aria-checked=true]{background:color-mix(in srgb,var(--viridian) 12%,var(--ground));border-color:#239782}
+.option[aria-checked=true] .toggle{background:var(--mint);color:var(--walletCore)}
+.option[aria-checked=true] small{color:var(--mint)}
+.questions .option{padding-block:6px}
+.questions .option span:first-child{flex:1;text-wrap:pretty}
+.questions b{font-size:14px;font-weight:600;color:var(--mint);margin-right:4px}
+.references b{display:flex;align-items:center;gap:6px}
+.references .option{min-height:70px}
+footer{display:flex;gap:10px;justify-content:space-between;align-items:center;padding:10px 16px;
+  border-top:1px solid var(--border);background:var(--walletCore)}
+footer .done{font-size:16px;font-weight:650;justify-content:center;border:1px solid var(--gold);
+  color:var(--gold);border-radius:14px;width:48%;min-height:46px}
+footer [data-restore]{font-size:14px;color:var(--dim);font-weight:500}
 .summary{margin-top:20px}
 .summary h3{font-size:24px;margin-bottom:10px;text-wrap:pretty;line-height:1.15}
 .summary .price{display:block;font:800 32px/1.2 Display,var(--sans);letter-spacing:-.8px}
@@ -102,16 +120,18 @@ code{font:13px/1.2 var(--mono);user-select:all}
 @container (width < 350px){
   .grid{grid-template-columns:repeat(3,1fr)}
   .grid .mark{--tile:min(76px,round(nearest,calc((100cqw - 20px)*.74/3),1px))}
-  .compare{padding-inline:10px}
-  .venue{font-size:13px;gap:3px}
-  .venue .mark{width:17px;height:17px}
-  .venue>svg{width:9px}
-  .compare time{font-size:11px}
+  .pick.contracts .option{gap:3px;padding:6px}
+  .contracts .coin{width:17px}
+  .pick.pools .option,.pick.references .option{padding:8px 7px;gap:4px;font-size:13px}
+  .pick.questions .option{font-size:14px}
+  .picker h2{font-size:19px}
+  .picker .content{padding-inline:12px}
+  .pool .pair .coin{display:none}
   .ticker .coin{width:18px}
 }
 @media(hover:hover){button:hover:not(:disabled){filter:brightness(1.13)}}
 @media(prefers-reduced-motion:no-preference){
-  .chart i{transition:height .3s cubic-bezier(.22,.67,.3,1)}
+  .option,.toggle{transition:background .16s,border-color .16s}
   .page{animation:appear .18s ease-out}
   @keyframes appear{from{opacity:0;transform:translateY(7px)}}
 }

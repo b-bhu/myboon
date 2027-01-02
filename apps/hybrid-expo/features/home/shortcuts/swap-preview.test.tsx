@@ -104,6 +104,7 @@ async function mount(t: TestContext, hidden = false) {
     '@expo/vector-icons/MaterialIcons': 'i', './LauncherMark': { LauncherMark: 'i' },
     '@react-native-async-storage/async-storage': { getItem: () => storage.promise, setItem: blocked('storage write') },
     '@/features/wallet/WalletSecondarySheet': { WalletSecondarySheet: () => null },
+    '@/components/TokenIcon': { TokenIcon: 'Token' },
     '../shortcuts/phoenix': { usePhoenixShortcuts: other },
     '../shortcuts/meteora': { useMeteoraShortcuts: other },
     '../shortcuts/polymarket': { usePolymarketShortcuts: other },

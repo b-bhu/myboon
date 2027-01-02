@@ -2,6 +2,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type LayoutChangeEvent } from 'react-native';
+import { TokenIcon } from '@/components/TokenIcon';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
 import { tokens } from '@/theme';
 import { launchApp, type CatalogEntry } from '../apps-catalog';
@@ -32,8 +33,17 @@ type Props = {
 type FrameId = AppId | 'comparison';
 type CardFrames = Partial<Record<FrameId, { y: number; height: number }>>;
 
+function isMarket(id: AppId) {
+  return id === 'phoenix' || id === 'meteora' || id === 'polymarket';
+}
+
+function groupName(id: AppId) {
+  return byId[id].name + (id === 'phoenix' ? ' perps' : id === 'meteora' ? ' pools' : '');
+}
+
 function shownSections(prefs: Preferences) {
-  return marketOrder.filter(id => prefs.pins[id] ? !!prefs.pins[id]?.length : ['phoenix','polymarket','swap'].includes(id));
+  return marketOrder.filter(id => prefs.pins[id] ? !!prefs.pins[id]?.length
+    : (id === 'meteora' ? !comparisonAvailable : ['phoenix','polymarket','swap'].includes(id)));
 }
 
 function layoutKey(prefs: Preferences) {
@@ -126,9 +136,9 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
   const showMeteora = comparing || visibleCard('meteora');
   const sections: Record<AppId, ShortcutSection> = {
     phoenix: usePhoenixShortcuts(showPhoenix, showPhoenix),
-    meteora: useMeteoraShortcuts(showMeteora || editing, pins.meteora?.map(item => item.id), visibleCard('meteora'),
+    meteora: useMeteoraShortcuts(showMeteora || (editing && marketOrder.includes('meteora')), pins.meteora?.map(item => item.id), visibleCard('meteora'),
       visibleCard('meteora') || editing),
-    polymarket: usePolymarketShortcuts(visibleCard('polymarket') || editing, pins.polymarket?.map(item => item.id)),
+    polymarket: usePolymarketShortcuts(visibleCard('polymarket') || (editing && marketOrder.includes('polymarket')), pins.polymarket?.map(item => item.id)),
     swap: useReference('swap', visibleCard('swap'), () => open('swap')),
     spot: useReference('spot', visibleCard('spot'), () => open('spot')),
     orca: useReference('orca', comparing || visibleCard('orca'), () => open('orca')),
@@ -153,6 +163,56 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
       <MaterialIcons name="chevron-right" color={c.textDim} size={20} />
     </Pressable>;
   }
+  const picking = edit && !search;
+  const groups = picking ? marketOrder.map(id => {
+    const section = sections[id];
+    // With all three venues, the comparison is the default instead of a second SOL pool.
+    const source = id === 'meteora' && comparisonAvailable ? { ...section, defaults: [] } : section;
+    return { id, source, ...selection(prefs, id, source) };
+  }) : [];
+  const pinned = groups.reduce((count, group) => count + group.ids.length, Number(compare));
+  const custom = marketOrder.some(id => prefs.pins[id]) || (comparisonAvailable && !compare);
+  function restoreDefaults() {
+    save({
+      list: prefs.list,
+      pins: Object.fromEntries(Object.entries(prefs.pins).filter(([id]) => !marketOrder.includes(id as AppId))),
+      comparePools: comparisonAvailable ? undefined : prefs.comparePools,
+    });
+  }
+  function choices({ id, source, options, ids }: typeof groups[number]) {
+    const perps = id === 'phoenix';
+    const pools = id === 'meteora';
+    const questions = id === 'polymarket';
+    const reference = !perps && !pools && !questions;
+    const space = width / fontScale;
+    const span = questions || space < 290 ? '100%' : perps && space >= 345 ? '33.33%' : '50%';
+    return options.map(option => {
+      const selected = ids.includes(option.id);
+      const missing = !source.loading && !source.options.some(item => item.id === option.id);
+      const value = source.pickerValues?.[option.id];
+      const metric = pools ? value + ' 24h volume' : 'Yes ' + value;
+      const label = byId[id].name + ' ' + option.label + (missing ? ' unavailable' : value ? ', ' + metric : '');
+      return <View key={option.id} style={[styles.cell, { width: span }]}>
+        <Pressable testID={'pin-' + option.id} accessibilityRole="checkbox" accessibilityLabel={label}
+          accessibilityState={{ checked: selected }} onPress={() => save(changePin(prefs, id, source, option.id))}
+          style={state => [styles.choice, selected && styles.selected, pressed(state)]}>
+          {perps && <TokenIcon venueIconUrl={source.pickerIcons?.[option.id]} letter={option.label[0]} size={20} />}
+          <View style={[styles.grow, styles.copy]}>
+            {reference ? <View style={styles.row}>
+              <LauncherMark id={id} size={18} /><Text style={[styles.option, styles.grow]}>{byId[id].name}</Text>
+            </View> : <Text style={styles.option}>{perps ? option.label.replace(/-PERP$/, '') : option.label}</Text>}
+            {(pools && value || reference) && <Text style={[styles.dim, selected && styles.mint]}>
+              {reference ? option.label : value}
+            </Text>}
+            {missing && <Text style={styles.dim}>Unavailable</Text>}
+          </View>
+          {questions && !!value && <Text style={[styles.price, styles.mint]}>{value}</Text>}
+          <PinMark selected={selected} />
+        </Pressable>
+      </View>;
+    });
+  }
+  const references = groups.filter(group => !isMarket(group.id));
   return <>
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}
       scrollEventThrottle={16}
@@ -172,9 +232,15 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
             onPress={() => save({ ...prefs, list })} style={state => [styles.control, pressed(state)]}>
             <MaterialIcons name={list ? 'format-list-bulleted' : 'grid-view'} size={22} color={list === prefs.list ? c.accent : c.textDim} />
           </Pressable>)}
+          <View style={styles.separator} />
+          <Pressable accessibilityRole="button" accessibilityLabel="Edit shortcuts" disabled={!restored}
+            accessibilityState={{ disabled: !restored }} onPress={() => setEdit(true)}
+            style={state => [styles.control, pressed(state)]}>
+            <MaterialIcons name="edit" color={restored ? c.bone : c.textFaint} size={21} />
+          </Pressable>
         </View>
       </View>
-      {prefs.list ? launcherOrder.map(appRow) : <View style={styles.grid}>
+      {prefs.list ? <View style={styles.list}>{launcherOrder.map(appRow)}</View> : <View style={styles.grid}>
         {launcherOrder.map(id => <Pressable key={id} accessibilityRole="button" accessibilityLabel={byId[id].name}
           accessibilityHint={byId[id].purpose} onPress={() => open(id)}
           style={state => [styles.tile, { width: columns === 4 ? '25%' : '33.33%' }, pressed(state)]}>
@@ -183,14 +249,6 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
         </Pressable>)}
       </View>}
       {failed && <Text accessibilityRole="alert" style={styles.dim}>Could not open {byId[failed].name}. Tap it to retry.</Text>}
-      <View style={[styles.heading, styles.section]}>
-        <Text accessibilityRole="header" style={styles.subtitle}>Market shortcuts</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Edit shortcuts" disabled={!restored}
-          accessibilityState={{ disabled: !restored }} onPress={() => setEdit(true)}
-          style={state => [styles.edit, pressed(state)]}>
-          <MaterialIcons name="edit" color={c.accent} size={16} /><Text style={styles.action}>Edit</Text>
-        </Pressable>
-      </View>
       {storageError && <Pressable accessibilityRole="button" style={styles.edit} onPress={() => save(prefs)}>
         <Text style={styles.action}>Couldn’t save shortcuts. Tap to retry.</Text>
       </Pressable>}
@@ -210,10 +268,10 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
         const reserve = !live && height ? { height, overflow: 'hidden' as const } : undefined;
         return <View key={`${revision}:${id}`} style={[styles.card, id === 'phoenix' && styles.perps, reserve]}
           testID={'shortcut-' + id} onLayout={measure(id)}>
-          {(id === 'phoenix' || id === 'meteora' || id === 'polymarket' || (live && (!visible.length || !!section.error))) &&
+          {(isMarket(id) || (live && (!visible.length || !!section.error))) &&
           <Pressable accessibilityRole="button" onPress={() => open(id)} style={state => [styles.head, pressed(state)]}>
             <LauncherMark id={id} size={22} />
-            <Text style={[styles.name, styles.grow]}>{byId[id].name}{id === 'phoenix' ? ' perps' : ''}</Text>
+            <Text style={[styles.name, styles.grow]}>{groupName(id)}</Text>
             <Text style={styles.link}>{actions[id]}</Text><MaterialIcons name="chevron-right" size={16} color={c.accent} />
           </Pressable>}
           {live && visible.length > 0 && section.render(visible)}
@@ -222,49 +280,52 @@ export function AppsLanding({ active, search, closeSearch, navigate }: Props) {
         </View>;
       })}
     </ScrollView>
-    <WalletSecondarySheet visible={active && (search || edit)} title={search ? 'Search apps' : 'Edit shortcuts'} onClose={close}>
+    <WalletSecondarySheet visible={active && (search || edit)} title={search ? 'Search apps' : 'Edit shortcuts'} onClose={close}
+      headingAside={picking ? <Text accessibilityLiveRegion="polite" style={styles.dim}>{pinned + ' pinned'}</Text> : null}
+      footer={picking ? <View style={styles.footer}>
+        <Pressable accessibilityRole="button" disabled={!custom} accessibilityState={{ disabled: !custom }}
+          style={state => [styles.edit, styles.grow, pressed(state)]} onPress={restoreDefaults}>
+          <Text style={[styles.restore, !custom && styles.disabled]}>Restore defaults</Text>
+        </Pressable>
+        <Pressable style={state => [styles.done, pressed(state)]} accessibilityRole="button" onPress={close}>
+          <Text style={styles.action}>Done</Text>
+        </Pressable>
+      </View> : null}>
       {search ? <>
         <TextInput style={styles.input} value={query} onChangeText={setQuery} autoFocus autoCorrect={false}
           accessibilityLabel="App or activity" placeholder="App or activity" placeholderTextColor={c.textDim} />
         {filtered.length ? filtered.map(appRow) : <Text style={styles.dim}>No matching apps</Text>}
       </> : edit ? <>
         {comparisonAvailable && <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: compare }}
-          onPress={() => save({ ...prefs, comparePools: !compare })} style={state => [styles.entry, pressed(state)]}>
+          onPress={() => save({ ...prefs, comparePools: !compare })}
+          style={state => [styles.choice, compare && styles.selected, pressed(state)]}>
           <MaterialIcons name="bar-chart" size={24} color={c.viridian} />
           <View style={styles.grow}><Text style={styles.option}>Compare SOL / USDC</Text>
             <Text style={styles.dim}>Liquidity and volume across three apps</Text></View>
-          <MaterialIcons name={compare ? 'check' : 'add'} color={compare ? c.accent : c.textDim} size={20} />
+          <PinMark selected={compare} />
         </Pressable>}
-        {marketOrder.map(id => {
-          const section = sections[id];
-          const source = id === 'meteora' ? { ...section, defaults: [] } : section;
-          const { options, ids } = selection(prefs, id, source);
-          return <View key={id}>
-            {options.map(option => {
-              const selected = ids.includes(option.id);
-              const missing = !section.options.some(item => item.id === option.id);
-              return <Pressable key={option.id} accessibilityRole="checkbox" accessibilityState={{ checked: selected }}
-                onPress={() => save(changePin(prefs, id, source, option.id))} style={state => [styles.entry, pressed(state)]}>
-                <LauncherMark id={id} size={24} />
-                <View style={styles.grow}><Text style={styles.option}>{option.label}</Text>
-                  <Text style={styles.dim}>{byId[id].name}{missing && !section.loading ? ' unavailable' : ''}</Text></View>
-                <MaterialIcons name={selected ? 'check' : 'add'} color={selected ? c.accent : c.textDim} size={20} />
-              </Pressable>;
-            })}
-            {section.loading && !options.length ? <Text style={styles.placeholder}>Fetching {byId[id].name}…</Text>
-              : !!section.error && <Retry section={section} />}
+        {groups.filter(group => isMarket(group.id)).map(group => {
+          const { id, source, options } = group;
+          return <View key={id} style={styles.group}>
+            <View style={styles.row}>
+              <LauncherMark id={id} size={22} />
+              <Text accessibilityRole="header" style={[styles.groupName, styles.grow]}>{groupName(id)}</Text>
+              {id !== 'phoenix' && <Text style={styles.dim}>{id === 'meteora' ? '24h volume' : 'Yes price'}</Text>}
+            </View>
+            {!!options.length && <View style={styles.choices}>{choices(group)}</View>}
+            {source.loading && !options.length ? <Text style={styles.placeholder}>Fetching {byId[id].name}…</Text>
+              : !!source.error && <Retry section={source} />}
           </View>;
         })}
-        {(marketOrder.some(id => prefs.pins[id]) || (comparisonAvailable && !compare)) && <Pressable accessibilityRole="button" style={styles.edit}
-          onPress={() => save({
-            list: prefs.list,
-            pins: Object.fromEntries(Object.entries(prefs.pins).filter(([id]) => !marketOrder.includes(id as AppId))),
-            comparePools: comparisonAvailable ? undefined : prefs.comparePools,
-          })}><Text style={styles.action}>Restore default shortcuts</Text></Pressable>}
-        <Pressable style={styles.done} accessibilityRole="button" onPress={close}><Text style={styles.action}>Done</Text></Pressable>
+        {!!references.length && <View style={styles.choices}>{references.flatMap(choices)}</View>}
       </> : null}
     </WalletSecondarySheet>
   </>;
+}
+
+function PinMark({ selected }: { selected: boolean }) {
+  return selected ? <View style={styles.check}><MaterialIcons name="check" size={14} color={c.walletCore} /></View>
+    : <MaterialIcons name="add" size={18} color={c.textDim} />;
 }
 
 // Reserve the final row heights on the first visit so late data does not move tap targets.
@@ -289,14 +350,14 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 },
   title: { fontWeight: '700', fontSize: 28, letterSpacing: -0.8, color: c.bone },
-  subtitle: { fontWeight: '700', flexShrink: 1, fontSize: 20, letterSpacing: -0.45, color: c.bone },
-  control: { height: 44, width: 42, alignItems: 'center', justifyContent: 'center' },
+  separator: { width: 1, height: 18, backgroundColor: c.borderMuted, alignSelf: 'center', marginHorizontal: 3 },
+  control: { height: 44, width: 44, alignItems: 'center', justifyContent: 'center' },
   toggle: { flexDirection: 'row', marginRight: -8 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 17, marginHorizontal: -6, marginTop: 12 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 17, marginHorizontal: -6, marginTop: 12, marginBottom: 12 },
   tile: { alignItems: 'center', gap: 6 },
   label: { color: c.bone, fontWeight: '500', textAlign: 'center', letterSpacing: -0.25 },
   pressed: { opacity: 0.7 },
-  section: { marginTop: 16, marginBottom: 6 },
+  list: { marginBottom: 12 },
   edit: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 6 },
   action: { color: c.accent, fontSize: 14, fontWeight: '600' },
   link: { color: c.accent, fontSize: 12, fontWeight: '600', marginRight: -6 },
@@ -306,7 +367,19 @@ const styles = StyleSheet.create({
   name: { fontSize: 18, fontWeight: '600', color: c.bone, letterSpacing: -0.35 },
   entry: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9,
     minHeight: 52, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.borderMuted },
-  option: { color: c.bone, fontSize: 15, fontWeight: '500' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  group: { gap: 10, marginBottom: 8 },
+  groupName: { fontSize: 17, fontWeight: '700', color: c.bone, letterSpacing: -0.35 },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -4, rowGap: 8 },
+  cell: { paddingHorizontal: 4 },
+  choice: { flexGrow: 1, flexDirection: 'row', gap: 6, alignItems: 'center', paddingVertical: 9, paddingHorizontal: 9,
+    minHeight: 50, backgroundColor: c.ground, borderRadius: 14, borderWidth: 1, borderColor: 'transparent' },
+  selected: { backgroundColor: c.viridian + '26', borderColor: c.viridian + 'AA' },
+  check: { backgroundColor: c.viridian, width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  copy: { gap: 3 },
+  option: { color: c.bone, fontSize: 14, fontWeight: '600', letterSpacing: -0.25 },
+  price: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  mint: { color: c.viridian },
   grow: { flex: 1 },
   dim: { color: c.textDim, fontSize: 12, lineHeight: 17 },
   retry: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 10 },
@@ -316,5 +389,9 @@ const styles = StyleSheet.create({
   short: { width: '21%' },
   placeholder: { color: c.textDim, fontSize: 13, paddingVertical: 14 },
   input: { color: c.bone, fontSize: 16, backgroundColor: c.walletCore, borderRadius: 8, paddingHorizontal: 12, minHeight: 48 },
-  done: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderColor: c.accent, borderWidth: 1, borderRadius: 8 },
+  footer: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 10, paddingHorizontal: 18,
+    borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.borderMuted },
+  restore: { color: c.textDim, fontSize: 14, fontWeight: '600' },
+  disabled: { color: c.textFaint },
+  done: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderColor: c.accent, borderWidth: 1, borderRadius: 14 },
 });
