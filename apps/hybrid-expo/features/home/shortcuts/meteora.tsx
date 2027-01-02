@@ -53,6 +53,7 @@ export function useMeteoraShortcuts(requested: boolean, savedIds: readonly strin
   return {
     comparison: catalog?.comparison,
     pairIcons: match && [match.x.iconUrl ?? undefined, match.y.iconUrl ?? undefined],
+    pickerValues: Object.fromEntries(rows.map(({ id, volume }) => [id, volume])),
     options: rows.map(({ id, label, pool }) => ({
       id,
       label: rows.some(row => row.id !== id && row.label === label)

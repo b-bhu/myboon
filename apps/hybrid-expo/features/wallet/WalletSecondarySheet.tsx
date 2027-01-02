@@ -62,6 +62,8 @@ export function WalletSecondarySheet({
   title,
   onClose,
   children,
+  headingAside,
+  footer,
   busy = false,
   presentation = 'sheet',
   inWindow = false,
@@ -70,6 +72,8 @@ export function WalletSecondarySheet({
   title: string;
   onClose: () => void;
   children: ReactNode;
+  headingAside?: ReactNode;
+  footer?: ReactNode;
   busy?: boolean;
   presentation?: 'sheet' | 'dialog';
   inWindow?: boolean;
@@ -126,9 +130,11 @@ export function WalletSecondarySheet({
           accessibilityViewIsModal
         >
           <View style={styles.heading}>
-            <Text ref={headingRef} onLayout={inline ? focusHeading : undefined} accessibilityRole="header" style={styles.title}>
+            <Text ref={headingRef} onLayout={inline ? focusHeading : undefined} accessibilityRole="header"
+              style={[styles.title, headingAside != null && styles.inlineTitle]}>
               {title}
             </Text>
+            {headingAside != null && <View style={styles.aside}>{headingAside}</View>}
             <Pressable
               onPress={close}
               accessibilityRole="button"
@@ -148,6 +154,7 @@ export function WalletSecondarySheet({
           >
             {children}
           </ScrollView>
+          {footer}
         </View>
       </KeyboardAvoidingView>
   );
@@ -192,6 +199,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   title: { flex: 1, color: color.text, fontSize: 21, fontWeight: '700' },
+  inlineTitle: { flex: 0, flexShrink: 1 },
+  aside: { flexGrow: 1, flexShrink: 1 },
   close: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   body: { paddingHorizontal: 18, paddingBottom: 14, gap: 12 },
 });

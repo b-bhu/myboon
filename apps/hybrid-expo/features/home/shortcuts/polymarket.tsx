@@ -10,6 +10,10 @@ import type { ShortcutSection } from './types';
 const colors = tokens.colors;
 const mono = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
 
+function cents(price: number) {
+  return Math.round(price * 10_000) / 100;
+}
+
 export function usePolymarketShortcuts(active: boolean, savedIds: readonly string[] = []): ShortcutSection {
   const [data, setData] = useState<Awaited<ReturnType<typeof loadPredictions>>>();
   const [attempt, setAttempt] = useState(0);
@@ -38,6 +42,7 @@ export function usePolymarketShortcuts(active: boolean, savedIds: readonly strin
 
   const markets = data?.markets.filter(market => market.end > Date.now()) ?? [];
   return {
+    pickerValues: Object.fromEntries(markets.map(({ id, yes }) => [id, cents(yes) + '¢'])),
     options: markets.map(({ id, label }) => ({ id, label })),
     defaults: markets.length ? [markets[0].id] : [],
     loading: active && !markets.length && !data?.error,
@@ -76,7 +81,7 @@ function PredictionRow({ market, divider }: { market: Prediction; divider: boole
       <View style={styles.split}>
         {(['Yes', 'No'] as const).map(side => {
           const yes = side === 'Yes';
-          const price = Math.round((yes ? market.yes : market.no) * 10_000) / 100;
+          const price = cents(yes ? market.yes : market.no);
           const tone = yes ? styles.up : styles.down;
           return (
             <Pressable
