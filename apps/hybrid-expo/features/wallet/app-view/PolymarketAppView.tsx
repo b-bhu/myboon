@@ -447,7 +447,7 @@ export function PolymarketAppView({
     [closedItems, portfolio],
   );
 
-  const { redeemableRows, positionRows } = buildPolymarketPositionsTab({
+  const { redeemableRows, positionRows: nativePositionRows } = buildPolymarketPositionsTab({
     redeemablePositions,
     positions,
     sellQuotes,
@@ -465,6 +465,13 @@ export function PolymarketAppView({
     } : undefined,
     lockedShares: preview ? account.lockedShares : undefined,
   });
+
+  // Only preview rows contain marks. Legacy cash-out rows must keep their executable quotes.
+  const positionRows = preview && settings.profileMoney
+    ? nativePositionRows.map((row, index) => ({
+        ...row, value: settings.profileMoney.amount(positions[index]?.currentValue),
+      }))
+    : nativePositionRows;
 
   const labels = useOrderLabels(preview && activeTab === 'orders' ? sortedOrders : []);
   const { orderRows, reservedTotal } = buildPolymarketOrdersTab({
@@ -602,6 +609,7 @@ export function PolymarketAppView({
             the addresses arrive from AppView with #774. #1065: the strip's
             taps open Move prefilled instead of the app's own sheets. */}
         {preview ? <PolymarketAccountTop
+          profileMoney={settings.profileMoney}
           account={account}
           state={accountState}
           pending={pending}
@@ -689,6 +697,7 @@ export function PolymarketAppView({
           close={() => selectOrder(undefined)} changed={() => void loadPortfolio()} />}
       {preview && portfolioVisible && !suspended && (
         <AccountBreakdown
+          profileMoney={settings.profileMoney}
           account={account} trigger={breakdownTrigger} visible={breakdownOpen}
           warning={pending ? 'Refreshing account…' : accountWarning}
           onDismiss={() => setBreakdownOpen(false)}
@@ -727,6 +736,7 @@ export function PolymarketAppView({
         solanaAddress={solanaAddress}
         currencyFormat={settings.currencyFormat}
         usdToInrRate={settings.usdToInrRate}
+        rateVerified={settings.rateVerified}
         selectCurrencyFormat={settings.selectCurrencyFormat}
         oddsFormat={oddsFormat}
         setOddsFormat={setOddsFormat}

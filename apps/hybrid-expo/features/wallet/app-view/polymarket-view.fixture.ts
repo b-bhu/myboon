@@ -20,7 +20,10 @@ const waiting: OpenOrder = {
 
 // Mount the shell, venue, tab builders and accessible tab controls together.
 // Stub account reads, native hosts and all operations that require a wallet.
-export function polymarketView(realPositions = false, realCards = false, preview = false, ProfileOperations: unknown = () => null) {
+export function polymarketView(
+  realPositions = false, realCards = false, preview = false,
+  ProfileOperations: unknown = () => null, useSettings?: () => unknown,
+) {
   const bars: string[] = [];
   const bodies: string[] = [];
   const markets: string[] = [];
@@ -108,9 +111,9 @@ export function polymarketView(realPositions = false, realCards = false, preview
       }),
     },
     '@/features/portfolio/polymarket/usePolymarketSettings': {
-      usePolymarketSettings: () => ({
+      usePolymarketSettings: useSettings ?? (() => ({
         open: data.settings, openSettings: () => { data.settings = true; }, closeSettings: () => { data.settings = false; },
-      }),
+      })),
     },
     '@/features/portfolio/polymarket/PolymarketSettingsSheet': { PolymarketSettingsSheet: 'Settings' },
     '@/features/polymarket/components/CashOutConfirmModal': { CashOutConfirmModal: 'CashOut' },

@@ -2,7 +2,7 @@ import { MarketCredit } from '@/components/MarketCredit';
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {Outcome} from '../wallet-summary.store';
 import {Pressable,StyleSheet,Text,View} from 'react-native';
-import {fetchWithTimeout,resolveApiBaseUrl} from '@/lib/api';
+import {fetchWithTimeout as requestWithTimeout,resolveApiBaseUrl} from '@/lib/api';
 import {apiClientSessionHeaders} from '@/lib/api-client-session';
 import {swapTheme as color} from '@/features/swap/swap.theme';
 
@@ -21,8 +21,40 @@ function failedRead(error: unknown): Outcome {
   return name === 'TimeoutError' ? 'timeout' : name === 'AbortError' ? 'cancelled' : 'failure';
 }
 
-export function useWalletRead<T>(scope:string,path:string|null,options?:ManualOptions){
+export type ActivitySchedule = <T>(
+  key: string,
+  signal: AbortSignal | null | undefined,
+  read: (signal: AbortSignal) => Promise<T>,
+) => Promise<T>;
+
+export function useWalletRead<T>(scope:string,path:string|null,options?:ManualOptions,schedule?:ActivitySchedule){
   const key=options?JSON.stringify([scope,path,options.identity]):scope+'|'+path;
+  const fetchWithTimeout=useMemo(()=>{
+    if(!schedule)return requestWithTimeout;
+    return (...args:Parameters<typeof requestWithTimeout>)=>{
+      const init=args[1];
+      return schedule(key,init?.signal,async signal=>{
+        args[1]={...init,signal};
+        const response=await requestWithTimeout(...args);
+        // Hold the slot and cancellation signal through body consumption.
+        // Replay the parsed result so the existing status and error handling stays intact.
+        let json:()=>Promise<unknown>;
+        try{
+          const body:unknown=await response.json();
+          json=async()=>body;
+        }catch(error){
+          json=async()=>{throw error;};
+        }
+        return new Proxy(response,{
+          get(target,property){
+            if(property==='json')return json;
+            const value=Reflect.get(target,property,target);
+            return typeof value==='function'?value.bind(target):value;
+          },
+        });
+      });
+    };
+  },[key,schedule]);
   const owner=useMemo(()=>({key}),[key,options?.active]);
   const current=useRef<typeof owner|null>(null);
   const latest=useRef(options);
