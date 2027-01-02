@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import type { SecureClient } from '@polymarket/client';
 import { operationKey, readOperationJournal, type OperationAttempt, type OperationOwner } from './operationGuard';
 
@@ -35,6 +36,8 @@ export async function legacyAllowed(
   storage?: Parameters<typeof readOperationJournal>[0],
 ) {
   try {
+    // A reconnect can still restore a readable session without bulk approvals.
+    if (action === 'setup' && !allowsEntry('polymarket')) return false;
     const { signer, wallet } = expected ?? client.account;
     const owner = { signer, wallet };
     const key = operationKey(owner);

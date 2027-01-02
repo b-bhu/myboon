@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
 import { runInNewContext } from 'node:vm';
@@ -48,6 +49,7 @@ export function navigationFixture(storage: Parameters<typeof oddsFormat.createOd
     },
   };
   const modules: Record<string, unknown> = {
+    '@/lib/app-availability': { allowsEntry },
     './UpdatesInbox': { UpdatesButton: 'UpdatesButton', UpdatesInbox: 'UpdatesInbox' },
     './operationRecovery': {
       matchesOwner(client: { account: { wallet: string; signer: string } }, owner: { wallet: string; signer: string }) {

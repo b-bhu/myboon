@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import type { SecureClient } from '@polymarket/client';
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
@@ -41,6 +42,7 @@ function status({ client, owner }: Account) {
 // Rebuild the same review from independent account, contract and depth reads.
 // The protection and expiry from the original review can only get stricter.
 export function submitBuy({ client, owner, quote, context, amount, limitInput }: Buy, attempt: DispatchContext) {
+  if (!allowsEntry('polymarket')) return Promise.resolve('failed' as const);
   const { review } = quote;
   const verify = async () => {
     const checked = Date.now();
@@ -83,7 +85,7 @@ export function BuyConfirmation(props: Buy & { close: () => void; ownsDraft?: ()
   return <OperationConfirm intent={orderIntent(owner, 'buy', review.target)}
     reviewKey={JSON.stringify([review.signature, review.expires, amount, limitInput])}
     label="Hold to buy" secondaryText={'Up to ' + amount + ' pUSD'}
-    eligible={context.eligible && matchesOwner(client, owner) && Date.now() < review.expires}
+    eligible={allowsEntry('polymarket') && context.eligible && matchesOwner(client, owner) && Date.now() < review.expires}
     dispatch={attempt => submitBuy(props, attempt)} verify={status(props)} onResolved={done} onRefused={done}
     onDetachedReceipt={props.ownsDraft && done} />;
 }
@@ -108,6 +110,7 @@ export function SetupConfirmation({ client, owner, refresh, scope, target, verif
     }
     return () => { active = false; };
   }, [client, signer, wallet, scope, revision, check]);
+  if (!verifySale && !allowsEntry('polymarket')) return null;
   if (read?.client !== client || read.signer !== signer || read.wallet !== wallet || read.scope !== scope || read.check !== check)
     return <Text style={styles.text}>Checking wallet permissions…</Text>;
   const { grants } = read;

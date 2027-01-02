@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { useAccessDraft } from '@/features/polymarket/AccessDraftSheet';
 import { useDetailBack } from '@/features/polymarket/useDetailBack';
 import { DetailSession } from '@/features/polymarket/DetailSession';
@@ -464,6 +465,7 @@ function PolymarketUpDownScreen() {
     : null;
 
   async function requestComposer(side: PickSide) {
+    if (!allowsEntry('polymarket')) return;
     if (phase !== 'open' || !round || submitting || setupSubmitting || setupLock.current) return;
     if (openDraft) {
       const assetId = side === 'up' ? upTokenId : downTokenId;
@@ -510,7 +512,7 @@ function PolymarketUpDownScreen() {
   }
 
   async function submitRoundOrder(params: { mode: ComposerMode; limitPriceCents: number }) {
-    if (isPolymarketPreviewEnabled()) return;
+    if (!allowsEntry('polymarket') || isPolymarketPreviewEnabled()) return;
     if (!round || phase !== 'open' || !poly.client || submitting || submitInFlightRef.current) return;
     const spend = Number.parseFloat(amount);
     const tokenId = selectedSide === 'down' ? downTokenId : upTokenId;
@@ -709,6 +711,7 @@ function PolymarketUpDownScreen() {
                   <Pressable
                     style={styles.secondaryButton}
                     accessibilityRole="button"
+                    disabled={!allowsEntry('polymarket')}
                     onPress={() => void requestComposer(positionSide(activePosition))}
                   >
                     <Text style={styles.secondaryButtonText}>Add to pick</Text>
@@ -891,11 +894,11 @@ function PolymarketUpDownScreen() {
                       selectedSide === 'up' ? styles.makePickHigher : styles.makePickLower,
                       (phase !== 'open' || setupSubmitting) && styles.disabled,
                     ]}
-                    disabled={phase !== 'open' || setupSubmitting}
+                    disabled={!allowsEntry('polymarket') || phase !== 'open' || setupSubmitting}
                     onPress={() => void requestComposer(selectedSide)}
                   >
                     <Text style={styles.makePickText}>
-                      {setupSubmitting ? 'Setting up Polymarket...' : `Back ${selectedSide === 'up' ? 'Higher' : 'Lower'} for $${amount}`}
+                      {!allowsEntry('polymarket') ? 'View only' : setupSubmitting ? 'Setting up Polymarket...' : `Back ${selectedSide === 'up' ? 'Higher' : 'Lower'} for $${amount}`}
                     </Text>
                     <Text style={styles.makePickReturn}>
                       {ctaPayout === null ? 'Review live quote' : `Get ${truncateUsd(ctaPayout)} if right`}

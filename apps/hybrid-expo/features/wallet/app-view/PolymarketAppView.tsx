@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 /**
  * Wallet app view — Polymarket tabs, Positions · Orders · History (issue #773).
  *
@@ -195,7 +196,7 @@ export function PolymarketAppView({
   // keeps its other entry point: the settings sheet still runs
   // handleWithdrawPress and mounts WithdrawModal below.
   const handleOpenMoveDeposit = useCallback(
-    () => onOpenMove?.({ to: 'polymarket' }),
+    () => { if (allowsEntry('polymarket')) onOpenMove?.({ to: 'polymarket' }); },
     [onOpenMove],
   );
   const handleOpenMoveWithdraw = useCallback(
@@ -619,7 +620,7 @@ export function PolymarketAppView({
           onBreakdown={() => setBreakdownOpen(true)}
           onConnect={accountState === 'session_expired' ? handleReconnect : handleConnectPolymarketAccount}
           onRetry={() => { if (claims.error) claims.retry(); void onRefresh(); }}
-          onDeposit={unsafe || !onOpenMove ? undefined : () => {
+          onDeposit={!allowsEntry('polymarket') || unsafe || !onOpenMove ? undefined : () => {
             if (actionScope.current === account) handleOpenMoveDeposit();
           }}
           onWithdraw={!canWithdraw || !onOpenMove ? undefined : () => {
@@ -628,7 +629,7 @@ export function PolymarketAppView({
         /> : <PolymarketAppTop
           solana={solana}
           evm={evm}
-          onDeposit={handleOpenMoveDeposit}
+          onDeposit={allowsEntry('polymarket') ? handleOpenMoveDeposit : undefined}
           onWithdraw={handleOpenMoveWithdraw}
         />}
 

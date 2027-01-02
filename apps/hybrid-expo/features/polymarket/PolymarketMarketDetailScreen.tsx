@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { useDetailBack } from '@/features/polymarket/useDetailBack';
 import { isPolymarketPreviewEnabled } from './navigationSession';
 import { PolymarketInspectionScreen } from './PolymarketInspectionScreen';
@@ -525,11 +526,13 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
   }
 
   function confirmComposer(params: { mode: ComposerMode; limitPriceCents: number }) {
+    if (!allowsEntry('polymarket')) return;
     setComposerParams(params);
     void submitOrder(params);
   }
 
   function tapOdd(side: 'yes' | 'no') {
+    if (!allowsEntry('polymarket')) return;
     if (submitInFlightRef.current || submitting) return;
     if (marketClosed) return;
     if (event) {
@@ -555,6 +558,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
 
   /** Event mode: open the composer for one ladder rung (PRD §5). */
   function tapEventOutcome(outcomeId: string) {
+    if (!allowsEntry('polymarket')) return;
     if (submitInFlightRef.current || submitting) return;
     if (!event) return;
     const outcome = event.outcomes.find((o) => o.id === outcomeId);
@@ -584,6 +588,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
   }
 
   async function submitOrder(paramsOverride?: { mode: ComposerMode; limitPriceCents: number } | null) {
+    if (!allowsEntry('polymarket')) return;
     if (!detail || submitting || submitInFlightRef.current) return;
     if (marketClosed || (isEventMode ? !selectedEventOutcome : !selectedSide)) return;
     const amount = parseFloat(numpadAmount);
@@ -1064,15 +1069,20 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
       onConfirm={() => { void submitOrder(); }}
       submitting={submitting}
       submittingLabel={submitLabel}
-      disabled={!poly.isReady}
+      disabled={!allowsEntry('polymarket') || !poly.isReady}
       guardrail={orderGuardrail}
-      setupRequired={!poly.isReady}
-      onSetupPress={() => { void handlePolymarketSetupPress(); }}
+      setupRequired={allowsEntry('polymarket') && !poly.isReady}
+      onSetupPress={() => { if (allowsEntry('polymarket')) void handlePolymarketSetupPress(); }}
       setupSubmitting={setupSubmitting || poly.isLoading}
     />
   ) : null;
 
-  const actionBar: MarketDetailActionBarVM = !poly.signer
+  const actionBar: MarketDetailActionBarVM = !allowsEntry('polymarket')
+    ? { connected: true, buttons: [
+        { label: 'View only', variant: 'primary' as const, disabled: true },
+        { label: 'How this resolves', variant: 'secondary' as const, opensSheet: false, onPress: () => setRulesOpen(true) },
+      ] }
+    : !poly.signer
     ? {
         connected: false,
         connectReason: 'Connect an EVM wallet to trade Polymarket',
@@ -1209,7 +1219,7 @@ function LegacyMarketDetailScreen({ slug }: PolymarketMarketDetailScreenProps) {
           guardrail={orderGuardrail}
           submitting={submitting}
           submittingLabel={submitLabel}
-          disabled={marketClosed}
+          disabled={!allowsEntry('polymarket') || marketClosed}
           legacyExpiration={selectedEventOutcome ? legacyDeadline(selectedEventOutcome.endDate, event?.endDate) : legacyDeadline(detail.endDate)}
           limitOrderNote="Any unfilled shares can stay open. Check Open orders for updates."
           onClose={() => {
