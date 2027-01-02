@@ -113,7 +113,7 @@ function control(view: ReactTestRenderer, label: string) {
 }
 
 function visible(view: ReactTestRenderer) {
-  return view.root.findAll(n => typeof n.type === 'string' && n.type === 'Text')
+  return view.root.findAll(n => typeof n.type === 'string' && String(n.type) === 'Text')
     .map(n => n.children.filter(child => typeof child === 'string').join(''));
 }
 
@@ -250,7 +250,7 @@ test('Selection identity and non-odds units survive format changes', async () =>
       await act(async () => { search.onPress({ currentTarget: null }); });
       assert.equal(app.searchTargets.shift(), target);
       assert.ok(visible(view).includes('12 shares at 38.125¢   1.5¢ spread'));
-      const book = view.root.find(n => typeof n.type === 'string' && n.type === 'OrderbookView');
+      const book = view.root.find(n => typeof n.type === 'string' && String(n.type) === 'OrderbookView');
       assert.equal(book.props.selected, other);
       assert.equal(book.props.book, outcomes[1].book);
       const buy = control(view, 'Buy No 63.25¢ for ' + item.title);
