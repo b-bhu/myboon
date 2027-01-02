@@ -5,6 +5,11 @@ import { runOnce } from './runner.js';
 import { createPgStore, createPool } from './store.js';
 
 export async function runLatestUpdates(env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  const legacy = env.LATEST_UPDATES_RETIRE_WRITES !== 'true';
+  // During the transition this process still owns V4 notifications. In
+  // single-writer mode it must never pick up an Entity Manager item again.
+  const editor = env.ENTITY_MANAGER_STORY_EDITOR !== 'true' && env.FEED_ITEM_EDITOR_ENABLED === 'true';
+  if (!legacy && !editor) return 0;
   const config = loadRunConfig(env);
   const missing = ['EDITORIAL_ASSETS_URL', 'EDITORIAL_ASSETS_TOKEN'].filter(key => !env[key]?.trim());
   if (missing.length) {
@@ -16,12 +21,12 @@ export async function runLatestUpdates(env: NodeJS.ProcessEnv = process.env): Pr
     let failed = false;
     // Deployment flags are intentionally separate from the public reader.
     // V4 keeps sole notification authority during the mixed-client period.
-    if (env.LATEST_UPDATES_RETIRE_WRITES !== 'true') {
+    if (legacy) {
       const summary = await runOnce({ store: createPgStore(pool), llm, config });
       console.log(JSON.stringify({ event: 'latest_updates_run', visibility: config.visibility, window_hours: config.windowHours, max_per_run: config.maxPerRun, ...summary }));
       failed = summary.failed > 0;
     }
-    if (env.FEED_ITEM_EDITOR_ENABLED === 'true') {
+    if (editor) {
       const { itemReportOptions, runItemReports } = await import('./item-reports.js');
       const result = await runItemReports(pool, itemReportOptions(pool, llm, config, env));
       console.log(JSON.stringify({ event: 'item_reports_run', ...result }));

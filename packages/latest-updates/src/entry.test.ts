@@ -21,9 +21,10 @@ it.each([
   expect(warn.mock.calls).toEqual(missing ? [[`latest-updates: publishing text only, missing ${missing}`]] : []);
 });
 
-it.each([false,true].flatMap(editor=>[false,true].flatMap(retire=>[false,true].map(reads=>[editor,retire,reads]))))(
-  'keeps item writing (%s), legacy retirement (%s) and public reads (%s) independent',
-  async (editor,retire,reads)=>{
+it.each([false,true].flatMap(editor=>[false,true].flatMap(retire=>[false,true].flatMap(reads=>
+  [false,true].map(singleWriter=>({editor,retire,reads,singleWriter}))))))(
+  'keeps editor=$editor, retire=$retire, reads=$reads independent and respects singleWriter=$singleWriter',
+  async ({editor,retire,reads,singleWriter})=>{
     vi.resetModules();
     const writes=vi.fn(async()=>({failed:0}));
     const legacy=vi.fn(async()=>({failed:0}));
@@ -34,12 +35,18 @@ it.each([false,true].flatMap(editor=>[false,true].flatMap(retire=>[false,true].m
     try {
       const {runLatestUpdates}=await import('./entry.js');
       const code=await runLatestUpdates({LATEST_UPDATES_DATABASE_URL:'fixture-db',OLLAMA_API_KEY:'fixture-key',
+        ENTITY_MANAGER_STORY_EDITOR:String(singleWriter),
         FEED_ITEM_EDITOR_ENABLED:String(editor),LATEST_UPDATES_RETIRE_WRITES:String(retire),STORY_ITEM_EDITIONS:String(reads)});
       expect(code).toBe(0);
       expect(legacy).toHaveBeenCalledTimes(retire?0:1);
-      expect(writes).toHaveBeenCalledTimes(editor?1:0);
+      expect(writes).toHaveBeenCalledTimes(editor && !singleWriter?1:0);
     } finally {
       vi.doUnmock('./item-reports.js'); vi.doUnmock('./runner.js');
     }
   },
 );
+
+it('can retire Latest without loading credentials when Entity Manager owns Stories', async () => {
+  expect(await runLatestUpdates({ ENTITY_MANAGER_STORY_EDITOR: 'true', FEED_ITEM_EDITOR_ENABLED: 'true',
+    LATEST_UPDATES_RETIRE_WRITES: 'true' })).toBe(0);
+});
