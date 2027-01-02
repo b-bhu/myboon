@@ -209,7 +209,10 @@ export type WorkerDeps = {
 export async function runOnce(deps: WorkerDeps): Promise<RunSummary> {
   const sum: RunSummary = { claimed: 0, story: 0, parked: 0, duplicate: 0, deferred_no_entity: 0, parked_stale_no_entity: 0, failed: 0, retry: 0, lost: 0 };
   const log = deps.log ?? ((e) => console.log(JSON.stringify(e)));
-  const evidence = deps.evidence ?? evidenceOptions();
+  // The Story writer consumes the supplied signal only. Even a leftover capture
+  // flag on an upgraded worker must not start historical provider requests.
+  const storyEditor = process.env.ENTITY_MANAGER_STORY_EDITOR === 'true';
+  const evidence = storyEditor ? undefined : deps.evidence ?? evidenceOptions();
   const approvals = deps.approvals ?? profileApprovals();
   for (let i = 0; i < deps.limit; i++) {
     const params: unknown[] = [deps.worker, deps.leaseSeconds ?? 300];
@@ -246,12 +249,29 @@ export async function runOnce(deps: WorkerDeps): Promise<RunSummary> {
       const items = await loadRecentItems(deps.pool, entity.id);
       const { profile } = await loadEntityProfile(deps.pool, entity.id, cutoff, approvals, durableProfiles());
       enriched = profile !== null;
-      let d = await decide(entity, items, h, deps, profile);
+      let d = await decide(entity, items, h, { llm: deps.llm, jev: deps.jev, storyEditor }, profile);
       const inserted: { itemId?: string; final?: DecideResult } = {};
       const ok = await apply(deps.pool, c, h, entity, d, inserted);
       if (!ok) { sum.lost++; continue; }
       d = inserted.final ?? d;
       sum[d.decision === 'park' ? 'parked' : d.decision]++;
+      // The accepted copy is already readable. Bind it to public sources after
+      // commit, without another model call or a retry of the completed claim.
+      if (storyEditor && inserted.itemId && d.decision === 'story') {
+        const contextId = d.contextItemId;
+        const prior = items.find(item => item.id === contextId);
+        let status = 'unavailable';
+        try {
+          const result = await deps.pool.query<{ status: string }>(
+            'select atlas.publish_entity_story($1, 1, $2, $3) as status',
+            [inserted.itemId, prior?.id ?? null, prior?.title ?? null],
+          );
+          status = result.rows[0]?.status ?? status;
+        } catch {
+          // A missing migration or temporary failure leaves the original visible.
+        }
+        log({ event: 'em_story_report', itemId: inserted.itemId, status });
+      }
       // Initial revision is 1. A changed or withdrawn item fails the context check.
       if (inserted.itemId && evidence && h.signal.occurred_at) {
         const job = { itemId: inserted.itemId, revision: '1', signalId: h.signal_id,

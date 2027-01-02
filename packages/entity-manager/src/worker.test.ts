@@ -72,11 +72,12 @@ describe('#1687 resolved entity profiles', () => {
     vi.unstubAllEnvs();
   });
 
-  async function run(knowledge: unknown, enabled = true, modelError = false) {
+  const priorId = '01900000-0000-4000-8000-000000000002';
+  async function run(knowledge: unknown, enabled = true, modelError = false, reportFailure = false) {
     const log = vi.fn();
     const llm = vi.fn(async () => {
       if (modelError) throw new Error('HTTP error echoed private fixture');
-      return '{"decision":"story","title":"Title","summary":"Summary","reason":"private fixture"}';
+      return JSON.stringify({ decision: 'story', title: 'Title', summary: 'Summary', reason: 'private fixture', contextItemId: priorId });
     });
     const jev = vi.fn(async () => ({ choice: 'story', probabilities: {} }));
     const calls: Call[] = [];
@@ -88,12 +89,16 @@ describe('#1687 resolved entity profiles', () => {
         ...NO_ENTITY_HANDOFF, entity: { slug: 'city', type: 'organization', angle: 'new_story', note: 'n' },
       } }] };
       if (sql.includes('atlas.item_market_context')) throw Error('private database failure');
+      if (sql.includes('atlas.publish_entity_story')) {
+        if (reportFailure) throw Error('private database failure');
+        return { rows: [{ status: 'published' }] };
+      }
       if (sql.includes('atlas.entity_knowledge')) {
         if (knowledge instanceof Error) throw knowledge;
         return { rows: knowledge };
       }
       if (sql.includes('from atlas.entities')) return { rows: [entity] };
-      if (sql.includes('from atlas.entity_items')) return { rows: [{ id: 'i1', title: 'Recent', summary: null, date: null }] };
+      if (sql.includes('from atlas.entity_items')) return { rows: [{ id: priorId, title: 'Recent', summary: null, date: new Date('2026-01-01') }] };
       if (sql.includes('insert into atlas.entity_items')) return { rows: [{ id: 'i2' }] };
       if (sql.includes('atlas.em_finish')) return { rows: [{ ok: true }] };
       if (sql.includes('atlas.em_fail')) return { rows: [{ r: 'retry' }] };
@@ -128,11 +133,29 @@ describe('#1687 resolved entity profiles', () => {
     vi.stubEnv('ENTITY_MANAGER_VERIFIED_INSTRUMENTS', '[{}]');
     const { result, calls, logs } = await run([], false);
     const read = calls.findIndex(c => c.sql.includes('atlas.item_market_context'));
+    expect(calls.some(c => c.sql.includes('atlas.publish_entity_story'))).toBe(false);
     expect(read).toBeGreaterThan(calls.findIndex(c => c.sql === 'commit'));
     expect(result).toMatchObject({ story: 1, retry: 0, failed: 0 });
     expect(logs).toContainEqual([expect.objectContaining({
       event: 'em_market_evidence_retry', itemId: 'i2', revision: '1', signalId: 'sig-1', cutoff: expect.any(Number),
     })]);
+    expect(JSON.stringify(logs)).not.toContain('private database failure');
+  });
+
+  it.each([false, true])('uses one editorial call and keeps the accepted item after commit (report error %s)', async reportFailure => {
+    vi.stubEnv('ENTITY_MANAGER_STORY_EDITOR', 'true');
+    vi.stubEnv('ENTITY_MANAGER_MARKET_EVIDENCE', 'true');
+    vi.stubEnv('ENTITY_MANAGER_VERIFIED_INSTRUMENTS', '[{}]');
+    const { result, calls, logs, text, state } = await run([row], true, false, reportFailure);
+    expect(result).toMatchObject({ story: 1, retry: 0, failed: 0 });
+    expect(text).toHaveLength(1);
+    expect(state).toHaveLength(1);
+    const publish = calls.filter(c => c.sql.includes('atlas.publish_entity_story'));
+    expect(publish).toHaveLength(1);
+    expect(publish[0]?.params).toEqual(['i2', priorId, 'Recent']);
+    expect(calls.indexOf(publish[0]!)).toBeGreaterThan(calls.findIndex(c => c.sql === 'commit'));
+    expect(calls.some(c => /atlas\.(item_market_context|em_fail)/.test(c.sql))).toBe(false);
+    expect(logs).toContainEqual([{ event: 'em_story_report', itemId: 'i2', status: reportFailure ? 'unavailable' : 'published' }]);
     expect(JSON.stringify(logs)).not.toContain('private database failure');
   });
 

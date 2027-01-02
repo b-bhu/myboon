@@ -91,6 +91,72 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       await service.connect();
       try {return (await service.query(sql,params)).rows;} finally {await service.end();}
     }
+    async function publishStory(id:string, prior:string|null=null, title:string|null=null, revision=1) {
+      const em=new pg.Client({connectionString:db.url,options:'-c role=entity_worker'});
+      await em.connect();
+      try {
+        return (await em.query('select atlas.publish_entity_story($1,$2,$3,$4) as status',
+          [id,revision,prior,title])).rows[0].status;
+      } finally {await em.end();}
+    }
+    it('projects the accepted story once with an earlier public source and no legacy publication',async()=>{
+      const {subject,id,sig}=await setup();
+      const title='Applications opened';
+      const previous=await signal(title);
+      const prior=await entityItem(subject,title,new Date(Date.now()-120000).toISOString(),{signalId:previous});
+      await q('update atlas.entity_items set story_override=true where id=$1',[prior]);
+      const detail=async()=>(await read('select * from atlas.story_item_reports where item_id=$1',[id]))[0];
+      await expect(worker.query('select atlas.publish_entity_story($1,1,null,null)',[id]))
+        .rejects.toMatchObject({code:'42501'});
+      await expect(read('select atlas.publish_entity_story($1,1,null,null)',[id]))
+        .rejects.toMatchObject({code:'42501'});
+      expect(await publishStory(id,prior,title,2)).toBe('stale');
+      expect(await publishStory(id,prior,title)).toBe('published');
+      expect(await publishStory(id)).toBe('already_published');
+      const row=await detail();
+      expect(row.report).toMatchObject({headline:row.original_title,summary:row.original_text,sourceIds:[sig],context:title,
+        cited:[{kind:'history',itemId:prior,revision:'1',sourceId:previous,text:title}],
+        claims:[{section:'headline',evidenceIds:['item:'+id+':1']},{section:'summary',evidenceIds:['item:'+id+':1']},
+          {section:'context',text:title,evidenceIds:['history:'+prior]}]});
+      expect(row.history_origins).toMatchObject([{itemId:prior,sourceId:previous}]);
+      expect(await count('item_edition_receipts')).toBe(1);
+      expect(await count('latest_updates')).toBe(0);
+      expect(await count('notification_events')).toBe(0);
+      await q('update atlas.entity_items set story_override=false where id=$1',[prior]);
+      expect((await detail()).report).toBeNull();
+      expect(await publishStory(prior)).toBe('stale');
+      await q("update atlas.entity_items set title='Correction' where id=$1",[id]);
+      expect(await publishStory(id)).toBe('stale');
+      expect(await publishStory(id,null,null,2)).toBe('stale');
+    });
+    it('omits unrelated, changed or later context and skips replay and unavailable origins',async()=>{
+      const {subject,id}=await setup();
+      const other=await entity('other');
+      const add=async (entityId:string,ago:number)=>{
+        const item=await entityItem(entityId,'Original',new Date(Date.now()-ago).toISOString(),
+          {signalId:await signal('Original'),summary:'Source copy.'});
+        await q('update atlas.entity_items set story_override=true where id=$1',[item]);
+        return item;
+      };
+      const unrelated=await add(other,120000);
+      const earlier=await add(subject,120000);
+      const later=await add(subject,1000);
+      for(const [prior,title] of [[unrelated,'Original'],[earlier,'Invented'],[later,'Original']]) {
+        const target=await add(subject,60000);
+        expect(await publishStory(target,prior,title)).toBe('published');
+        const [row]=await read('select report from atlas.story_item_reports where item_id=$1',[target]);
+        expect(row.report.context).toBeUndefined();
+        expect(row.report.cited).toEqual([]);
+      }
+      const [{replay}]=await q<{replay:string}>(`insert into atlas.entity_items
+        (item_key,title,summary,main_entity_id,occurred_at,signal_id,story_override,replay_batch_id)
+        values ('replay','Replayed','Old copy',$1,now(),$2,true,atlas.uuidv7()) returning id as replay`,
+        [subject,await signal('Replayed')]);
+      await q("insert into atlas.item_signals(item_id,signal_id,role) select id,signal_id,'origin' from atlas.entity_items where id=$1",[replay]);
+      expect(await publishStory(replay)).toBe('stale');
+      await q('delete from atlas.item_signals where item_id=$1',[id]);
+      expect(await publishStory(id)).toBe('stale');
+    });
     async function attachMeasurement(subject:string,id:string,origin:boolean,revision=1) {
       const observationId=(++n).toString(16).padStart(64,'0');
       const investigationId='a'+observationId.slice(1);

@@ -3,7 +3,7 @@ import { parseAnalystHandoff } from '@myboon/contracts';
 
 import { decide, emOutcome, signalImage, userMessage, validateDecision, clampTitle, MAX_TITLE_CHARS, type EntityRow, type RecentItem } from './decide.js';
 import type { EntityProfile } from './profile.js';
-import { JEV_QUESTION, STORY_REVIEW, SYSTEM_PROMPT } from './prompt.js';
+import { JEV_QUESTION, STORY_EDITOR_PROMPT, STORY_REVIEW, SYSTEM_PROMPT } from './prompt.js';
 
 const handoff = (over: Record<string, unknown> = {}) =>
   parseAnalystHandoff({
@@ -80,6 +80,67 @@ describe('validateDecision', () => {
     expect(validateDecision({ decision: 'story', title: 'T', summary: 'S' }, items, 'park').decision).toBe('park');
     expect(() => validateDecision({ decision: 'maybe' }, items)).toThrow();
     expect(emOutcome('park')).toBe('parked');
+  });
+});
+
+describe('single-pass Story editor', () => {
+  const id = '019913e1-0132-7010-8181-123456789abc';
+  const prior = { ...items[0]!, id, title: 'Venue announces plans to list HYPE with a 2% fee' };
+  const story = {
+    decision: 'story', title: 'New venue lists HYPE perps', summary: 'Hyperliquid lists HYPE perps on a new venue.',
+    readerValue: true, readerReason: 'New listing', contextItemId: id,
+  };
+
+  it('writes once, keeps reader review, and links a supplied earlier item', async () => {
+    const llm = vi.fn(async () => JSON.stringify(story));
+    const jev = vi.fn(async () => ({ choice: 'story', probabilities: {} }));
+    const result = await decide(entity, [prior], handoff(), { llm, jev, storyEditor: true });
+    expect(result).toMatchObject(story);
+    expect(jev).toHaveBeenCalledOnce();
+    expect(llm).toHaveBeenCalledExactlyOnceWith([
+      { role: 'system', content: STORY_EDITOR_PROMPT },
+      { role: 'user', content: expect.stringContaining(STORY_REVIEW) },
+    ]);
+  });
+
+  it.each([
+    { ...prior, date: null }, { ...prior, date: 'bad-date' }, { ...prior, date: '2026-11-06T09:00:00+01:00' },
+    { ...prior, date: '2026-11-06T08:00:01Z' }, { ...prior, id: '019913e1-0132-7010-8181-123456789abd' },
+  ])('drops an unusable reference without failing the story ($id, $date)', async item => {
+    const llm = async () => JSON.stringify(story);
+    const result = await decide(entity, [item], handoff(), { llm, storyEditor: true });
+    expect(result.decision).toBe('story');
+    expect(result).not.toHaveProperty('contextItemId');
+  });
+
+  it.each(['park', 'duplicate'])('keeps Jev %s and ignores editorial fields', async choice => {
+    const llm = async () => JSON.stringify({ ...story, duplicate_of: id, summary: 'Unsupported 5%' });
+    const jev = async () => ({ choice, probabilities: {} });
+    const result = await decide(entity, [prior], handoff(), { llm, jev, storyEditor: true });
+    expect(result.decision).toBe(choice);
+    expect(result).not.toHaveProperty('contextItemId');
+  });
+
+  it('keeps the original prompt and reply contract for replay and rollback', async () => {
+    for (const mode of ['replay', 'live'] as const) {
+      const llm = vi.fn(async () => JSON.stringify({ ...story, summary: 'The prior 2% fee.' }));
+      const result = await decide(entity, [prior], handoff(), { llm, storyEditor: mode === 'replay' }, null, mode);
+      expect(result).not.toHaveProperty('contextItemId');
+      expect(llm).toHaveBeenCalledExactlyOnceWith([{ role: 'system', content: SYSTEM_PROMPT }, expect.anything()]);
+    }
+  });
+
+  it('accepts supplied figures and rejects prior-only numbers, changed units and unsafe copy', async () => {
+    const h = handoff();
+    h.signal.excerpt = 'Open interest reached $1,500 million. Fees are .5%.';
+    const write = (summary: string) => decide(entity, [prior], h, {
+      llm: async () => JSON.stringify({ ...story, summary }), storyEditor: true,
+    });
+    await expect(write('Open interest reached $1500M.')).resolves.toMatchObject({ decision: 'story' });
+    await expect(write('Fees reached 2%.')).rejects.toThrow('Unsupported story figure');
+    await expect(write('Fees reached 5%.')).rejects.toThrow('Unsupported story figure');
+    await expect(write('Interest rose 1500%.')).rejects.toThrow('Unsupported story figure');
+    await expect(write('See https://example.org.')).rejects.toThrow('Invalid story prose');
   });
 });
 

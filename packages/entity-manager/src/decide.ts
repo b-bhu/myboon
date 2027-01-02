@@ -2,14 +2,14 @@
 import type { AnalystHandoff } from '@myboon/contracts';
 
 import type { Jev, Llm } from './clients.js';
-import type { EntityProfile } from './profile.js';
-import { JEV_QUESTION, SYSTEM_PROMPT, STORY_REVIEW } from './prompt.js';
+import { isEntityId, utcCutoff, type EntityProfile } from './profile.js';
+import { JEV_QUESTION, SYSTEM_PROMPT, STORY_EDITOR_PROMPT, STORY_REVIEW } from './prompt.js';
 
 export type EntityRow = { id: string; slug: string; name: string; type: string; summary: string | null };
 export type RecentItem = { id: string; title: string; summary: string | null; date: string | null };
 
 export type Decision =
-  | { decision: 'story'; reason: string; title: string; summary: string; readerValue?: boolean; readerReason?: string }
+  | { decision: 'story'; reason: string; title: string; summary: string; readerValue?: boolean; readerReason?: string; contextItemId?: string }
   | { decision: 'park'; reason: string }
   | { decision: 'duplicate'; reason: string; duplicate_of: string };
 
@@ -117,11 +117,31 @@ export function validateDecision(reply: Record<string, unknown>, items: RecentIt
   throw new Error(`unknown decision ${JSON.stringify(decision)}`);
 }
 
+// Keep sign, currency, magnitude and percent. A price of $5 is not support for a 5% move.
+function figures(text: string): string[] {
+  const tokens = text.replace(/https?:\/\/\S+/gi, ' ').match(
+    /[+−-]?(?:[$€£¥]|usd\s*)?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:\s*(?:[kmbt]|thousand|million|billion|trillion)\b)?(?:\s*(?:%|percent\b|bps\b))?/gi,
+  );
+  return (tokens ?? []).map(token => token.toLowerCase().replace(/[\s,]/g, '').replace('−', '-')
+    .replace('usd', '$').replace('thousand', 'k').replace('million', 'm').replace('billion', 'b')
+    .replace('trillion', 't').replace('percent', '%'));
+}
+
+function checkStoryCopy(title: string, summary: string, h: AnalystHandoff) {
+  const signal = signalBlock(h);
+  const supported = new Set([signal.title, signal.body ?? ''].flatMap(figures));
+  for (const text of [title, summary]) {
+    if (text.length > 900 || /[\u0000-\u001f]|https?:\/\/|<[^>]*>/i.test(text)) throw new Error('Invalid story prose');
+    if (figures(text).some(number => !supported.has(number))) throw new Error('Unsupported story figure');
+  }
+}
+
 /** One signal: Jev judges story/park/duplicate (if configured); the chat model writes the JSON. */
 export async function decide(
-  entity: EntityRow, items: RecentItem[], h: AnalystHandoff, deps: { llm: Llm; jev?: Jev }, profile?: EntityProfile | null,
+  entity: EntityRow, items: RecentItem[], h: AnalystHandoff, deps: { llm: Llm; jev?: Jev; storyEditor?: boolean }, profile?: EntityProfile | null,
   mode: 'live' | 'replay' = 'live',
 ): Promise<DecideResult> {
+  const edit = mode === 'live' && deps.storyEditor === true;
   const user = userMessage(entity, items, h, profile);
   let jevAnswer: DecideResult['jev'];
   if (deps.jev) {
@@ -136,11 +156,18 @@ export async function decide(
   }
   const guide = jevAnswer ? `\n\nThe decision for this signal is "${jevAnswer.choice}". Reply with that decision and its fields.` : '';
   const raw = await deps.llm([
-    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'system', content: edit ? STORY_EDITOR_PROMPT : SYSTEM_PROMPT },
     { role: 'user', content: user + guide + "\n" + STORY_REVIEW },
   ]);
   const reply = parseJsonReply(raw);
   const decision = validateDecision(reply, items, jevAnswer?.choice);
+  if (edit && decision.decision === 'story') {
+    checkStoryCopy(decision.title, decision.summary, h);
+    const prior = isEntityId(reply.contextItemId) ? items.find(item => item.id === reply.contextItemId) : undefined;
+    const priorTime = utcCutoff(prior?.date);
+    const eventTime = utcCutoff(h.signal.occurred_at ?? h.signal.created_at);
+    if (prior && priorTime && eventTime && priorTime < eventTime) decision.contextItemId = prior.id;
+  }
   // Live review needs a reason to record a verdict. An explicit rejection
   // alone is enough to prevent an import, even if the explanation is absent.
   if (mode === 'replay' && decision.decision === 'story' && reply.readerValue === false) {
