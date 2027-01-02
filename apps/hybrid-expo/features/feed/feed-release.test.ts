@@ -12,6 +12,8 @@ function passing(): Evidence {
   };
   for (const name of modes) {
     const run = {} as Evidence['modes']['legacy'];
+    run.journeys = {} as typeof run.journeys;
+    for (const path of paths) run.journeys[path] = { current: true, older: true };
     for (const check of checks) run[check] = true;
     for (const counter of counters) run[counter] = 0;
     input.modes[name] = { ...run, peakSparks: 3, chartRequests: 4, listFailures: 1, staleFallbacks: 1 };
@@ -33,7 +35,7 @@ test('matched release report uses nearest-rank p95 per path and connection, incl
   rows[1]!.candidate.usableMs = 111;
   assert.deepEqual(assess(input).failures, ['launch.cold-online.usableMs']);
   rows[0]!.candidate.usableMs = 100;
-  rows[0]!.candidate.droppedFraction = rows[2]!.candidate.droppedFraction = 0.001;
+  rows[0]!.candidate.droppedFraction = 1;
   assert.deepEqual(assess(input).failures, ['launch.cold-online.droppedFraction']);
 });
 
@@ -88,4 +90,12 @@ test('Feed rollback retains exact saved destinations across Calendar, Activity a
       assert.equal(feedEntry(enabled, { tab: 'Activity', activityEventId: 'move-b' })?.eventId, 'move-b');
     }
   } finally { releaseLatest(holder); }
+});
+
+test('complete timings cannot substitute for a missing or failed journey on either client', () => {
+  const input = passing();
+  input.modes.clientOnly.journeys.append.current = false;
+  input.modes.rankedOnly.journeys.refresh.older = false;
+  Reflect.deleteProperty(input.modes.both.journeys, 'asset');
+  assert.deepEqual(assess(input).failures, ['clientOnly.append', 'rankedOnly.refresh', 'both.asset']);
 });

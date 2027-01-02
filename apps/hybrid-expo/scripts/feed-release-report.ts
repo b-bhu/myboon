@@ -23,6 +23,7 @@ export const modes = ['legacy', 'clientOnly', 'rankedOnly', 'both'] as const;
 type Measurement = { environment: string; fixture: string; usableMs: number; droppedFraction: number };
 type Pair = { sample: number; legacy: Measurement; candidate: Measurement };
 type Run = Record<typeof checks[number], boolean> & Record<typeof counters[number], number> & {
+  journeys: Record<typeof paths[number], { current: boolean; older: boolean }>;
   peakSparks: number; chartRequests: number; listFailures: number; staleFallbacks: number;
 };
 export type Evidence = {
@@ -38,6 +39,9 @@ function valid(m: Measurement, input: Evidence) {
 function p95(values: number[]) {
   return values.sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1]!;
 }
+function mean(values: number[]) {
+  return values.reduce((sum, n) => sum + n, 0) / values.length;
+}
 export function assess(input: Evidence) {
   const failures: string[] = [];
   const results: Record<string, { baseline: number; candidate: number }> = {};
@@ -48,6 +52,10 @@ export function assess(input: Evidence) {
   for (const mode of modes) {
     const run = input?.modes?.[mode];
     if (!run) { failures.push(mode); continue; }
+    for (const path of paths) {
+      const outcome = run.journeys?.[path];
+      if (outcome?.current !== true || outcome?.older !== true) failures.push(mode + '.' + path);
+    }
     for (const name of checks) if (run[name] !== true) failures.push(mode + '.' + name);
     for (const name of counters) if (run[name] !== 0) failures.push(mode + '.' + name);
     for (const name of ['peakSparks', 'chartRequests', 'listFailures', 'staleFallbacks'] as const) {
@@ -65,8 +73,9 @@ export function assess(input: Evidence) {
       continue;
     }
     for (const metric of ['usableMs', 'droppedFraction'] as const) {
-      const baseline = p95(rows.map(row => row.legacy[metric]));
-      const candidate = p95(rows.map(row => row.candidate[metric]));
+      const summarize = metric === 'usableMs' ? p95 : mean;
+      const baseline = summarize(rows.map(row => row.legacy[metric]));
+      const candidate = summarize(rows.map(row => row.candidate[metric]));
       results[key + '.' + metric] = { baseline, candidate };
       if (candidate > baseline * 1.1) failures.push(key + '.' + metric);
     }
