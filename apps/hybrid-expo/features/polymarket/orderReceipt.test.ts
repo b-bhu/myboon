@@ -1,11 +1,10 @@
+import { mountedReceipt } from './orderReceipt.fixture';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { OrderResponseErrorCode, SignatureType, WalletType, type SecureClient } from '@polymarket/client';
 import React from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act } from 'react-test-renderer';
 import * as access from './accessReturn';
-import * as model from './catalog/model';
-import { navigationFixture } from './navigationSession.fixture';
 import * as operations from './operationGuard';
 import * as recovery from './operationRecovery';
 import * as receipts from './orderReceipt';
@@ -227,75 +226,8 @@ test('only definite SDK refusals persist a reason, including restore across sess
   }
 });
 
-function mountedReceipt(t: TestContext) {
-  const f = navigationFixture();
-  const native = {
-    Modal: 'Modal', View: 'View', Text: 'Text', ScrollView: 'ScrollView', Pressable: 'Pressable',
-    StyleSheet: { create: (s: unknown) => s }, AppState: {
-      currentState: 'active', addEventListener: () => ({ remove() {} }),
-    },
-    AccessibilityInfo: { setAccessibilityFocus() {} }, findNodeHandle: () => null,
-  };
-  const activity = f.load('polymarketActivityState.ts', {
-    '@/features/polymarket/formatPolymarketMoney': {}, '@/features/polymarket/formatPolymarketTitle': {},
-    '@/features/polymarket/positionSellQuotes': {}, '@/features/polymarket/polymarketActivityStatus': {},
-  });
-  const details = f.load('components/PolymarketActivityDetailModal.tsx', {
-    'react-native': native, '@/features/polymarket/polymarketActivityState': activity,
-    '@/features/polymarket/formatPolymarketMoney': {},
-  });
-  const event = {
-    id: target.eventId, parentEventId: target.rootEventId, markets: [{ id: target.marketId, version: 'v2',
-      conditionId: target.conditionId, question: 'Liverpool goals over 2.5?', outcomes: {
-        yes: { positionId: '111', label: 'Over' }, no: { positionId: '222', label: 'Under' },
-      } }],
-  };
-  const client = { account: { ...owner } };
-  const harness = {
-    client, event, f, rows: [attempt],
-    read: async (_entry: operations.OperationAttempt, _signal: AbortSignal) => snapshot(),
-    onEvent: (_event: unknown) => {}, resync: () => {},
-  };
-  const sheets = f.load('OrderReceiptSheet.tsx', {
-    'react-native': native,
-    '@/hooks/usePolymarketWallet': { usePolymarketWallet: () => ({ client, tradingAddress: client.account.wallet,
-      signer: { descriptor: { address: client.account.signer } } }) },
-    './catalog/client': { client: { fetchEvent: async () => event } }, './catalog/model': model,
-    './components/PolymarketActivityDetailModal': details, './operationGuard': operations,
-    './operationRecovery': recovery, './orderReceipt': receipts,
-    './polymarket.api': {
-      fetchOrderEvidence: (_: unknown, user: operations.OperationOwner, row: operations.OperationAttempt, signal: AbortSignal) => {
-        assert.equal(user.wallet, owner.wallet);
-        return harness.read(row, signal);
-      },
-    },
-    './polymarket.navigation': navigation, './polymarketActivityState': activity, './position/positionLink': positions,
-    './usePolymarketUserStream': {
-      usePolymarketUserStream: (current: unknown, onEvent: typeof harness.onEvent, resync: typeof harness.resync) => {
-        if (current) { harness.onEvent = onEvent; harness.resync = resync; }
-      },
-    },
-  });
-  let tree!: ReactTestRenderer;
-  const profile = () => React.createElement(sheets.OrderReceipts, { client, owner, rows: harness.rows });
-  const text = () => JSON.stringify(tree.toJSON());
-  const mount = (element: React.ReactElement = profile()) => act(async () => { tree = create(element); });
-  const update = (element: React.ReactElement = profile()) => act(async () => tree.update(element));
-  const find = (type: string) => tree.root.findByType(type as never);
-  const press = (label: string | boolean) => act(async () => {
-    const button = tree.root.findAllByType('Pressable' as never).find(({ props, children }) =>
-      typeof label === 'boolean' ? props.accessibilityState?.expanded === label :
-        props.accessibilityLabel?.startsWith(label) || children.some(node =>
-          typeof node !== 'string' && node.children.includes(label)));
-    assert(button, 'Missing button ' + label);
-    button.props.onPress();
-  });
-  t.after(async () => { if (tree) await act(() => tree.unmount()); });
-  return Object.assign(harness, { sheets, text, mount, update, find, press });
-}
-
 test('mounted profile keeps both purchases separate after a sale, supports Back and exact position or market links', async t => {
-  const h = mountedReceipt(t);
+  const h = mountedReceipt(t, owner, attempt, snapshot());
   h.rows = [
     { ...attempt, id: 'sale', orderId: 'sold', kind: 'sell' },
     { ...attempt, id: 'purchase-2', orderId: 'second' },
@@ -341,7 +273,7 @@ test('mounted profile keeps both purchases separate after a sale, supports Back 
 });
 
 test('rollback keeps historical receipts readable without a link to a trading surface', async t => {
-  const h = mountedReceipt(t);
+  const h = mountedReceipt(t, owner, attempt, snapshot());
   await h.mount(React.createElement(h.sheets.OrderReceipts, {
     client: h.client, owner, rows: h.rows, recoveryOnly: true,
   }));
@@ -352,7 +284,7 @@ test('rollback keeps historical receipts readable without a link to a trading su
 });
 
 test('receipt loading, empty, failed and stale reads retry in place. Stream hints invalidate lagging reads', async t => {
-  const h = mountedReceipt(t);
+  const h = mountedReceipt(t, owner, attempt, snapshot());
   let resolve!: (result: OrderEvidence) => void;
   let aborted!: AbortSignal;
   h.read = async (_row, signal) => {
@@ -397,7 +329,7 @@ test('receipt loading, empty, failed and stale reads retry in place. Stream hint
 });
 
 test('an exact invalid order suppresses a stale live reserve until an authoritative invalid read', async t => {
-  const h = mountedReceipt(t);
+  const h = mountedReceipt(t, owner, attempt, snapshot());
   await h.mount();
   await h.press('Open receipt original');
   assert.match(h.text(), /Order resting/);
@@ -418,7 +350,7 @@ test('an exact invalid order suppresses a stale live reserve until an authoritat
 });
 
 test('failed settlement contradicts the same trade ID even after the order looked fully filled', async t => {
-  const h = mountedReceipt(t);
+  const h = mountedReceipt(t, owner, attempt, snapshot());
   const execution = { ...taker, size: '10' };
   h.read = async () => snapshot({ status: 'MATCHED', sizeMatched: '10' }, [execution]);
   await h.mount();
@@ -445,7 +377,7 @@ test('private matched allocations require the same maker amount and asset, not j
 });
 
 test('a cancellation signal waits for the FOK rejection read and never displays a resting reserve', async t => {
-  const h = mountedReceipt(t);
+  const h = mountedReceipt(t, owner, attempt, snapshot());
   h.rows = [{ ...attempt, orderType: 'FOK' }];
   h.read = async () => snapshot({ orderType: 'FOK', status: 'UNMATCHED' });
   await h.mount();
@@ -459,7 +391,7 @@ test('a cancellation signal waits for the FOK rejection read and never displays 
 });
 
 test('real BuyConfirmation closes the review and opens the scoped receipt only for its owner', async t => {
-  const h = mountedReceipt(t);
+  const h = mountedReceipt(t, owner, attempt, snapshot());
   const { BuyConfirmation } = h.f.load('TradingConfirmation.tsx', {
     './accessReads': {}, './accessReturn': {}, './limitBuy': {}, './marketBuy': {},
     './OperationConfirm': { OperationConfirm: 'Hold' }, './operationGuard': operations,
@@ -495,7 +427,7 @@ function gate() {
 
 for (const scenario of ['accepted', 'refused', 'pending', 'pre-dispatch', 'dismiss', 'back', 'switch'] as const) {
   test('mounted draft survives only its own post-dispatch feedback during a private refresh: ' + scenario, async t => {
-    const h = mountedReceipt(t);
+    const h = mountedReceipt(t, owner, attempt, snapshot());
     const { f, client } = h;
     let raw: string | null = null;
     const storage = { getItem: async () => raw, setItem: async (_: string, value: string) => { raw = value; } };
