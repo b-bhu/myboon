@@ -8,7 +8,7 @@
  *  - the myboon-analyst env block covers every non-secret config key that
  *    packages/analyst/src/config.ts reads optionally, plus ANALYST_ENABLED;
  *  - the myboon-entity-manager env block declares ENTITY_MANAGER_ENABLED (#593).
- *  - the myboon-latest-updates env block declares LATEST_UPDATES_ENABLED (#634).
+ *  - Latest stays scheduled until both Story writer cutover flags are on.
  *  - Entity Manager markets and editorial assets default on and respect
  *    shell overrides when the tracked PM2 configuration is reloaded.
  *  - #702: myboon-calendar-releases is registered in the MAIN apps list (also
@@ -79,6 +79,11 @@ function main(): void {
   const failures: string[] = [];
 
   process.env.MYBOON_V4_RUNTIME_ENABLED = '1';
+  // Check the pre-cutover defaults even on a host that has already retired Latest.
+  delete process.env.ENTITY_MANAGER_STORY_EDITOR;
+  delete process.env.LATEST_UPDATES_RETIRE_WRITES;
+  delete process.env.FEED_ITEM_EDITOR_ENABLED;
+  delete process.env.LATEST_UPDATES_ENABLED;
   // Resolve the .cjs from this script's directory so the check follows the
   // checkout it lives in, not the caller's cwd.
   const require = createRequire(path.join(here(), 'check-ecosystem.ts'));
@@ -142,13 +147,12 @@ function main(): void {
     }
   }
 
-  // #634 latest updates: the gate flag must be declared in the tracked env
-  // (same style as the ENTITY_MANAGER_ENABLED check). Secrets stay out of this file.
+  // The legacy path remains registered but neither writer starts by default.
   const latestUpdatesApp = apps.find((candidate) => candidate.name === LATEST_UPDATES_NAME);
   if (latestUpdatesApp) {
     const latestUpdatesEnv = latestUpdatesApp.env ?? {};
-    if (latestUpdatesEnv['LATEST_UPDATES_ENABLED'] === undefined) {
-      failures.push(`${LATEST_UPDATES_NAME} env: missing LATEST_UPDATES_ENABLED`);
+    for (const key of ['LATEST_UPDATES_ENABLED', 'ENTITY_MANAGER_STORY_EDITOR', 'LATEST_UPDATES_RETIRE_WRITES', 'FEED_ITEM_EDITOR_ENABLED']) {
+      if (latestUpdatesEnv[key] !== 'false') failures.push(`${LATEST_UPDATES_NAME} env: unexpected default for ${key}`);
     }
   }
 
@@ -166,11 +170,51 @@ function main(): void {
     return appsOf(require('../ecosystem.config.cjs') as { apps?: EcosystemApp[] });
   };
 
+  // Re-evaluate the actual PM2 file through mixed operation, full retirement
+  // and rollback. Even an explicitly enabled legacy job must disappear on cutover.
+  process.env.LATEST_UPDATES_ENABLED = 'true';
+  process.env.FEED_ITEM_EDITOR_ENABLED = 'true';
+  for (const [editor, retire, scheduled] of [
+    ['true', 'false', true],
+    ['true', 'true', false],
+    ['false', 'true', true],
+    ['false', 'false', true],
+  ] as const) {
+    process.env.ENTITY_MANAGER_STORY_EDITOR = editor;
+    process.env.LATEST_UPDATES_RETIRE_WRITES = retire;
+    const current = reloadEcosystem();
+    const expected = apps.filter(app => scheduled || app.name !== LATEST_UPDATES_NAME);
+    if (current.map(app => app.name).join() !== expected.map(app => app.name).join()) {
+      failures.push('Unexpected PM2 process list during Story writer cutover');
+    }
+    for (const name of [ENTITY_MANAGER_NAME, 'myboon-entity-manager-retry']) {
+      if (envOf(apps, name).ENTITY_MANAGER_STORY_EDITOR !== 'false' ||
+          envOf(current, name).ENTITY_MANAGER_STORY_EDITOR !== editor) {
+        failures.push(`${name}: missing Story writer setting`);
+      }
+    }
+    if (scheduled) {
+      const latest = current.find(app => app.name === LATEST_UPDATES_NAME);
+      if (latest?.cron_restart !== '25,55 * * * *' || latest.autorestart !== false ||
+          latest.env?.ENTITY_MANAGER_STORY_EDITOR !== editor || latest.env.LATEST_UPDATES_RETIRE_WRITES !== retire ||
+          latest.env.LATEST_UPDATES_ENABLED !== 'true' || latest.env.FEED_ITEM_EDITOR_ENABLED !== 'true') {
+        failures.push(`${LATEST_UPDATES_NAME}: unexpected schedule or writer settings`);
+      }
+    }
+  }
+  delete process.env.ENTITY_MANAGER_STORY_EDITOR;
+  delete process.env.LATEST_UPDATES_RETIRE_WRITES;
+  delete process.env.FEED_ITEM_EDITOR_ENABLED;
+  delete process.env.LATEST_UPDATES_ENABLED;
+
   // #702 the calendar releases app belongs to the main list, not the gated
   // V4 list: with MYBOON_V4_RUNTIME_ENABLED deleted it must still be there.
   // (The checks above forced the gate on, so this separate reload is the proof.)
   delete process.env.MYBOON_V4_RUNTIME_ENABLED;
   const ungatedApps = reloadEcosystem();
+  if (ungatedApps.some(app => V4_NAMES.includes(app.name))) {
+    failures.push('V4 runtime disabled but a pipeline worker is still scheduled');
+  }
   process.env.MYBOON_V4_RUNTIME_ENABLED = '1';
   const calendarReleasesApp = ungatedApps.find((candidate) => candidate.name === CALENDAR_RELEASES_NAME);
   if (!calendarReleasesApp) {
