@@ -66,6 +66,24 @@ test('readRows sends Accept-Profile atlas only when the atlas schema is selected
   assert.equal(headersOf(calls[1])['Accept-Profile'], undefined)
 })
 
+test('readPage gets rows and total together without overriding the requested limit', async () => {
+  const { fetch, calls } = collector(() => jsonResponse([{id:1},{id:2}],206,{'Content-Range':'0-1/37'}))
+  const rest = createSupabaseRest({supabaseUrl:'https://db.example',serviceRoleKey:'test',fetch})
+  const page = await rest.readPage('items',new URLSearchParams({limit:'2'}),'atlas')
+  assert.deepEqual(page,{rows:[{id:1},{id:2}],total:37})
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].url.searchParams.get('limit'),'2')
+  assert.equal(headersOf(calls[0]).Prefer,'count=exact')
+  assert.equal(headersOf(calls[0]).Range,undefined)
+  assert.equal(headersOf(calls[0])['Accept-Profile'],'atlas')
+})
+
+test('readPage rejects a missing total even on a successful response', async () => {
+  const { fetch } = collector(() => jsonResponse([]))
+  const rest = createSupabaseRest({supabaseUrl:'https://db.example',serviceRoleKey:'test',fetch})
+  await assert.rejects(rest.readPage('items',new URLSearchParams()),/invalid items count/)
+})
+
 test('readRows throws the read-failed message for a non-OK response', async () => {
   const { fetch, calls } = collector(() => jsonResponse({ message: 'boom' }, 503))
   const rest = createSupabaseRest({

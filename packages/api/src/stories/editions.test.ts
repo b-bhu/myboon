@@ -64,8 +64,14 @@ function fake(options:{
       if (url.pathname.endsWith('/story_latest_destinations')) return Response.json(options.mapping ?? [mapping])
       if (url.pathname.endsWith('/story_item_reports')) {
         const rows = options.rows ?? [row]
-        if (headers.has('Prefer')) return Response.json([],{headers:{'Content-Range':'0-0/'+(options.total ?? rows.length)}})
-        return Response.json(options.reports?.(url.searchParams) ?? rows)
+        const data = options.reports?.(url.searchParams) ?? rows
+        if (headers.has('Prefer')) {
+          assert.equal(headers.get('Prefer'),'count=exact')
+          assert.equal(headers.has('Range'),false)
+          assert.equal(url.searchParams.get('offset'),'0')
+          return Response.json(data,{headers:{'Content-Range':'0-0/'+(options.total ?? rows.length)}})
+        }
+        return Response.json(data)
       }
       if (url.pathname.endsWith('/public_story_items')) return Response.json([
         {id:itemId,title:originalTitle,summary:originalText,occurred_at:event},
@@ -161,8 +167,23 @@ test('only selected public items get reports, with one current asset read and st
       }
     }
     assert.equal(reads.filter(r=>r.get('select')!.includes('current_assets')).length,1)
+    assert.equal(reads.filter(r=>!r.has('item_id')).length,offset ? 2 : 1)
     assert.deepEqual(projected,visible.map(r=>r.item_id))
   }
+})
+
+test('logs only stage and category when a Story request fails',async t=>{
+  const warn = t.mock.method(console,'warn',()=>{})
+  for (const kind of ['timeout','incomplete','revision-changed']) {
+    const {app} = fake({enabled:true,reports:params=>{
+      if (!params.has('item_id')) return [row]
+      if (kind==='timeout') throw new DOMException('private URL','TimeoutError')
+      return kind==='incomplete' ? [] : [{...row,revision:'23'}]
+    }})
+    assert.equal((await app.request('/orchard')).status,503)
+    assert.deepEqual(warn.mock.calls.at(-1)?.arguments,['[stories] detail unavailable',{stage:'newest',reason:kind}])
+  }
+  assert.equal(warn.mock.calls.length,3)
 })
 
 test('a withdrawn, duplicated, edited or foreign item between page reads fails closed',async()=>{

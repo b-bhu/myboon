@@ -1,5 +1,5 @@
 import { SAFE_STORY_SLUG_RE } from './slug.js'
-import { editionReader, latestDestination } from './editions.js'
+import { editionReader, latestDestination, storyStage } from './editions.js'
 import { rankedFields, readRankedCursor, readRankedPage } from './ranked.js'
 import { cursorFor, readCursor, markerPage, markerRequest, type MarkerRow } from './markers.js'
 import { assetParams, spotMarkets, type AssetLink } from './spot.js'
@@ -564,10 +564,10 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     }
 
     try {
-      const entity = await entityBySlug(storySlug)
+      const editionsOn = editionsEnabled()
+      const entity = editionsOn ? await storyStage('entity',()=>entityBySlug(storySlug)) : await entityBySlug(storySlug)
       if (!entity || entity.slug !== storySlug) return c.json({ error: 'Story not found' }, 404)
 
-      const editionsOn = editionsEnabled()
       const limit = boundedInteger(c.req.query('limit'), editionsOn ? DEFAULT_EDITION_LIMIT : DEFAULT_STORY_EVENT_LIMIT, 1, MAX_STORY_EVENT_LIMIT)
       const offset = boundedInteger(c.req.query('offset'), 0, 0, MAX_STORY_EVENT_OFFSET)
       const loadMarkets = () => marketsFor([entity.id], c.req.query('markets') === 'spot')

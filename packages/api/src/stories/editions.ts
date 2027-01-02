@@ -22,6 +22,24 @@ const row = z.object({
 const key = row.pick({entity_id:true,item_id:true,revision:true,occurred_at:true})
 type Key = z.infer<typeof key>
 
+class PageError extends Error {}
+
+// Never log raw provider messages, query strings, item IDs or report content.
+function logStoryFailure(stage: string, error: unknown) {
+  const reason = error instanceof PageError ? error.message :
+    error instanceof Error && ['TimeoutError','AbortError'].includes(error.name) ? 'timeout' :
+    error instanceof z.ZodError ? 'invalid-data' : 'read-failed'
+  console.warn('[stories] detail unavailable', {stage,reason})
+}
+
+export async function storyStage<T>(name: 'entity'|'keys'|'newest'|'items', work: () => Promise<T>) {
+  try { return await work() }
+  catch (error) {
+    logStoryFailure(name,error)
+    throw error
+  }
+}
+
 function query(entityId: string, fields = select) {
   return new URLSearchParams({select:fields,entity_id:'eq.'+entityId,occurred_at:'not.is.null'})
 }
@@ -63,23 +81,30 @@ export function editionReader(rest: Rest, now: number) {
   async function page(entityId: string, limit: number, offset: number) {
     // Sort only public keys. Selecting asset/report columns before LIMIT makes
     // the security-barrier view build them for the entity's entire history.
-    const slice = async (size: number, start: number) => {
+    const slice = (size: number, start: number) => {
       const params = query(entityId,keys)
       params.set('order','occurred_at.desc,item_id.desc')
       params.set('limit',String(size))
       params.set('offset',String(start))
-      const rows = await rest.readRows<unknown>(table,params,'atlas')
-      return rows.map(value => key.parse(value))
+      return params
     }
-    const [rows,total,first] = await Promise.all([
-      slice(limit,offset), rest.readCount(table,query(entityId,'item_id'),'atlas'),
-      offset ? slice(1,0) : null,
-    ])
-    if (rows.length !== Math.min(limit,Math.max(0,total-offset))) throw new Error('Incomplete story page')
+    // Count on the first slice, even when fetching older reports. This keeps
+    // the newest header and total together and avoids a separate count call.
+    const {rows,total,newest} = await storyStage('keys',async()=>{
+      const [head,older] = await Promise.all([
+        rest.readPage<unknown>(table,slice(offset ? 1 : limit,0),'atlas'),
+        offset ? rest.readRows<unknown>(table,slice(limit,offset),'atlas') : null,
+      ])
+      const {total} = head
+      const rows = (older ?? head.rows).map(value => key.parse(value))
+      if (rows.length !== Math.min(limit,Math.max(0,total-offset)) ||
+          head.rows.length !== Math.min(offset ? 1 : limit,total)) throw new PageError('incomplete')
+      const newest = offset && total ? key.parse(head.rows[0]) : rows[0]
+      if ((total && newest?.entity_id !== entityId) || rows.some(r => r.entity_id !== entityId) ||
+          new Set(rows.map(r => r.item_id)).size !== rows.length) throw new PageError('invalid-keys')
+      return {rows,total,newest}
+    })
     if (!total) return null
-    const newest = (first ?? rows)[0]
-    if (!newest || newest.entity_id !== entityId || rows.some(r => r.entity_id !== entityId) ||
-        new Set(rows.map(r => r.item_id)).size !== rows.length) throw new Error('Invalid story page')
 
     // A withdrawal or edit between reads must never substitute another revision.
     // Restore the database order without rounding timestamps to milliseconds.
@@ -90,11 +115,12 @@ export function editionReader(rest: Rest, now: number) {
       params.set('limit',String(wanted.length+1))
       const data = await rest.readRows<Record<string,unknown>>(table,params,'atlas')
       const byId = new Map(data.map(value => [value.item_id,value]))
-      if (data.length !== wanted.length || byId.size !== wanted.length) throw new Error('Incomplete story items')
+      if (data.length !== wanted.length || byId.size !== wanted.length) throw new PageError('incomplete')
       return wanted.map(expected => {
         const value = byId.get(expected.item_id)
-        if (!value || value.revision !== expected.revision || value.occurred_at !== expected.occurred_at) {
-          throw new Error('Story item changed')
+        if (!value || value.entity_id !== entityId) throw new PageError('invalid-identity')
+        if (value.revision !== expected.revision || value.occurred_at !== expected.occurred_at) {
+          throw new PageError('revision-changed')
         }
         return read({history_origins:[],report:null,item_assets:[],current_assets:[],...value},entityId)
       })
@@ -102,8 +128,8 @@ export function editionReader(rest: Rest, now: number) {
     // Current assets belong to the entity. Later pages only need the newest
     // headline and image for the Story header, never its report a second time.
     const [[latest],restOfPage] = await Promise.all([
-      hydrate([newest],offset ? header+',current_assets' : select),
-      hydrate(offset ? rows : rows.slice(1),detail),
+      storyStage('newest',()=>hydrate([newest],offset ? header+',current_assets' : select)),
+      storyStage('items',()=>hydrate(offset ? rows : rows.slice(1),detail)),
     ])
     const events = (offset ? restOfPage : [latest,...restOfPage]).map(entry => entry.item)
     return {events,total,latest:latest.item,currentAssets:latest.currentAssets}
