@@ -204,7 +204,7 @@ export const PolymarketAppTop = memo(function PolymarketAppTop({
   /** Polymarket deposit wallet the summary route expects (#729, #1005). */
   evm: string | null;
   /** Open the existing DepositModal — PolymarketAppView gates it on ready. */
-  onDeposit: () => void;
+  onDeposit?: () => void;
   /** Run the existing handleWithdrawPress flow (sheet then modal). */
   onWithdraw: () => void;
 }) {
@@ -347,16 +347,18 @@ function ActionStrip({
   onDeposit,
   onWithdraw,
 }: {
-  onDeposit: () => void;
+  onDeposit?: () => void;
   onWithdraw: () => void;
 }) {
   return (
     <View style={styles.strip}>
       <Pressable
+        disabled={!onDeposit}
+        accessibilityState={{ disabled: !onDeposit }}
         onPress={onDeposit}
         accessibilityRole="button"
         accessibilityLabel="Deposit"
-        style={({ pressed }) => [styles.sbtn, styles.sbtnDeposit, pressed && styles.pressed]}
+        style={({ pressed }) => [styles.sbtn, styles.sbtnDeposit, !onDeposit && styles.held, pressed && styles.pressed]}
       >
         <MaterialIcons name="south" size={16} color={POLY_BRAND} />
         <Text style={[styles.sbtnLabel, styles.sbtnDepositLabel]}>Deposit</Text>

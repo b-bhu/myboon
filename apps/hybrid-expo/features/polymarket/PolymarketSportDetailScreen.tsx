@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { useAccessDraft } from './AccessDraftSheet';
 import { isPolymarketPreviewEnabled } from './navigationSession';
 import { PolymarketInspectionScreen } from './PolymarketInspectionScreen';
@@ -516,6 +517,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
   });
 
   function tapOdd(outcomeIdx: number) {
+    if (!allowsEntry('polymarket')) return;
     if (submitInFlightRef.current || submitting) return;
     if (marketClosed || !assetIds[outcomeIdx]) return;
     if (openDraft) {
@@ -558,6 +560,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
   }
 
   async function submitOrder(paramsOverride?: { mode: ComposerMode; limitPriceCents: number } | null) {
+    if (!allowsEntry('polymarket')) return;
     if (!detail || selectedOutcomeIdx === null || submitting || submitInFlightRef.current) return;
     const amount = parseFloat(numpadAmount);
     if (!amount || amount <= 0) return;
@@ -799,6 +802,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
   }
 
   function confirmComposer(params: { mode: ComposerMode; limitPriceCents: number }) {
+    if (!allowsEntry('polymarket')) return;
     setComposerParams(params);
     void submitOrder(params);
   }
@@ -964,7 +968,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
                       key={sportOutcomeKey(outcome, index, 'pick')}
                       accessibilityRole="button"
                       accessibilityState={{ selected, disabled: marketClosed || submitting }}
-                      disabled={marketClosed || submitting}
+                      disabled={!allowsEntry('polymarket') || marketClosed || submitting}
                       style={[styles.mockOutcome, selected && styles.mockOutcomeSelected]}
                       onPress={() => tapOdd(index)}
                     >
@@ -1025,7 +1029,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
           guardrail={orderGuardrail}
           submitting={submitting}
           submittingLabel={submitLabel}
-          disabled={marketClosed}
+          disabled={!allowsEntry('polymarket') || marketClosed}
           legacyExpiration={legacyDeadline(detail.gameStartTime, detail.endDate)}
           limitOrderNote="Any unfilled shares can stay open. Check Open orders for updates."
           onClose={collapseNumpad}
@@ -1257,7 +1261,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
                           tone === 'lead' ? styles.selBtnLead : tone === 'draw' ? styles.selBtnDraw : styles.selBtnTrail,
                           isSelected && (tone === 'lead' ? styles.selBtnLeadSelected : tone === 'draw' ? styles.selBtnDrawSelected : styles.selBtnTrailSelected),
                         ]}
-                        disabled={marketClosed || submitting}
+                        disabled={!allowsEntry('polymarket') || marketClosed || submitting}
                         onPress={() => tapOdd(i)}>
                         <Text style={[
                           styles.selBtnPct,
@@ -1297,7 +1301,7 @@ function LegacySportDetail({ sport, slug }: PolymarketSportDetailScreenProps) {
               guardrail={orderGuardrail}
               submitting={submitting}
               submittingLabel={submitLabel}
-              disabled={marketClosed}
+              disabled={!allowsEntry('polymarket') || marketClosed}
               onClose={() => {
                 setComposerParams(null);
                 collapseNumpad();

@@ -35,6 +35,7 @@ function load(file, mocks = {}) {
 }
 
 const api = load('polymarket.api', {
+  '@/lib/app-availability': load('../../lib/app-availability'),
   './legacyDispatch': { legacyAllowed: async () => true },
   './catalog/search': {},
   './catalog/feed': {},

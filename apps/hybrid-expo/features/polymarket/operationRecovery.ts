@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { AssetType, CancelledSigningError, RequestRejectedError, TransactionFailedError, type SecureClient } from '@polymarket/client';
 import { fetchTransaction, updateBalanceAllowance } from '@polymarket/client/actions';
 import { hasPermission, permission, permissionContracts } from './tradePermissions';
@@ -99,6 +100,7 @@ export async function approveTrading(
 ): Promise<OperationResult> {
   const valid = () => attempt.current() && matchesOwner(client, owner);
   const grant = permission(subject);
+  if (!allowsEntry('polymarket') && grant?.standard !== 'erc1155') return 'failed';
   const request = target && cacheRequest(grant, target);
   if (!request || !valid() || !(await allowed()) || !valid() || await check(owner.wallet, subject) || !valid()) return 'failed';
   await attempt.beforeDispatch();

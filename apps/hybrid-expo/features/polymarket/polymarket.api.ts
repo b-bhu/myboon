@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { ActivityType, OrderResponseErrorCode, OrderSide, OrderType, PositionStatus, SignatureType, WalletType } from '@polymarket/client';
 import { fetchBalanceAllowance, fetchTransaction } from '@polymarket/client/actions';
 import type { Activity, Position, SecureClient, TransactionHandle } from '@polymarket/client';
@@ -171,6 +172,8 @@ export async function postReviewedOrder(
   attempt: DispatchContext, verify: () => Promise<boolean>,
   accepted?: (ack: Extract<Awaited<ReturnType<SecureClient['postOrder']>>, { ok: true }>) => void,
 ): Promise<OperationResult> {
+  // Keep risk-reducing sales available. A restored ticket cannot authorize new exposure.
+  if (params.side !== 'SELL' && !allowsEntry('polymarket')) return 'failed';
   const { walletType } = client.account;
   const signatureType = orderSignatureType(walletType);
   if (signatureType === null || !params.orderType || params.orderType === 'FAK') return 'failed';
@@ -233,6 +236,9 @@ export async function postReviewedOrder(
 }
 
 export async function placeBet(client: SecureClient, params: PlaceBetParams): Promise<PlaceBetResult> {
+  if (params.side !== 'SELL' && !allowsEntry('polymarket')) {
+    return { success: false, status: 'not_filled', code: 'DISCOVERY_ONLY', error: 'New picks are unavailable in this build.' };
+  }
   try {
     if (params.orderType === 'GTD' && !validGtd(params.expiration, Date.now())) {
       return { success: false, status: 'not_filled', code: 'INVALID_EXPIRATION',

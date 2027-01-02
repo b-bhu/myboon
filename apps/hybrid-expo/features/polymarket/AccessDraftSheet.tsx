@@ -1,3 +1,4 @@
+import { allowsEntry } from '@/lib/app-availability';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
@@ -133,8 +134,9 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
   const inspection = !!request.inspection;
   const originalHost = useRef(useContext(KeepHost));
   useLayoutEffect(() => inspection ? originalHost.current?.() : undefined, [inspection]);
-  const released = operationsEnabled();
-  const inspectOnly = inspection && !released;
+  const discoveryOnly = !allowsEntry('polymarket');
+  const released = !discoveryOnly && operationsEnabled();
+  const inspectOnly = discoveryOnly || (inspection && !released);
   // Only a deliberate trip to Wallet, connection or provisioning can suspend
   // the live host. Keep edits, but never reuse the pre-blur book or approvals.
   const returning = useRef(false);
@@ -360,8 +362,8 @@ export function AccessDraftSheet({ request, close: dismiss }: { request: Request
         executableAvgPrice={null}
         minimumOrderSize={verifiedBook?.minOrderSize} availableCash={result?.access.availableCash ?? null}
         access={{
-          ...input, label: busy ? 'Checking wallet' : previewOnly ? 'Preview only' : label,
-          message: notice ?? (missingFees ? 'Fees unavailable. Retry before reviewing this order.' :
+          ...input, label: discoveryOnly && !retry ? 'View only' : busy ? 'Checking wallet' : previewOnly ? 'Preview only' : label,
+          message: discoveryOnly && !retry ? 'New picks are unavailable in this build.' : notice ?? (missingFees ? 'Fees unavailable. Retry before reviewing this order.' :
             previewOnly ? 'Wallet setup and orders are disabled in preview.' :
             display === 'review' && released ? 'Review the terms and spend cap before confirming.' : message),
           setup: ready && display === 'approval' && result
