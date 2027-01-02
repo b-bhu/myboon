@@ -1,3 +1,4 @@
+import { URL } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -282,7 +283,7 @@ test('Failed refresh preserves the entire prior schedule and abandoned reads can
     await h.give(a.left, [east]);
     await h.fail(a.main);
     assert.ok(h.state.error);
-    assert.equal(h.state.data, null);
+    assert.equal(h.state.data === null, true);
     assert.equal(h.state.loading, false);
     assert.equal(h.view().retryable, true);
     assert.equal(h.reconciled.length, 0);
@@ -290,7 +291,7 @@ test('Failed refresh preserves the entire prior schedule and abandoned reads can
     const b = h.batch(3);
     assert.ok(a.right.signal.aborted);
     await h.give(a.right, [west]);
-    assert.equal(h.state.data, null);
+    assert.equal(h.state.data === null, true);
     await h.give(b.main, [ordinary]);
     await h.fail(b.left);
     await h.give(b.right, [west]);
@@ -344,20 +345,20 @@ test('Failed refresh preserves the entire prior schedule and abandoned reads can
     const november = (offset: number) => h.batch(offset, after, '2026-11-30', last, '2026-12-01');
     const n = november(18);
     await h.give(fresh.left, [east]);
-    assert.equal(h.state.data, null);
+    assert.equal(h.state.data === null, true);
     assert.equal(h.reconciled.length, checkpoint);
     await h.activate(false);
     assert.ok(Object.values(n).every(r => r.signal.aborted));
     await h.give(n.main, [west]);
     await h.give(n.left, [event('old', last + 'T23:00:00Z')]);
-    assert.equal(h.state.data, null);
+    assert.equal(h.state.data === null, true);
     assert.equal(h.reconciled.length, checkpoint);
     await h.activate(true);
     const resumed = november(21);
     await h.foreground(false);
     assert.ok(Object.values(resumed).every(r => r.signal.aborted));
     await h.give(resumed.main, [west]);
-    assert.equal(h.state.data, null);
+    assert.equal(h.state.data === null, true);
     assert.equal(h.reconciled.length, checkpoint);
     await h.foreground(true);
     const final = november(24);

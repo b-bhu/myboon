@@ -148,7 +148,7 @@ test('reversing two volatile tokens preserves the selected market', () => {
   });
   Object.assign(panel.controller, { inputToken: SOL, outputToken: OTHER });
   act(() => tree.update(panel.render(true)));
-  assert.equal((panel.callbacks.at(-1) as SwapToken).address, SOL.address);
+  assert.equal(panel.callbacks.at(-1)?.address, SOL.address);
   act(() => tree.unmount());
 });
 

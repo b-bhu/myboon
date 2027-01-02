@@ -26,7 +26,7 @@ function quote(assetKey: string, priceUsd: number | null, asOf = middle, stale =
   return { assetKey, priceUsd, asOf, stale };
 }
 function holdings(owner: string, amount: number) {
-  return { data: { owner, tokens: [{ mint: A, amount: String(amount), decimals: 0, uiAmount: amount, symbol: 'TWIN' }] }, freshness: { state: 'fresh' } };
+  return { data: { wallet: owner, tokens: [{ mint: A, amount: String(amount), decimals: 0, uiAmount: amount, symbol: 'TWIN' }] }, freshness: { state: 'fresh' } };
 }
 function deferred() {
   let resolve!: (value: any) => void, reject!: (reason: Error) => void;
@@ -178,6 +178,25 @@ test('Mint specific prices preserve the expanded row and a pending linked lookup
   await link.answer(link.get('quote', 1), { items: [quote(C, 14)] }); await link.flush();
   assert.equal(link.rows()[0]![1], 14); assert.equal(link.target(), C); assert.equal(link.scrolls.length, count);
   assert.deepEqual(link.routes, []);
+});
+
+test('Spot ignores holdings returned for a different wallet on the current request', async t => {
+  const h = await mount(alice); t.after(h.close);
+  await h.answer(h.get('list'), list([token(A, 7)]));
+  await h.answer(h.get('quote'), { items: [quote(A, 13)] });
+  await h.answer(h.get('balance'), holdings(bob, 77));
+  assert.equal(h.rows().length, 1);
+  assert.doesNotMatch(h.text(), /77 held/);
+});
+
+test('Spot Profile rejects holdings belonging to another wallet', async t => {
+  const h = await mount(alice); t.after(h.close);
+  const profile = h.all('Pressable').find(n => n.props.accessibilityRole === 'tab' && n.findAllByType('Text' as any).some(v => v.children.includes('profile')));
+  assert.ok(profile);
+  await h.step(() => profile.props.onPress());
+  await h.answer(h.get('balance', 1), holdings(bob, 77));
+  assert.equal(h.one('Card').props.title, 'Spot profile unavailable');
+  assert.doesNotMatch(h.text(), /TWIN/);
 });
 
 test('Query replacement owner changes and focus loss retire outstanding market and wallet reads', async t => {
