@@ -483,7 +483,7 @@ function Profile({
                 ? 'Checking accountâ€¦'
                 : pending
                   ? 'Registration pending'
-                  : !allowsEntry('phoenix') ? 'Phoenix · View only' : deposit
+                  : !allowsEntry('phoenix') ? 'Phoenix - View only' : deposit
                     ? 'Your account is ready'
                     : activation
                       ? 'Activate your Phoenix account'
