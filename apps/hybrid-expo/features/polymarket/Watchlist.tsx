@@ -165,7 +165,7 @@ function WatchBody({ walletKey, onBack, onDiscover, dismissPanel, initialAlerts 
   const [tab, setTab] = useState<typeof tabs[number]>('Active');
   const [category, setCategory] = useState('All');
   const [sort, setSort] = useState<Sort>('Recently saved');
-  const [panel, show] = useState<WatchSave | 'sort' | 'category' | 'alerts'>(initialAlerts && walletKey ? 'alerts' : undefined);
+  const [panel, show] = useState<WatchSave | 'sort' | 'category' | 'alerts' | undefined>(initialAlerts && walletKey ? 'alerts' : undefined);
   const [editing, edit] = useState<AlertSubject>();
   const alertBack = useRef<(() => boolean) | null>(null);
   const alerts = useAlertList(walletKey);

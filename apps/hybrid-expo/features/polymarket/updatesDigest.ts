@@ -112,7 +112,8 @@ function merge(state: Saved, source: Source, facts: Fact[]) {
       entry.evidence = entry.evidence.filter(e => e.kind !== 'claim' ||
         ((!f.pendingAward || !e.receiptId?.startsWith('activity:')) &&
           (!hash || (e.collectionId !== hash && e.claimId?.toLowerCase() !== hash)) && (!attempt || e.claimId !== attempt)));
-      entry.receiptIds = entry.receiptIds.filter(id => entry.evidence.some(e => e.receiptId === id));
+      const { evidence } = entry;
+      entry.receiptIds = entry.receiptIds.filter(id => evidence.some(e => e.receiptId === id));
       entry.claimId = entry.evidence.filter(e => e.kind === 'claim').at(-1)?.claimId;
     }
     if (entry && f.kind === 'settlement' && f.collectionId && entry.disputedCollections) {
@@ -122,7 +123,8 @@ function merge(state: Saved, source: Source, facts: Fact[]) {
     if (entry && f.kind === 'settlement' && f.zeroPayout) {
       // Remove payment links persisted by older projections of losing legs.
       entry.evidence = entry.evidence.filter(e => e.kind !== 'claim');
-      entry.receiptIds = entry.receiptIds.filter(id => entry.evidence.some(e => e.receiptId === id));
+      const { evidence } = entry;
+      entry.receiptIds = entry.receiptIds.filter(id => evidence.some(e => e.receiptId === id));
       entry.claimId = undefined;
     }
     const prior = entry?.evidence.find(e => e.id === f.id && e.kind === f.kind && e.receiptId === f.receiptId &&
