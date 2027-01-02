@@ -48,6 +48,7 @@ const mapping = {latest_id:latestId,story_slug:'orchard',item_id:itemId}
 
 function fake(options:{
   enabled?:boolean, rows?:unknown[], mapping?:unknown[], entities?:unknown[], outage?:boolean, total?:number
+  reports?:(params:URLSearchParams)=>unknown[]
 } = {}) {
   const requests: URL[] = []
   const app = createStoryRoutes({
@@ -64,7 +65,7 @@ function fake(options:{
       if (url.pathname.endsWith('/story_item_reports')) {
         const rows = options.rows ?? [row]
         if (headers.has('Prefer')) return Response.json([],{headers:{'Content-Range':'0-0/'+(options.total ?? rows.length)}})
-        return Response.json(rows)
+        return Response.json(options.reports?.(url.searchParams) ?? rows)
       }
       if (url.pathname.endsWith('/public_story_items')) return Response.json([
         {id:itemId,title:originalTitle,summary:originalText,occurred_at:event},
@@ -115,6 +116,66 @@ for (const [title,summary,expected] of [
     assert.deepEqual((await page.json() as {events:StoryItem[]}).events,[item])
   })
 }
+
+test('only selected public items get reports, with one current asset read and stable database order',async()=>{
+  const records = Array.from({length:32},(_,i)=>({
+    ...row,item_id:itemId.slice(0,-3)+(100-i).toString().padStart(3,'0'),report:null,
+    original_text:'Entry '+i,occurred_at:i<2 ? event : '2025-01-01T00:00:00.123986+00:00',
+  }))
+  for (const offset of [0,15,30,45]) {
+    const reads:URLSearchParams[] = []
+    const {app} = fake({enabled:true,total:records.length,reports:params=>{
+      reads.push(params)
+      const start = Number(params.get('offset'))
+      const filter = params.get('item_id')
+      const result = filter ? records.filter(r=>filter.includes(r.item_id)).reverse()
+        : records.slice(start,start+Number(params.get('limit')))
+      const fields = params.get('select')!.split(',')
+      return result.map(r=>Object.fromEntries(Object.entries(r).filter(([name])=>fields.includes(name))))
+    }})
+    const response = await app.request('/orchard?offset='+offset)
+    assert.equal(response.status,200)
+    const page = await response.json() as {events:StoryItem[],pagination:{limit:number,nextOffset:number|null},
+      story:StoryEditionFields & {latestDevelopment:string}}
+    const visible = records.slice(offset,offset+15)
+    assert.equal(page.pagination.limit,15)
+    assert.equal(page.pagination.nextOffset,offset<30 ? offset+15 : null)
+    assert.deepEqual(page.events.map(i=>i.id),visible.map(r=>r.item_id))
+    assert.equal(page.story.latestDevelopment,'Entry 0')
+    assert.equal(page.story.currentAssets[0].assetId,primary.assetId)
+    const projected:string[] = []
+    for (const params of reads) {
+      assert.equal(params.get('entity_id'),'eq.'+entityId)
+      assert.equal(params.get('occurred_at'),'not.is.null')
+      const fields = params.get('select')!.split(',')
+      if (!params.has('item_id')) {
+        assert.deepEqual(fields,['entity_id','item_id','revision','occurred_at'])
+        assert.equal(params.get('order'),'occurred_at.desc,item_id.desc')
+        continue
+      }
+      assert.ok(!params.has('offset') && !params.has('order'))
+      if (fields.includes('current_assets')) assert.equal(params.get('item_id'),'eq.'+records[0].item_id)
+      if (fields.includes('report')) {
+        assert.ok(fields.includes('item_assets') && fields.includes('history_origins'))
+        projected.push(...records.filter(r=>params.get('item_id')!.includes(r.item_id)).map(r=>r.item_id))
+      }
+    }
+    assert.equal(reads.filter(r=>r.get('select')!.includes('current_assets')).length,1)
+    assert.deepEqual(projected,visible.map(r=>r.item_id))
+  }
+})
+
+test('a withdrawn, duplicated, edited or foreign item between page reads fails closed',async()=>{
+  for (const changed of [[],[row,row],[{...row,entity_id:older}],[{...row,item_id:older}],
+    [{...row,revision:'23'}],[{...row,occurred_at:event.replace('987','988')}]]) {
+    const {app} = fake({enabled:true,reports:params=>params.has('item_id') ? changed : [row]})
+    const result = await app.request('/orchard')
+    assert.equal(result.status,503)
+    assert.deepEqual(await result.json(),{error:'Unable to load Stories'})
+  }
+  const empty = fake({enabled:true,rows:[]})
+  assert.equal((await empty.app.request('/orchard')).status,404)
+})
 
 test('page and exact lookup return the same revision, public citations and distinct asset contexts',async()=>{
   const {app,requests} = fake({enabled:true,total:38})

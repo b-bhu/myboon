@@ -22,6 +22,7 @@ const ATLAS_WINDOW_MAX_PAGES = 10
 // Top-ranked eligible ids whose entity rows are fetched; spare room beyond the cap in case some are inactive or malformed.
 const ATLAS_CANDIDATE_LIMIT = 40
 const DEFAULT_STORY_EVENT_LIMIT = 20
+const DEFAULT_EDITION_LIMIT = 15
 const MAX_STORY_EVENT_LIMIT = 50
 const MAX_STORY_EVENT_OFFSET = 10_000
 const REQUEST_TIMEOUT_MS = 10_000
@@ -566,13 +567,18 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
       const entity = await entityBySlug(storySlug)
       if (!entity || entity.slug !== storySlug) return c.json({ error: 'Story not found' }, 404)
 
-      const limit = boundedInteger(c.req.query('limit'), DEFAULT_STORY_EVENT_LIMIT, 1, MAX_STORY_EVENT_LIMIT)
+      const editionsOn = editionsEnabled()
+      const limit = boundedInteger(c.req.query('limit'), editionsOn ? DEFAULT_EDITION_LIMIT : DEFAULT_STORY_EVENT_LIMIT, 1, MAX_STORY_EVENT_LIMIT)
       const offset = boundedInteger(c.req.query('offset'), 0, 0, MAX_STORY_EVENT_OFFSET)
-      const page = await detailPage(entity.id, limit, offset)
+      const loadMarkets = () => marketsFor([entity.id], c.req.query('markets') === 'spot')
+      const [page, markets] = await Promise.all([
+        detailPage(entity.id, limit, offset),
+        editionsOn ? loadMarkets() : null,
+      ])
       if (!page) return c.json({ error: 'Story not found' }, 404)
       const story = storySummary(entity, page.latest ? [page.latest] : [], page.total)
       if (!story) return c.json({ error: 'Story not found' }, 404)
-      const marketsByEntity = await marketsFor([entity.id], c.req.query('markets') === 'spot')
+      const marketsByEntity = markets ?? await loadMarkets()
 
       const { events } = page
       const nextOffset = offset + events.length

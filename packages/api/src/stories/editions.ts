@@ -8,7 +8,10 @@ import { publicLink, storySupport } from './edition-sources.js'
 
 type Rest = ReturnType<typeof createSupabaseRest>
 const table = 'story_item_reports'
-const select = 'entity_id,item_id,revision,occurred_at,original_title,original_text,image_url,origin,history_origins,report,current_assets,item_assets'
+const keys = 'entity_id,item_id,revision,occurred_at'
+const header = keys + ',original_title,original_text,image_url,origin'
+const detail = header + ',history_origins,report,item_assets'
+const select = detail + ',current_assets'
 const row = z.object({
   entity_id:z.uuid(), item_id:z.uuid(), revision:z.string().regex(/^[1-9]\d*$/),
   occurred_at:z.iso.datetime({offset:true}), original_title:z.string().trim(),
@@ -16,8 +19,11 @@ const row = z.object({
   report:z.unknown(), current_assets:z.unknown(), item_assets:z.unknown(),
 })
 
-function query(entityId: string) {
-  return new URLSearchParams({select,entity_id:'eq.'+entityId,occurred_at:'not.is.null'})
+const key = row.pick({entity_id:true,item_id:true,revision:true,occurred_at:true})
+type Key = z.infer<typeof key>
+
+function query(entityId: string, fields = select) {
+  return new URLSearchParams({select:fields,entity_id:'eq.'+entityId,occurred_at:'not.is.null'})
 }
 
 export function editionReader(rest: Rest, now: number) {
@@ -55,22 +61,51 @@ export function editionReader(rest: Rest, now: number) {
     return read(rows[0],entityId)
   }
   async function page(entityId: string, limit: number, offset: number) {
-    const slice = (size: number, start: number) => {
-      const params = query(entityId)
+    // Sort only public keys. Selecting asset/report columns before LIMIT makes
+    // the security-barrier view build them for the entity's entire history.
+    const slice = async (size: number, start: number) => {
+      const params = query(entityId,keys)
       params.set('order','occurred_at.desc,item_id.desc')
       params.set('limit',String(size))
       params.set('offset',String(start))
-      return rest.readRows<unknown>(table,params,'atlas')
+      const rows = await rest.readRows<unknown>(table,params,'atlas')
+      return rows.map(value => key.parse(value))
     }
-    const count = query(entityId)
-    count.set('select','item_id')
-    const [rows,total] = await Promise.all([slice(limit,offset),rest.readCount(table,count,'atlas')])
+    const [rows,total,first] = await Promise.all([
+      slice(limit,offset), rest.readCount(table,query(entityId,'item_id'),'atlas'),
+      offset ? slice(1,0) : null,
+    ])
     if (rows.length !== Math.min(limit,Math.max(0,total-offset))) throw new Error('Incomplete story page')
-    const entries = rows.map(value => read(value,entityId))
-    const events = entries.map(entry => entry.item)
-    if (new Set(events.map(e => e.id)).size !== events.length) throw new Error('Ambiguous story items')
     if (!total) return null
-    const latest = offset ? read((await slice(1,0))[0],entityId) : entries[0]
+    const newest = (first ?? rows)[0]
+    if (!newest || newest.entity_id !== entityId || rows.some(r => r.entity_id !== entityId) ||
+        new Set(rows.map(r => r.item_id)).size !== rows.length) throw new Error('Invalid story page')
+
+    // A withdrawal or edit between reads must never substitute another revision.
+    // Restore the database order without rounding timestamps to milliseconds.
+    const hydrate = async (wanted: Key[], fields: string) => {
+      if (!wanted.length) return []
+      const params = query(entityId,fields)
+      params.set('item_id',wanted.length === 1 ? 'eq.'+wanted[0].item_id : 'in.('+wanted.map(r => r.item_id).join(',')+')')
+      params.set('limit',String(wanted.length+1))
+      const data = await rest.readRows<Record<string,unknown>>(table,params,'atlas')
+      const byId = new Map(data.map(value => [value.item_id,value]))
+      if (data.length !== wanted.length || byId.size !== wanted.length) throw new Error('Incomplete story items')
+      return wanted.map(expected => {
+        const value = byId.get(expected.item_id)
+        if (!value || value.revision !== expected.revision || value.occurred_at !== expected.occurred_at) {
+          throw new Error('Story item changed')
+        }
+        return read({history_origins:[],report:null,item_assets:[],current_assets:[],...value},entityId)
+      })
+    }
+    // Current assets belong to the entity. Later pages only need the newest
+    // headline and image for the Story header, never its report a second time.
+    const [[latest],restOfPage] = await Promise.all([
+      hydrate([newest],offset ? header+',current_assets' : select),
+      hydrate(offset ? rows : rows.slice(1),detail),
+    ])
+    const events = (offset ? restOfPage : [latest,...restOfPage]).map(entry => entry.item)
     return {events,total,latest:latest.item,currentAssets:latest.currentAssets}
   }
   return {exact,page}

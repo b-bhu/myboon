@@ -1150,9 +1150,14 @@ test('V5 Story shares daily items with Reports and returns from evidence without
       assert.equal(slug, 'orchard');
       assert.equal(opts.itemId, itemId);
       const [expanded, setExpanded] = React.useState(true);
-      const earlierPage = Array.from({ length: 20 }, (_, n) => ({ ...newer, id: String(n), text: 'Newer ' + n }));
-      const pagination = { hasMore: opening === plain, nextOffset: opening === plain ? 20 : null };
-      return { detail: unavailable ? null : { story, events: empty ? [] : [...(pageFilled ? earlierPage : [newer]), opening], pagination },
+      const earlierPage = Array.from({ length: 15 }, (_, n) => ({ ...newer, id: String(n), text: 'Newer ' + n }));
+      const before = opening === plain ? earlierPage.slice(0, 14) : pageFilled ? earlierPage : [newer];
+      // The first older page overlapped one item, leaving 14 new rows.
+      const after = Array.from({ length: opening !== plain || !earlier ? 0 : earlier === 1 ? 14 : 16 }, (_, n) =>
+        ({ id: 'history-' + n, eventAt: '2026-12-09T18:00:00Z', text: 'History ' + n }));
+      const hasMore = opening === plain && earlier < 2;
+      const pagination = { hasMore, nextOffset: hasMore ? (earlier + 1) * 15 : null };
+      return { detail: unavailable ? null : { story, events: empty ? [] : [...before, opening, ...after], pagination },
         error: unavailable, unavailable, selectedEvent: opening, expanded, retry: () => { retries++; },
         loadEarlierMemories: () => { earlier++; },
         selectEvent: (_: unknown, next: boolean) => setExpanded(next) };
@@ -1169,8 +1174,20 @@ test('V5 Story shares daily items with Reports and returns from evidence without
     assert.equal(lead.props.numberOfLines, undefined);
     assert.equal(copy().split(paragraph).length, 2, 'The opening paragraph is not repeated below the chart');
     assert.equal(view.root.findAllByType('Chart' as never).length, 0);
-    await pressNode(view.root.findByProps({ children: 'Load earlier updates' }).parent!, 'Load older entity items');
+    assert.doesNotMatch(copy(), /Load earlier/);
+    await pressNode(view.root.findByProps({ accessibilityLabel: 'Open story reports and evidence' }), 'Reports');
+    await pressNode(view.root.findByProps({ children: 'Load earlier' }).parent!, 'Load older entity items');
     assert.equal(earlier, 1);
+    await rerender();
+    assert.match(copy(), /History 0.*History 13/);
+    await pressNode(view.root.findByProps({ children: 'Load earlier' }).parent!, 'Fill a partial page');
+    await rerender();
+    assert.match(copy(), /History 14/, 'The last item on a partially filled page must not be skipped');
+    await pressNode(view.root.findByProps({ children: 'Load earlier' }).parent!, 'Open the final page');
+    assert.match(copy(), /History 15/);
+    assert.equal(earlier, 2);
+    await pressNode(view.root.findByProps({ children: 'Done' }).parent!, 'Close Reports');
+    assert.doesNotMatch(copy(), /History/);
     opening = older;
     await rerender();
     assert.match(copy(), /Orchard.*9 December 2026.*Selected.*Summary.*Today.*10 Dec.*Newer/);
@@ -1251,8 +1268,11 @@ test('V5 Story shares daily items with Reports and returns from evidence without
     assert.equal((copy().match(/Summary/g) ?? []).length, 1, 'Opening summary survives evidence collapse');
     pageFilled = true;
     await rerender();
+    assert.match(copy(), /Newer 13/);
+    assert.doesNotMatch(copy(), /Newer 14/, 'A selected older report counts toward the Story limit');
     assert.match(copy(), /Show newer.*Selected/);
     await pressNode(view.root.findByProps({ children: 'Show newer' }).parent!, 'Newer page');
+    assert.match(copy(), /Newer 14/, 'All 15 newer items remain accessible in Reports');
     assert.equal((copy().match(/Selected/g) ?? []).length, 1, 'Only the current story title remains');
     await pressNode(view.root.findByProps({ children: 'Load earlier' }).parent!, 'Earlier page');
     await pressNode(view.root.findByType('Modal' as never).findByProps({ children: 'Selected' }).parent!, 'Expand');

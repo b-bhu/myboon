@@ -291,8 +291,7 @@ function StoryEdition({ reader, assets, active, onEvidence }: EditionProps) {
   const { width } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [readerCharts] = useState<ReaderCharts>(() => ({ windows: new Map() }));
-  const { days, reachedStart } = useStoryDays(events, event, detachedId, active);
-  const moreDays = !reachedStart && pagination.hasMore && pagination.nextOffset != null;
+  const { days } = useStoryDays(events, event, detachedId, active);
   const y = useRef(new Animated.Value(0)).current;
   const [chartTop, setChartTop] = useState(approach);
   // Keep the text at the same offset when a related instrument has no
@@ -368,10 +367,6 @@ function StoryEdition({ reader, assets, active, onEvidence }: EditionProps) {
     </View> : null}
     <Animated.View style={slot ? { transform: [{ translateY: motion.lift }] } : undefined}>
       {days.map(item => <StoryDay key={item.day} item={item} y={y} start={dayStart} />)}
-      {moreDays && (reader.loadingMore ? <FeedSectionState title="Loading earlier updates" loading />
-        : reader.loadMoreError ? <FeedSectionState title="Earlier updates unavailable" onRetry={reader.loadEarlierMemories} />
-        : <Pressable accessibilityRole="button" disabled={refreshing} style={styles.readMoreHit}
-            onPress={reader.loadEarlierMemories}><Text style={styles.readMore}>Load earlier updates</Text></Pressable>)}
     </Animated.View>
   </Animated.ScrollView>;
 }

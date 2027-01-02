@@ -45,6 +45,7 @@ export function mergeTimeline(events: readonly StoryEvent[], markers: readonly S
 }
 
 export const timelinePageSize = 20;
+export const storyPageSize = 15;
 
 /** Follow explicit chart selections until the reader takes over paging. */
 export function timelinePage(rows: StoryMarker[], requested: number | null, selected: StoryMarker | null) {

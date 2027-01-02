@@ -3,7 +3,7 @@ import type { StoryMarket } from '@myboon/shared/stories';
 import { fetchStoryDetail, fetchStoryItemResponse, fetchStoryQuotes, StoryRequestError } from './stories.api';
 import type { StoryDetail, StoryEvent } from './feed.types';
 import { storyAssetKey, storyInstrumentSymbol } from './feed-market';
-import { developmentKey, reportHistory, timelinePageSize } from './story-timeline';
+import { developmentKey, reportHistory, storyPageSize, timelinePageSize } from './story-timeline';
 
 type Quote = Pick<StoryMarket, 'price' | 'asOf' | 'change24hPct'>;
 
@@ -144,7 +144,7 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
       // Rebuild the loaded window from offset zero. A new head can shift every
       // subsequent offset, so never splice a stale tail onto a refreshed head.
       const target = (previous?.events.length ?? 0) - (previous?.detachedId ? 1 : 0);
-      const limit = Math.min(50, Math.max(timelinePageSize, target));
+      const limit = Math.min(50, Math.max(reports ? storyPageSize : timelinePageSize, target));
       const loaded = await readPage(storySlug, limit, 0, signal);
       if (signal.aborted) return;
       const entityId = loaded.story.entityId;
@@ -285,7 +285,8 @@ export function useStoryDetail(storySlug: string | undefined, reader?: { itemId?
     setLoadingMore(true);
     setLoadMoreError(false);
     try {
-      const next = await readPage(storySlug, timelinePageSize, source.pagination.nextOffset, controller.signal);
+      const next = await readPage(storySlug, reports ? storyPageSize : timelinePageSize,
+        source.pagination.nextOffset, controller.signal);
       if (controller.signal.aborted || !latest.current) return;
       if (!reports) return publish(mergePages(latest.current, next));
       if (source.story.entityId !== next.story.entityId) throw new StoryRequestError(404);
