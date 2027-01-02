@@ -40,7 +40,7 @@ export function marketTiming(m: Market, event: Match | null, root = event) {
   const start = timestamp(m.sports.gameStartTime) ?? timestamp(event?.schedule.startTime) ?? timestamp(root?.schedule.startTime);
   const end = timestamp(event?.schedule.endDate);
   const live = event?.state.live || root?.state.live;
-  const repeatedKickoff = (at: number) => sports && (start == null ? live : at === start && (!live || open(m)));
+  const repeatedKickoff = (at: number) => sports && (start == null ? live : at === start);
   const ends = [timestamp(m.state.endDate), end, timestamp(root?.schedule.endDate)]
     .filter((t): t is number => t != null && !repeatedKickoff(t));
   return { start, end, sports, cutoff: ends.length ? Math.min(...ends) : null };

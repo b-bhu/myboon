@@ -312,6 +312,23 @@ test('A live fixture ignores repeated kickoff but closes at a separate elapsed l
   }
 });
 
+test('A kickoff repeated as endDate cannot turn a pause or missing acceptance into a close', async t => {
+  const feed = catalog(t);
+  const startTime = '2027-01-10T11:00:00Z';
+  for (const acceptingOrders of [false, undefined]) {
+    const fixture = { ...snapshot({ gameStartTime: startTime, endDate: startTime, acceptingOrders }),
+      live: true, startTime, endDate: startTime };
+    feed.set(fixture);
+    const { hit, saved, line } = await projections(feed.sdk, async () => ({ venue: 'open', fresh: true }));
+    assert.equal(hit.status, acceptingOrders === false ? 'Suspended' : 'Unknown');
+    assert.equal(saved.status, acceptingOrders === false ? 'Paused' : 'Unknown');
+    assert.equal(line.publicStatus, hit.status);
+    assert.equal(line.detail.deadline, null);
+    assert.equal(line.detail.closed, false);
+    assert.equal(line.detail.active, false);
+  }
+});
+
 test('Unknown public evidence never renders as a suspension, even with viewer clearance', async t => {
   const ui = await mounted(t);
   const missing = await missingEvidence(ui.feed);
