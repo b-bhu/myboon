@@ -12,7 +12,7 @@ import { fetchStoryMarketCandles, fetchMarkers } from '../stories.api';
 import { FEED_TOKENS } from '../feed-design';
 import { clusterMarkers, containingCandle, firstLaterClose, rangeForEvent, reportMarker, reportMarkers, reportTime,
   selectedMarker, spotRanges, storyChartTime, storyRanges, type ReportChart } from '../story-markers';
-import { chartKey, closedWindow, currentChart, matchingInstrument, storeMarkers, storeWindow, type ChartCache } from '../story-chart-cache';
+import { acquireCandles, type ReaderCharts, chartKey, closedWindow, currentChart, matchingInstrument, storeMarkers, storeWindow, type ChartCache } from '../story-chart-cache';
 import { SegmentedTabs } from './ui/SegmentedTabs';
 import { FeedSectionState } from './feed-section-state';
 import { FeedSheet } from './ui/FeedSheet';
@@ -40,8 +40,8 @@ function CandleClock({ closeAt }: { closeAt: number }) {
   return <Text style={styles.clock} accessibilityLabel={'Candle closes in ' + time}>{time}</Text>;
 }
 
-export function StoryMarketsSection({ readerMode, story, market, onMarketChange, refreshRevision = 0, selected, select, publish, openPost, active, onRetryQuote, reports }: {
-  readerMode?: boolean; story: StorySummary; market: StoryMarket; onMarketChange: (symbol: string) => void; refreshRevision?: number;
+export function StoryMarketsSection({ readerCharts, readerMode, story, market, onMarketChange, refreshRevision = 0, selected, select, publish, openPost, active, onRetryQuote, reports }: {
+  readerCharts?: ReaderCharts; readerMode?: boolean; story: StorySummary; market: StoryMarket; onMarketChange: (symbol: string) => void; refreshRevision?: number;
   selected: StoryMarker | null; select: (marker: StoryMarker | null) => void;
   publish: (markers: StoryMarker[]) => void; openPost: (id: string) => void; active: boolean;
   onRetryQuote?: (spot: boolean, current?: () => boolean) => void;
@@ -52,7 +52,7 @@ export function StoryMarketsSection({ readerMode, story, market, onMarketChange,
   const [interval, setIntervalKey] = useState(readerMode && !spot ? '15m' : '1h');
   const range = ranges.find(option => option.interval === interval) ?? spotRanges[0]!;
   const step = range.hours * 3600000;
-  const [cache, setCache] = useState<ChartCache>(() => new Map());
+  const [cache, setCache] = useState<ChartCache>(() => readerCharts?.windows ?? new Map());
   const compatible = matchingInstrument(market.symbol, reports?.instrument);
   const key = chartKey(story.storySlug, market.symbol, range, reports);
   const [failedKey, fail] = useState<string | null>(null);
@@ -77,11 +77,14 @@ export function StoryMarketsSection({ readerMode, story, market, onMarketChange,
   const markers = useMemo(() => secondaryPerp && complete
     ? complete.filter(item => !!item.updateId) : complete ?? noMarkers, [secondaryPerp, complete]);
   const from = chart?.from, to = chart?.to;
+  const attempted = useRef<string | null>(null);
+  const requestId = JSON.stringify([key, period, readerCharts ? refreshRevision : 0]);
   useFocusedAppStateInterval(current => {
     tick(n => n + 1);
     if (spot && (!market.asOf || Date.now() - Date.parse(market.asOf) >= 120_000)) onRetryQuote?.(true, current);
     // Keep the prior closed window visible while the provider publishes the last bar.
-    if (spot && to && Date.parse(to) < period * step) reload(n => n + 1);
+    if (spot && to && Date.parse(to) < period * step &&
+        (!readerCharts || (attempted.current === requestId && !readerCharts.pending))) reload(n => n + 1);
   }, 60_000, { enabled: active && compatible, runImmediately: true });
   const windowKey = JSON.stringify([key, from, to, refreshRevision]);
   const partial = !complete && active && preview?.key === windowKey && failedWindow !== windowKey;
@@ -90,15 +93,30 @@ export function StoryMarketsSection({ readerMode, story, market, onMarketChange,
   useEffect(() => {
     if (!active || !compatible) return;
     fail(null);
+    const read = (signal: AbortSignal) => fetchStoryMarketCandles(market.symbol, {
+      signal, count: range.count + 1, interval: range.interval,
+    });
+    // Neither transport guarantees finality at close. A warm window can
+    // render immediately, but only an identical pending read can skip I/O.
     const controller = new AbortController();
-    void fetchStoryMarketCandles(market.symbol, { signal: controller.signal, count: range.count + 1, interval: range.interval })
+    attempted.current = requestId;
+    const job = readerCharts && acquireCandles(readerCharts, JSON.stringify([requestId, retry]), read);
+    let current = true;
+    void (job?.result ?? read(controller.signal))
       .then(series => {
-        if (controller.signal.aborted) return;
+        if (!current || job?.signal.aborted) return;
+        if (readerCharts && Math.floor(Date.now() / step) !== period) { tick(n => n + 1); return; }
         const window = closedWindow(series, range, Date.now(), spot);
+        if (readerCharts) readerCharts.windows = storeWindow(readerCharts.windows, key, window);
         setCache(previous => storeWindow(previous, key, window));
-      }).catch(() => { if (!controller.signal.aborted) fail(key); });
-    return () => controller.abort();
-  }, [active, compatible, key, market.symbol, range, retry, period, spot]);
+      }).catch(() => { if (current && !job?.signal.aborted) fail(key); });
+    return () => {
+      current = false;
+      attempted.current = null;
+      if (job) job.release();
+      else controller.abort();
+    };
+  }, [active, compatible, key, market.symbol, range, retry, period, spot, step, readerCharts, requestId]);
 
   // Refresh warm windows in parallel. An advancing candle boundary cancels the old marker request.
   useEffect(() => {
