@@ -1,3 +1,4 @@
+import type { ReaderCharts } from './story-chart-cache';
 import { readingAlert } from './alerts';
 import { AlertSettings } from './components/feed-notifications';
 import { useIsFocused } from '@react-navigation/native';
@@ -289,6 +290,7 @@ function StoryEdition({ reader, assets, active, onEvidence }: EditionProps) {
   const { market, actionContext } = assets;
   const { width } = useWindowDimensions();
   const reduced = useReducedMotion();
+  const [readerCharts] = useState<ReaderCharts>(() => ({ windows: new Map() }));
   const updates = useStoryDays(story.storySlug, active);
   const y = useRef(new Animated.Value(0)).current;
   const [chartTop, setChartTop] = useState(approach);
@@ -349,7 +351,7 @@ function StoryEdition({ reader, assets, active, onEvidence }: EditionProps) {
       {!slot ? <StoryAssetStatus selection={assets} onRetry={refreshing ? undefined : retry} /> : null}
     </View>
     {market ? <Animated.View style={[styles.pinned, { transform: [{ translateY: motion.stick }, { scaleY: motion.scale }] }]}>
-      <StoryMarketsSection key={assets.selectionKey} readerMode onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
+      <StoryMarketsSection key={assets.selectionKey} readerCharts={readerCharts} readerMode onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
         reports={{ entityId: story.entityId, events, selected: event,
           instrument: actionContext && { assetId: actionContext.link.assetId,
             provider: actionContext.link.instrument.provider, instrumentId: actionContext.link.instrument.instrumentId },

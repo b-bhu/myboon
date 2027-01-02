@@ -13,6 +13,42 @@ type Chart = {
   markerRevision?: number;
 };
 export type ChartCache = ReadonlyMap<string, Chart>;
+// Only the reader owns this session. An asset switch remounts the chart but
+// must not discard the last validated candles or carry over annotation state.
+export type ReaderCharts = {
+  windows: ChartCache;
+  pending?: { id: string; controller: AbortController; result: Promise<MarketCandle[]>; users: number };
+};
+
+export function acquireCandles(session: ReaderCharts, id: string, read: (signal: AbortSignal) => Promise<MarketCandle[]>) {
+  let job = session.pending;
+  if (!job || job.id !== id) {
+    job?.controller.abort();
+    const controller = new AbortController();
+    const result = read(controller.signal);
+    job = { id, controller, result, users: 0 };
+    session.pending = job;
+    const clear = () => { if (session.pending === job) session.pending = undefined; };
+    void result.then(clear, clear);
+  }
+  const current = job;
+  current.users++;
+  return {
+    result: current.result,
+    signal: current.controller.signal,
+    release() {
+      current.users--;
+      // A same-commit remount can adopt an identical in-flight read.
+      void Promise.resolve().then(() => {
+        if (!current.users && session.pending === current) {
+          session.pending = undefined;
+          current.controller.abort();
+        }
+      });
+    },
+  };
+}
+
 const capacity = 3 * storyRanges.length; // Three ranked markets per story.
 
 export function chartKey(slug: string, symbol: string, range: Range, scope?: Pick<ReportChart, 'entityId' | 'instrument'>) {
