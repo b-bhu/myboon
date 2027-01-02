@@ -1,3 +1,4 @@
+import { protectedSdk } from './protectedSdk.fixture';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { CancelledSigningError, RequestRejectedError, SignatureType, WalletType, type SecureClient } from '@polymarket/client';
@@ -218,7 +219,6 @@ test('setup approves exactly one verified grant, checkpoints before waiting and 
   assert.doesNotMatch([...disk.saved.values()].join(), /Allowance|ERC-20|spender|amount|max/);
 });
 
-
 test('a confirmed share grant recovers only its exact conditional cache, never another grant or order', async () => {
   const contracts = permissions.permissionContracts;
   for (const version of ['v1', 'v2'] as const) {
@@ -328,20 +328,6 @@ test('setup hold rejects any fresh condition or permission scope different from 
   fresh.permissionScope = 'v1';
   assert.equal(await complete(), true);
 });
-
-function protectedSdk(t: TestContext) {
-  for (const name of ['@/lib/api', './polymarket.signing']) {
-    const id = require.resolve(name);
-    const previous = require.cache[id];
-    require.cache[id] = { loaded: true, exports: { POLYMARKET_BUILDER_CODE: 'fixture' } } as NodeModule;
-    t.after(() => {
-      if (previous) require.cache[id] = previous;
-      else delete require.cache[id];
-    });
-  }
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  return require('./polymarket.api') as typeof import('./polymarket.api');
-}
 
 test('rollback exposes unresolved operations only to their owner and permits checks with no submit control', async t => {
   const f = navigationFixture();
@@ -612,7 +598,6 @@ test('placement cancellation is definitive, unknown responses remain pending', a
   }
 });
 
-
 test('native 1300 ms hold cancels on early release, blur, lost eligibility or changed quote. Accessible repeat is single flight', async t => {
   const f = navigationFixture();
   const disk = store();
@@ -702,7 +687,6 @@ test('native 1300 ms hold cancels on early release, blur, lost eligibility or ch
   assert.ok(button('Check status'));
   assert.equal(sent, 1);
 });
-
 
 test('timeout after dispatch stays blocked, late IDs land on the original wallet and no status lookup can hang forever', async () => {
   const jobs: (() => void)[] = [];
