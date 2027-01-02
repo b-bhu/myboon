@@ -19,6 +19,8 @@
  */
 const ROOT = __dirname
 const TSX = `${ROOT}/node_modules/.bin/tsx`
+const storyEditor = process.env.ENTITY_MANAGER_STORY_EDITOR ?? 'false'
+const retireLatestWrites = process.env.LATEST_UPDATES_RETIRE_WRITES ?? 'false'
 
 // #444 V4 runtime, Sprint 1 scope: the scout stage. #391 adds the analyst
 // worker; #582 adds the web reader (15-min cron tick; still flag-off / not
@@ -129,6 +131,7 @@ const V4_APPS = [
       // Off-switch: set in the shell, never by editing this tracked file:
       // `ENTITY_MANAGER_ENABLED=false MYBOON_V4_RUNTIME_ENABLED=1 pm2 restart ecosystem.config.cjs --only myboon-entity-manager --update-env`
       ENTITY_MANAGER_ENABLED: process.env.ENTITY_MANAGER_ENABLED ?? 'false',
+      ENTITY_MANAGER_STORY_EDITOR: storyEditor,
       ENTITY_MANAGER_LLM_MODEL: 'glm-5.3-flash',
       ENTITY_MANAGER_MAX_PER_RUN: '20',
       // #621 default off = claim in the same way as before (atlas.em_claim, batch 20). On: claim only handoffs
@@ -161,6 +164,7 @@ const V4_APPS = [
     env: {
       V4_STAGE: 'entity-manager-retry',
       ENTITY_MANAGER_RETRY_ENABLED: process.env.ENTITY_MANAGER_RETRY_ENABLED ?? 'false',
+      ENTITY_MANAGER_STORY_EDITOR: storyEditor,
       ENTITY_MANAGER_LLM_MODEL: 'glm-5.3-flash',
       ENTITY_MANAGER_RETRY_MAX_PER_RUN: '2000',
     },
@@ -199,7 +203,10 @@ const V4_APPS = [
       WEB_READER_HERMES_TIMEOUT_MS: '90000',
     },
   },
-  {
+  // Keep Latest for V4 notifications until both cutover switches are on.
+  // PM2 does not prune an already registered cron on reload. At cutover,
+  // remove that registration with pm2 delete myboon-latest-updates and pm2 save.
+  ...(storyEditor === 'true' && retireLatestWrites === 'true' ? [] : [{
     // #634 the latest-updates job (packages/latest-updates): one run per tick
     // at :25 and :55, then exit. Secrets LATEST_UPDATES_DATABASE_URL and
     // OLLAMA_API_KEY are never set in this file; they come from the sourced
@@ -221,10 +228,13 @@ const V4_APPS = [
       // Off-switch: set in the shell, never by editing this tracked file:
       // `LATEST_UPDATES_ENABLED=false MYBOON_V4_RUNTIME_ENABLED=1 pm2 restart ecosystem.config.cjs --only myboon-latest-updates --update-env`
       LATEST_UPDATES_ENABLED: process.env.LATEST_UPDATES_ENABLED ?? 'false',
+      ENTITY_MANAGER_STORY_EDITOR: storyEditor,
+      LATEST_UPDATES_RETIRE_WRITES: retireLatestWrites,
+      FEED_ITEM_EDITOR_ENABLED: process.env.FEED_ITEM_EDITOR_ENABLED ?? 'false',
       LATEST_UPDATES_NOTIFICATIONS_ENABLED: process.env.LATEST_UPDATES_NOTIFICATIONS_ENABLED ?? 'false',
       LATEST_UPDATES_VISIBILITY: process.env.LATEST_UPDATES_VISIBILITY ?? 'dark',
     },
-  },
+  }]),
 ]
 
 module.exports = {
