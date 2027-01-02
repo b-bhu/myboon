@@ -34,7 +34,7 @@ function Paragraph({ text }: { text: string }) {
 }
 
 export function StoryDay({ item, y, start }: {
-  item: ReturnType<typeof groupStoryDays>[number]; y: Animated.Value; start: number;
+  item: ReturnType<typeof groupStoryDays>['days'][number]; y: Animated.Value; start: number;
 }) {
   const [box, measure] = useState({ y: 0, height: 0 });
   const [heading, setHeading] = useState(0);

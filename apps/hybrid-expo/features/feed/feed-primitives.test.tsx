@@ -1103,7 +1103,8 @@ test('V5 pinned actions recheck the report and venue, cancel cleanly and never s
   } finally { await act(async () => view.unmount()); }
 });
 
-test('V5 Story scrolls to the selected report, expands evidence in place and returns from the viewer without navigation', async () => {
+test('V5 Story shares daily items with Reports and returns from evidence without navigation', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-10T16:00:00Z') });
   const opened: string[] = [];
   const routes: string[] = [];
   const offsets: number[] = [];
@@ -1125,6 +1126,10 @@ test('V5 Story scrolls to the selected report, expands evidence in place and ret
     sources: [source, { ...source, label: 'Price', link: null, measurement: {
       value: 18, unit: 'USD', period: '1h', through: eventAt } }] };
   const newer = { id: 'new', eventAt: '2026-12-10T12:00:00Z', text: 'Newer' };
+  const paragraph = 'A company sold a portion of its holdings. '.repeat(6).trim();
+  const plain = { id: itemId, eventAt, text: paragraph };
+  let opening: typeof older | typeof plain = plain;
+  let earlier = 0;
   let unavailable = false;
   let empty = false;
   let pageFilled = false;
@@ -1146,21 +1151,32 @@ test('V5 Story scrolls to the selected report, expands evidence in place and ret
       assert.equal(opts.itemId, itemId);
       const [expanded, setExpanded] = React.useState(true);
       const earlierPage = Array.from({ length: 20 }, (_, n) => ({ ...newer, id: String(n), text: 'Newer ' + n }));
-      return { detail: unavailable ? null : { story, events: empty ? [] : [...(pageFilled ? earlierPage : [newer]), older], pagination: {} },
-        error: unavailable, unavailable, selectedEvent: older, expanded, retry: () => { retries++; },
+      const pagination = { hasMore: opening === plain, nextOffset: opening === plain ? 20 : null };
+      return { detail: unavailable ? null : { story, events: empty ? [] : [...(pageFilled ? earlierPage : [newer]), opening], pagination },
+        error: unavailable, unavailable, selectedEvent: opening, expanded, retry: () => { retries++; },
+        loadEarlierMemories: () => { earlier++; },
         selectEvent: (_: unknown, next: boolean) => setExpanded(next) };
     } },
     './feed-stories': {}, './use-timeline': { useReadingKey: () => 'reader' }, './use-reduced-motion': { useReducedMotion: () => false },
-    './use-story-days': { useStoryDays: () => ({ days: [{ day: '2026-12-10', date: '10 Dec', label: 'Today',
-      rows: [{ id: 'public', text: 'Updated! A 12% move.' }] }] }) },
     './components/feed-section-state': { FeedSectionState: 'State' }, './feed-section-state': { FeedSectionState: 'State' },
   } }), 'default');
   const view = await mount(Story);
   const rerender = () => act(async () => { view.update(React.createElement(Story)); });
   try {
     const copy = () => textFromJson(view.toJSON()).join(' ').replace(/\s+/g, ' ');
-    assert.match(copy(), /Orchard.*9 December 2026.*Selected.*Summary.*Today.*10 Dec.*Updated!/);
-    assert.doesNotMatch(copy(), /Newer|Earlier reaction|Document/);
+    const lead = view.root.findByProps({ children: paragraph });
+    assert.equal(styleOfNode(lead).fontSize, 17, 'A text-only response is never a display headline');
+    assert.equal(lead.props.numberOfLines, undefined);
+    assert.equal(copy().split(paragraph).length, 2, 'The opening paragraph is not repeated below the chart');
+    assert.equal(view.root.findAllByType('Chart' as never).length, 0);
+    await pressNode(view.root.findByProps({ children: 'Load earlier updates' }).parent!, 'Load older entity items');
+    assert.equal(earlier, 1);
+    opening = older;
+    await rerender();
+    assert.match(copy(), /Orchard.*9 December 2026.*Selected.*Summary.*Today.*10 Dec.*Newer/);
+    assert.equal(styleOfNode(view.root.findByProps({ children: 'Selected' })).fontSize, 390 * .107);
+    assert.equal((copy().match(/Summary/g) ?? []).length, 1);
+    assert.doesNotMatch(copy(), /Earlier reaction|Document/);
     const originalReader = view.root.findByType('AnimatedScroll' as never);
     assert.equal(originalReader.props.contentContainerStyle.paddingBottom, 32);
     const dayStart = () => originalReader.find(node => node.props.item?.day === '2026-12-10').props.start;

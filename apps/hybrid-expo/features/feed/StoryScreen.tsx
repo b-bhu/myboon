@@ -291,7 +291,8 @@ function StoryEdition({ reader, assets, active, onEvidence }: EditionProps) {
   const { width } = useWindowDimensions();
   const reduced = useReducedMotion();
   const [readerCharts] = useState<ReaderCharts>(() => ({ windows: new Map() }));
-  const updates = useStoryDays(story.storySlug, active);
+  const { days, reachedStart } = useStoryDays(events, event, detachedId, active);
+  const moreDays = !reachedStart && pagination.hasMore && pagination.nextOffset != null;
   const y = useRef(new Animated.Value(0)).current;
   const [chartTop, setChartTop] = useState(approach);
   // Keep the text at the same offset when a related instrument has no
@@ -304,8 +305,11 @@ function StoryEdition({ reader, assets, active, onEvidence }: EditionProps) {
 
   const original = event?.sources?.find(source => source.kind === 'original' && source.itemId === event.itemId);
   const date = Date.parse(original?.publishedAt ?? event?.eventAt ?? story.updatedAt);
-  const headline = event?.report?.headline || event?.originalTitle || event?.text || story.latestDevelopment;
-  const summary = event?.report?.summary || event?.text;
+  // Legacy responses provide a paragraph only. Never enlarge it into a
+  // headline, including when the API copied that paragraph into originalTitle.
+  const summary = event?.report?.summary || event?.text || story.latestDevelopment;
+  const title = event?.report?.headline || event?.originalTitle;
+  const headline = title && title !== summary && title !== story.name ? title : null;
   const primary = assets.current.findIndex(link => link.role === 'primary');
   const icon = assets.icons[primary];
   const spot = market?.symbol.startsWith('coin:') ?? false;
@@ -320,7 +324,7 @@ function StoryEdition({ reader, assets, active, onEvidence }: EditionProps) {
   const base = assets.current[primary];
   return <Animated.ScrollView style={styles.edition} showsVerticalScrollIndicator={false}
     onScroll={scroll} scrollEventThrottle={16} removeClippedSubviews={false}
-    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void retry(); void updates.refresh(); }}
+    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={retry}
       tintColor={FEED_TOKENS.colors.accent} colors={[FEED_TOKENS.colors.accent]} />}
     contentContainerStyle={styles.readerContent}>
     <View style={slot && { minHeight: approach }} onLayout={e => setChartTop(e.nativeEvent.layout.height)}>
@@ -344,9 +348,9 @@ function StoryEdition({ reader, assets, active, onEvidence }: EditionProps) {
           </> : null}
         </View> : null}
       </View>
-      {headline && headline !== story.name ? <Text accessibilityRole="header" style={[styles.headline,
-        { fontSize: Math.max(29, Math.min(43, width * .107)) }]}>{headline}</Text> : null}
-      {summary && summary !== headline && summary !== story.name ? <Text style={styles.lead}>{summary}</Text> : null}
+      {headline ? <Text accessibilityRole="header" style={[styles.headline,
+        { fontSize: Math.max(29, Math.min(headline.length > 48 ? 30 : 43, width * .107)) }]}>{headline}</Text> : null}
+      {summary && summary !== story.name ? <Text style={styles.lead}>{summary}</Text> : null}
       {reader.refreshError ? <FeedSectionState title="Couldn’t refresh this story" text="Showing the last loaded updates." onRetry={retry} /> : null}
       {!slot ? <StoryAssetStatus selection={assets} onRetry={refreshing ? undefined : retry} /> : null}
     </View>
@@ -363,20 +367,18 @@ function StoryEdition({ reader, assets, active, onEvidence }: EditionProps) {
       <StoryAssetStatus selection={assets} onRetry={refreshing ? undefined : retry} />
     </View> : null}
     <Animated.View style={slot ? { transform: [{ translateY: motion.lift }] } : undefined}>
-      {updates.days.map(item => <StoryDay key={item.day} item={item} y={y} start={dayStart} />)}
-      {updates.loading ? <FeedSectionState title="Loading updates" loading />
-        : updates.error ? <FeedSectionState title={updates.error === 'more' ? 'Earlier updates unavailable'
-          : updates.error === 'refresh' ? 'Couldn’t refresh updates' : 'Updates unavailable'}
-          text={updates.error === 'refresh' ? 'Showing the last loaded updates.' : undefined} onRetry={updates.retry} />
-        : !updates.days.length ? <FeedSectionState title="No updates in the last 14 days" /> : null}
+      {days.map(item => <StoryDay key={item.day} item={item} y={y} start={dayStart} />)}
+      {moreDays && (reader.loadingMore ? <FeedSectionState title="Loading earlier updates" loading />
+        : reader.loadMoreError ? <FeedSectionState title="Earlier updates unavailable" onRetry={reader.loadEarlierMemories} />
+        : <Pressable accessibilityRole="button" disabled={refreshing} style={styles.readMoreHit}
+            onPress={reader.loadEarlierMemories}><Text style={styles.readMore}>Load earlier updates</Text></Pressable>)}
     </Animated.View>
   </Animated.ScrollView>;
 }
 
 const ignoreMarkers = () => {};
 
-// Exact Story item IDs are unrelated to editorial timeline IDs. The source
-// viewer keeps its own measured scroll target and leaves the reader mounted.
+// Both views share the same items. The source viewer keeps its own scroll target.
 function Evidence({ reader, assets, itemId, onClose }: Omit<EditionProps, 'active' | 'onEvidence'> & {
   itemId?: string; onClose: () => void;
 }) {
