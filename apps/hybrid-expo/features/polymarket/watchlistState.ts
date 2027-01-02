@@ -1,5 +1,6 @@
 import { contractRules, lifecycle, settlement, type readResolution } from './catalog/marketRules';
 import { placeholder, resolveSelection, type EventFamily } from './catalog/model';
+import { publicMarketStatus } from './catalog/matchBrowser';
 import { fastPairs, roundState, type FastSeries, type RoundWindow } from './catalog/rounds';
 import { parseInspectionTarget, type PolymarketInspectionTarget } from './polymarket.navigation';
 
@@ -151,13 +152,22 @@ async function project(save: Fixed, family: EventFamily, now: number, reads: Wat
   const subject = states[0];
   const evidence = !whole && subject && lifecycle(subject, null, now) !== 'Open'
     ? await reads.resolution(subject, signal) : null;
-  const phases = states.map(rules => lifecycle(rules, evidence, now));
+  const phases = states.map((rules, index) => {
+    const phase = lifecycle(rules, evidence, now);
+    if (phase === 'Resolved') return phase;
+    const { e, m } = lines[index];
+    const venue = publicMarketStatus(family.root, e, m, now, rules.cutoff ?? NaN);
+    if (venue === 'Closed' || venue === 'Resolved') return 'Awaiting result';
+    if (venue === 'Unknown' || venue === 'Suspended') return venue;
+    return phase;
+  });
   const deadlines = states.flatMap((state, index) =>
     phases[index] === 'Open' && state.cutoff != null ? [state.cutoff] : []);
   const final = !!states.length && phases.every(status => status === 'Resolved');
   const paid = !whole && final ? settlement(subject, evidence) : null;
   const status = final ? paid?.winner ? paid.winner + ' won' : paid?.payouts ? 'Split result' : 'Resolved'
     : phases.includes('Open') ? 'Open'
+    : phases.includes('Unknown') ? 'Unknown'
     : phases.includes('Suspended') ? 'Paused' : phases.includes('Upcoming') ? 'Upcoming' : 'Awaiting result';
   const p = whole || final ? null : chance(market.outcomes[target.side].price);
   return { save, status, final, stale: false, closes: deadlines.length ? Math.min(...deadlines) : null,

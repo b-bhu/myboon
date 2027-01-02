@@ -88,7 +88,7 @@ test('a partial or zoneless trading deadline cannot erase a verified future UTC 
   assert.ok(blocks.every(block => block.clock === 'event' && block.at === Date.parse(startTime)));
 });
 
-test('accepting live games ignore kickoff as a cutoff while actual closing and result evidence still wins', async () => {
+test('live games ignore kickoff as a cutoff while pauses, closures and results stay distinct', async () => {
   const gameStartTime = at(-10);
   const line = { gameStartTime, sportsMarketType: 'moneyline' };
   const game = { live: true, startTime: gameStartTime, endDate: gameStartTime };
@@ -101,8 +101,9 @@ test('accepting live games ignore kickoff as a cutoff while actual closing and r
     ], game),
     event(52, [market(57, -10, line)], { ...game, ended: true }),
     event(53, [market(58, -10, line)], { ...game, closed: true }));
-  assert.deepEqual(playing.lines.map(line => line.status), ['Live', 'Live', 'Closed', 'Closed', 'Settled', 'Closed']);
+  assert.deepEqual(playing.lines.map(line => line.status), ['Live', 'Live', 'Closed', 'Closed', 'Settled', 'Suspended']);
   assert.ok(Number.isNaN(playing.lines[0].closeTime));
+  assert.ok(Number.isNaN(playing.lines[5].closeTime));
   assert.equal(historical(playing.lines[0], now), false);
   assert.equal(playing.lines[1].closeTime, Date.parse(at(90)));
   assert.equal(agenda([playing], criteria('today'), now)[0].at, Date.parse(at(90)));
