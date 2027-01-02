@@ -138,7 +138,7 @@ test('Expo routes retain Liverpool Under across search, detail, Back and legacy 
   assert.deepEqual(legacy.routes, [navigation.getPolymarketMarketHref('epl-liverpool')]);
 });
 
-test('NBA detail restores its own focus and never inherits the football route', async t => {
+test('NBA route restores its own focus and never inherits the football route', async t => {
   const ui = await mount(t);
   await ui.press('Sports');
   await ui.press(/^Lakers versus Celtics/);
@@ -177,15 +177,21 @@ test('A fee-inclusive cap and available depth bound the five-share minimum', () 
   assert.ok(accepted.review.estimatedFee > 0 && accepted.review.totalCost <= 1.50);
 });
 
-for (const [price, cents] of [[.28, 140], [.46, 230], [.56, 280]] as const) {
-  test('Liverpool Under at ' + price + ' reaches the SDK and a single rendered receipt', async t => {
+// At 5% the worst fee per dollar at a 1-cent tick is 4.95%. A 1.47 cap
+// admits 1.40 of principal; one cent less no longer buys five shares.
+// The estimate at 28 cents is 5 * .28 * .72 * .05 = .0504.
+for (const [price, cents, cap, rate] of [
+  [.28, 140, 140, 0], [.46, 230, 230, 0], [.56, 280, 280, 0], [.28, 140, 147, .05],
+] as const) {
+  test('Liverpool Under at ' + price + ' with cap ' + cap + ' reaches the SDK and a single rendered receipt', async t => {
     const api = protectedSdk(t);
     const { context, book, rules } = ticket(price);
+    context.fees = { ...context.fees!, rate };
     const amount = cents / 100;
     const review = (spend: number) => market.marketBuy(context, { ...target, book }, spend, context.checked);
-    assert.equal(review((cents - 1) / 100).ok, false);
-    const next = review((cents + 1) / 100);
-    assert.ok(next.ok && next.review.totalCost <= (cents + 1) / 100 && next.review.protectedShares > 5);
+    assert.equal(review((cap - 1) / 100).ok, false);
+    const next = review((cap + 1) / 100);
+    assert.ok(next.ok && next.review.totalCost <= (cap + 1) / 100 && next.review.protectedShares > 5);
     // Drive the real sheet and take the quote handed to its confirmation slot.
     const f = navigationFixture();
     const { OrderComposerSheet } = f.load('components/OrderComposerSheet.tsx', {
@@ -212,14 +218,17 @@ for (const [price, cents] of [[.28, 140], [.46, 230], [.56, 280]] as const) {
     const enter = (value: number) => act(async () => {
       tree.root.findByType('AmountInput' as never).props.onChangeText((value / 100).toFixed(2));
     });
-    await enter(cents - 1);
+    await enter(cap - 1);
     assert.equal(tree.root.findAllByType('Confirm' as never).length, 0);
     assert.match(JSON.stringify(tree.toJSON()), /Minimum 5/);
-    await enter(cents);
+    await enter(cap);
     assert.match(JSON.stringify(tree.toJSON()), /Under 2.5/);
     const quote = tree.root.findByType('Confirm' as never).props.quote;
     assert.ok(quote.ok);
     assert.equal(quote.review.protectedShares, 5);
+    assert.equal(quote.review.estimatedFee, rate ? .0504 : 0);
+    assert.equal(quote.review.totalCost, rate ? 1.4504 : amount);
+    assert.ok(quote.review.totalCost <= cap / 100);
     const { submitBuy } = navigationFixture().load('TradingConfirmation.tsx', {
       './operationGuard': guard, './operationRecovery': recovery, './marketBuy': market, './accessReturn': accessReturn,
       './limitBuy': limit, './orderUnits': math, './OperationConfirm': {}, './tradePermissions': permissions,
@@ -249,10 +258,10 @@ for (const [price, cents] of [[.28, 140], [.46, 230], [.56, 280]] as const) {
       },
     };
     const confirm = () => journal.start(intent, null, () => true,
-      ctx => submitBuy({ client, owner, context, quote, amount: amount.toFixed(2) }, ctx));
+      ctx => submitBuy({ client, owner, context, quote, amount: (cap / 100).toFixed(2) }, ctx));
     await Promise.all([confirm(), confirm()]);
     assert.deepEqual(requests, [{ assetId: '222', side: 'BUY', builderCode: 'fixture',
-      orderType: 'FOK', maxSpend: amount, maxPrice: price, amount }]);
+      orderType: 'FOK', maxSpend: cap / 100, maxPrice: price, amount }]);
     assert.equal(posts, 1);
     const rollback = guard.createOperationGuard(storage, () => false);
     assert.deepEqual(await rollback.list({ ...owner, wallet: '0xbb' }), []);
@@ -277,6 +286,9 @@ for (const [price, cents] of [[.28, 140], [.46, 230], [.56, 280]] as const) {
     assert.ok(ui.text().includes(amount + ' pUSD'));
     await ui.press(false);
     assert.match(ui.text(), /fill-1/);
+    // The venue evidence contains no attributed settled fee. Never project the estimate into a receipt.
+    assert.match(ui.text(), /Unavailable/);
+    assert.doesNotMatch(ui.text(), /0\.0504/);
     assert.equal(posts, 1);
   });
 }
