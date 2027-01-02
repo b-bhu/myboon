@@ -1088,13 +1088,13 @@ test('Story days stay contiguous after switching away from a direct historical s
     imageUrl: null, imageAttribution: null, imageKind: null };
   const older = { ...lead, id: 'older', text: 'Older', eventAt: '2026-12-20T00:00:00Z' };
   for (const detached of [older, { ...older, eventAt: '2026-11-30T00:00:00Z' }]) {
-    assert.deepEqual(groupStoryDays([lead, detached], lead, detached.id, today), { days: [], reachedStart: false });
+    assert.deepEqual(groupStoryDays([lead, detached], lead, detached.id, today).days, []);
   }
   const loaded = groupStoryDays([lead, older], lead, undefined, today);
   assert.deepEqual(loaded.days.map(day => day.rows[0]?.text), ['Older']);
 });
 
-test('Story days share entity reads, retain copy on page failure, and refresh to original text after withdrawal', async t => {
+test('V5 Story shows 15 items across any dates, even after paging Reports and refreshing withdrawn copy', async t => {
   const now = Date.parse('2026-12-31T23:59:50Z');
   t.mock.timers.enable({ apis: ['Date'], now });
   const original = globalThis.fetch;
@@ -1110,18 +1110,24 @@ test('Story days share entity reads, retain copy on page failure, and refresh to
       publishedAt: eventAt, observedAt: eventAt, availableAt: eventAt }],
     report: { headline: 'Edited', summary: paragraph, itemId, revision: '1' } };
   const other = { id: 'other', eventAt: '2026-12-31T22:00:00Z', text: 'Also today.' };
+  const history = Array.from({ length: 12 }, (_, i) => ({ id: 'old-' + i,
+    eventAt: new Date(Date.UTC(2026, 11, 1, 12 - i)).toISOString(), text: 'History ' + i }));
+  const oldest = { id: 'oldest', eventAt: '2026-11-30T23:59:59Z', text: 'Only in Reports.' };
   const story = { storySlug: 'zcash', entityId: 'coin', name: 'Zcash', latestDevelopment: selected.text,
-    updatedAt: selected.eventAt, eventCount: 22 };
+    updatedAt: selected.eventAt, eventCount: 16 };
   globalThis.fetch = async input => {
     const url = new URL(String(input));
     const offset = Number(url.searchParams.get('offset'));
-    calls.push(url.pathname + ':' + offset);
+    const limit = Number(url.searchParams.get('limit'));
+    calls.push(url.pathname + ':' + limit + '/' + offset);
     if (fail && offset) return new Response(null, { status: 503 });
-    const events = offset ? [prior, { id: 'boundary', eventAt: '2026-12-18T00:00:00Z', text: 'At the boundary.' },
-      { id: 'old', eventAt: '2026-12-17T23:59:59Z', text: 'Too old.' }] :
-      [selected, other, withdrawn ? { ...prior, report: null, sources: [] } : prior];
-    return Response.json({ story, events, pagination: { total: 22, offset, limit: 20,
-      nextOffset: offset ? null : 20, hasMore: !offset } });
+    const all = [selected, other, withdrawn ? { ...prior, report: null, sources: [] } : prior, ...history, oldest];
+    // A newer arrival shifts one row across the page boundary while reading Reports.
+    if (offset) all.unshift({ ...selected, id: 'incoming' });
+    const events = all.slice(offset, offset + limit);
+    const hasMore = offset + limit < all.length;
+    return Response.json({ story, events, pagination: { total: all.length, offset, limit,
+      nextOffset: hasMore ? offset + limit : null, hasMore } });
   };
   let reader!: ReturnType<typeof useStoryDetail>;
   let result!: ReturnType<typeof useStoryDays>;
@@ -1132,22 +1138,25 @@ test('Story days share entity reads, retain copy on page failure, and refresh to
   }
   let renderer!: ReactTestRenderer;
   const rows = () => result.days.flatMap(day => day.rows.map(row => row.text));
+  const expected = ['Also today.', paragraph, ...history.map(item => item.text)];
   try {
     await act(async () => { renderer = create(createElement(Probe)); });
-    assert.deepEqual(rows(), ['Also today.', paragraph]);
-    assert.deepEqual(calls, ['/stories/zcash:0']);
+    assert.equal(reader.selectedEvent?.id, selected.id);
+    assert.deepEqual(rows(), expected);
+    assert.deepEqual(calls, ['/stories/zcash:15/0']);
     await act(async () => { await reader.loadEarlierMemories(); });
     assert.equal(reader.loadMoreError, true);
-    assert.deepEqual(rows(), ['Also today.', paragraph]);
+    assert.deepEqual(rows(), expected);
     fail = false;
     await act(async () => { await reader.loadEarlierMemories(); });
-    assert.deepEqual(rows(), ['Also today.', paragraph, 'At the boundary.']);
-    assert.equal(result.reachedStart, true);
-    assert.deepEqual(result.days.map(d => [d.label, d.date]), [['Today', '31 Dec'], ['Yesterday', '30 Dec'], ['Friday', '18 Dec']]);
+    assert.equal(reader.detail?.events.length, 16);
+    assert.equal(reader.detail?.events[15]?.text, oldest.text);
+    assert.deepEqual(rows(), expected);
+    assert.deepEqual(result.days.map(d => [d.label, d.date]), [['Today', '31 Dec'], ['Yesterday', '30 Dec'], ['Tuesday', '1 Dec']]);
     withdrawn = true;
     await act(async () => { await reader.retry(); });
-    assert.deepEqual(rows(), ['Also today.', 'Original']);
-    assert.deepEqual(calls, ['/stories/zcash:0', '/stories/zcash:20', '/stories/zcash:20', '/stories/zcash:0']);
+    assert.deepEqual(rows(), ['Also today.', 'Original', ...history.map(item => item.text)]);
+    assert.deepEqual(calls, ['/stories/zcash:15/0', '/stories/zcash:15/15', '/stories/zcash:15/15', '/stories/zcash:16/0']);
   } finally {
     if (renderer) await act(async () => renderer.unmount());
     globalThis.fetch = original;

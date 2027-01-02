@@ -3,7 +3,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { StoryItemSource } from '@myboon/shared/stories';
 import type { StoryEvent } from '../feed.types';
 import type { useStoryDetail } from '../use-story-detail';
-import { developmentKey, timelinePageSize } from '../story-timeline';
+import { developmentKey, storyPageSize } from '../story-timeline';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import { FeedSectionState } from './feed-section-state';
 import { ReportAssets } from './story-assets';
@@ -98,19 +98,21 @@ export function StoryReports({ reader, itemId, scrollTo }: {
   const jump = useRef(itemId?.toLowerCase());
   const pendingPage = useRef<number | undefined>(undefined);
   const count = events.length - (detached ? 1 : 0);
-  const last = Math.max(0, Math.ceil(count / timelinePageSize) - 1);
+  const last = Math.max(0, Math.ceil(count / storyPageSize) - 1);
   const selected = selectedEvent ? events.indexOf(selectedEvent) : -1;
-  const page = Math.max(0, Math.min(last, requested ?? Math.floor(selected / timelinePageSize)));
-  const start = page * timelinePageSize;
-  const visible = events.slice(start, page === last ? undefined : start + timelinePageSize);
+  const page = Math.max(0, Math.min(last, requested ?? Math.floor(selected / storyPageSize)));
+  const start = page * storyPageSize;
+  const visible = events.slice(start, page === last ? undefined : start + storyPageSize);
   const more = page < last || detail?.pagination.hasMore;
   const goTo = (target: number) => {
     pendingPage.current = target;
     setRequested(target);
   };
   const load = () => {
-    goTo(page + 1);
-    if (page === last) void loadEarlierMemories();
+    if (page < last) return goTo(page + 1);
+    // Server pages can overlap. The first unseen row may fill this page.
+    goTo(Math.floor(count / storyPageSize));
+    void loadEarlierMemories();
   };
   const earlier = !more ? null : loadMoreError && page === last ? (
     <FeedSectionState title="Earlier updates unavailable" onRetry={load} />
