@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { AppState, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type {
   WalletActivityEvent,
@@ -23,9 +23,103 @@ import {
   quantity,
   type ActivityPage,
 } from '../wallet-history';
-import { Action, s, useWalletRead } from './WalletRead';
+import { Action, s, useWalletRead, type ActivitySchedule } from './WalletRead';
 
-type Props = { solana?: string | null; evm?: string | null; hidden: boolean; onClose: () => void };
+type Props = {
+  solana?: string | null;
+  evm?: string | null;
+  hidden: boolean;
+  onClose: () => void;
+  activityConcurrency?: number;
+};
+
+type ActivityJob = {
+  key: string;
+  windowEnd: number;
+  order: number;
+  start: (controller: AbortController) => Promise<void>;
+};
+
+class ActivityQueue {
+  private readonly waiting: ActivityJob[] = [];
+  private readonly running = new Map<string, { job: ActivityJob; controller: AbortController }>();
+  private nextOrder = 0;
+  private active = !AppState?.currentState || AppState.currentState === 'active';
+
+  constructor(private readonly limit: number) {}
+
+  setActive(active: boolean) {
+    this.active = active;
+    if (active) {
+      this.drain();
+      return;
+    }
+    for (const { job, controller } of this.running.values()) {
+      if (controller.signal.aborted) continue;
+      // Reserve the original priority immediately, even if cancellation stalls.
+      this.waiting.push(job);
+      controller.abort();
+    }
+  }
+
+  private drain() {
+    this.waiting.sort((a, b) => b.windowEnd - a.windowEnd || a.order - b.order);
+    while (this.active && this.running.size < this.limit && this.waiting.length) {
+      const newest = this.waiting[0].windowEnd;
+      // A stalled duplicate may yield to a sibling, never to an older window.
+      const index = this.waiting.findIndex((job) => job.windowEnd === newest && !this.running.has(job.key));
+      if (index < 0) return;
+      const [job] = this.waiting.splice(index, 1);
+      const controller = new AbortController();
+      this.running.set(job.key, { job, controller });
+      void job.start(controller);
+    }
+  }
+
+  readonly forWindow = (to: string): ActivitySchedule => <T,>(
+    key: string,
+    signal: AbortSignal | null | undefined,
+    read: (signal: AbortSignal) => Promise<T>,
+  ) => new Promise<T>((resolve, reject) => {
+    let transport: AbortController | undefined;
+    const cancel = () => {
+      const index = this.waiting.indexOf(job);
+      if (index >= 0) this.waiting.splice(index, 1);
+      transport?.abort();
+      signal?.removeEventListener('abort', cancel);
+      reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+    };
+    const job: ActivityJob = {
+      key,
+      windowEnd: Date.parse(to),
+      order: this.nextOrder++,
+      start: async (controller) => {
+        transport = controller;
+        try {
+          const value = await read(controller.signal);
+          if (!controller.signal.aborted && !signal?.aborted) resolve(value);
+        } catch (error) {
+          if (!controller.signal.aborted && !signal?.aborted) reject(error);
+        } finally {
+          // Cancellation requests do not release capacity until the transport settles.
+          this.running.delete(key);
+          transport = undefined;
+          if (!controller.signal.aborted || signal?.aborted) {
+            signal?.removeEventListener('abort', cancel);
+          }
+          this.drain();
+        }
+      },
+    };
+    if (signal?.aborted) {
+      cancel();
+      return;
+    }
+    signal?.addEventListener('abort', cancel);
+    this.waiting.push(job);
+    this.drain();
+  });
+}
 const names = {
   spot: 'Solana',
   phoenix: 'Phoenix',
@@ -33,7 +127,14 @@ const names = {
   meteora: 'Meteora',
   polymarket: 'Polymarket',
 };
-type Window = { source: WalletHistorySource; address: string; from: string; to: string; id: string };
+type Window = {
+  source: WalletHistorySource;
+  address: string;
+  from: string;
+  to: string;
+  id: string;
+  schedule: ActivitySchedule;
+};
 type OnPage = (key: string, page?: WalletActivityPage, cursor?: string) => void;
 function Source({
   window: w,
@@ -54,7 +155,13 @@ function Source({
   const { data, error, loading, retry } = useWalletRead<WalletActivityPage>(
     w.address,
     '/wallet/activity?' + query,
+    undefined,
+    w.schedule,
   );
+  const actionPending = useRef(false);
+  useLayoutEffect(() => {
+    if (!loading) actionPending.current = false;
+  });
   const page = data?.source === w.source && Array.isArray(data.events) ? data : undefined;
   // Later cursors cover different rows. Completing one cannot repair an earlier missing fee.
   const gaps = useMemo(() => {
@@ -81,19 +188,21 @@ function Source({
             ? 'History expired'
             : unavailable
               ? 'Unavailable'
-              : gaps.join(' · ') || 'Covered'}
+              : gaps.join(' · ') || (page?.coverage === 'complete' ? 'Covered' : 'Incomplete')}
         {cursor && unavailable ? ' · Previous results may be stale' : ''}
         {page?.attribution ? ' · ' + page.attribution : ''}
       </Text>
       {!loading && (restart || unavailable || page.coverage === 'partial') ? (
         <Action
-          label={restart ? 'Restart history' : page?.nextCursor ? 'Load more' : 'Retry'}
+          label={restart ? 'Restart history' : !unavailable && page?.nextCursor ? 'Load more' : 'Retry'}
           onPress={() => {
+            if (actionPending.current) return;
+            actionPending.current = true;
             if (restart) {
               onPage(w.id);
               setPriorFeeGap(false);
               setCursor(undefined);
-            } else if (page?.nextCursor) {
+            } else if (!unavailable && page?.nextCursor) {
               setPriorFeeGap(w.source === 'spot' && gaps.includes(feeUnavailable));
               setCursor(page.nextCursor);
             } else retry();
@@ -304,7 +413,7 @@ function Timeline({
   );
 }
 
-function Activity(props: Props) {
+function Activity(props: Props & { queue: ActivityQueue }) {
   const insets = useSafeAreaInsets();
   const restoreFocusRef = useRef<View | null>(null);
   const [selected, select] = useState<string | null>(null);
@@ -314,13 +423,15 @@ function Activity(props: Props) {
   const [month, setMonth] = useState(() => new Date());
   const windows = useMemo(
     () =>
-      monthWindows(month).flatMap((period) =>
+      monthWindows(month).sort((a, b) => Date.parse(b.to) - Date.parse(a.to)).flatMap((period) =>
         (Object.keys(names) as WalletHistorySource[]).flatMap((source) => {
           const address = source === 'polymarket' ? props.evm : props.solana;
-          return address ? [{ ...period, source, address, id: source + period.from }] : [];
+          return address
+            ? [{ ...period, source, address, id: source + period.from, schedule: props.queue.forWindow(period.to) }]
+            : [];
         }),
       ),
-    [month, props.solana, props.evm],
+    [month, props.solana, props.evm, props.queue],
   );
   const [pages, setPages] = useState<Record<string, ActivityPage>>({});
   const onPage = useCallback<OnPage>((key, page, cursor) => {
@@ -490,5 +601,22 @@ function Activity(props: Props) {
   );
 }
 export function WalletActivity(props: Props) {
-  return <Activity key={[props.solana, props.evm].join('|')} {...props} />;
+  // Keep unsettled transports counted across owner and month remounts.
+  const [queue] = useState(() => {
+    const limit = props.activityConcurrency ?? 3;
+    return new ActivityQueue(Number.isSafeInteger(limit) && limit > 0 ? limit : 3);
+  });
+  useLayoutEffect(() => {
+    const subscription = AppState?.addEventListener?.('change', (state) => queue.setActive(state === 'active'));
+    queue.setActive(!AppState?.currentState || AppState.currentState === 'active');
+    return () => {
+      queue.setActive(false);
+      subscription?.remove();
+    };
+  }, [queue]);
+  const close = () => {
+    queue.setActive(false);
+    props.onClose();
+  };
+  return <Activity key={[props.solana, props.evm].join('|')} {...props} queue={queue} onClose={close} />;
 }
